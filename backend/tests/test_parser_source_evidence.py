@@ -95,6 +95,13 @@ def test_literal_identifier_does_not_join_unrelated_number_cells():
     assert field.source_text is None
 
 
+def test_nonliteral_default_or_purpose_does_not_trigger_repeated_pdf_recovery():
+    from app.services.schedule_a_literal_evidence import recoverable_parser_field
+    field = ExtractedField(filing_id='qa', source_field_name='3e. Organizational Code',
+        normalized_field_name='code', value='3', source_text='Guardian Schedule A/5500 parser')
+    assert not recoverable_parser_field(field)
+
+
 def test_existing_placeholder_is_rebound_without_reupload_or_broker_approval():
     import asyncio
     asyncio.run(_existing_placeholder_recovery())

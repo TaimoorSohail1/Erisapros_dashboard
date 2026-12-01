@@ -75,7 +75,8 @@ def bind_parser_source_evidence(fields, pages):
 
 def recoverable_parser_field(field):
     from app.services.single_value_policy import informational_validation
-    return bool(is_parser_reference(field.source_text) and field.value.strip()
+    return bool((field.mapped_label or field.source_field_name).startswith(_IDENTITY_PREFIXES)
+        and is_parser_reference(field.source_text) and field.value.strip()
         and field.status not in {ExtractedFieldStatus.EDITED, ExtractedFieldStatus.IGNORED}
         and not field.keep_current_context and field.proposed_value in ('', field.value)
         and not re.search(r'reviewer|manual|marked missing|user', field.status_reason or '', re.I)
@@ -95,7 +96,7 @@ def recover_parser_field_quotes(fields, pages):
         bind_parser_source_evidence([native], pages)
         if not native.source_text:
             continue
-        result = resolve_schedule_a_result(NormalizedExtractionResult(provider='Stored literal source recovery', fields=[native]))
+        resolve_schedule_a_result(NormalizedExtractionResult(provider='Stored literal source recovery', fields=[native]))
         if native.decision != 'AUTOMATIC' or any(v.status == 'ERROR' for v in native.validation_results):
             continue
         updates.append((field, field.model_copy(update={'proposed_value':field.value,
