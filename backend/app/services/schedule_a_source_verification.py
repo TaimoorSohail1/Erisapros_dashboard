@@ -51,11 +51,13 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
     if not re.fullmatch(r'[a-f0-9]{64}', str(source_sha or '')):
         return filing, fields
     missing = [f for f in fields if _recoverable(f)]
+    from app.services.schedule_a_literal_evidence import recoverable_parser_field, recover_parser_field_quotes
+    parser_fields = [f for f in fields if recoverable_parser_field(f)]
     roster = filing.schedule_a_broker_roster
     needs_roster = bool(not getattr(roster, 'reviewer_confirmation', None)
         and not (broker_roster_is_complete(filing.schedule_a_broker_rows, roster)
                  and getattr(roster, 'source_sha256', None) == source_sha))
-    if not missing and not needs_roster:
+    if not missing and not needs_roster and not parser_fields:
         return filing, fields
     # Evidence must be tied to these exact bytes, never merely the same filename.
     evidence = await repo.source_verification_evidence(filing.id, document['file_name'], source_sha)
@@ -67,6 +69,21 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
         from app.services.extractor import extract_pdf_layout_text_pages, extract_schedule_a_broker_rows_from_document, extract_schedule_a_acroform
         from app.services.schedule_a_statement_evidence import statement_identity_fields
         pages = await asyncio.to_thread(extract_pdf_layout_text_pages, content)
+        literal_updates = recover_parser_field_quotes(parser_fields, pages)
+        if literal_updates:
+            saved = await repo.save_source_verification(filing, literal_updates, {})
+            if not saved:
+                return (await repo.get_filing(filing.id)) or filing, await repo.list_fields(filing.id)
+            filing = saved
+            by_id = {old.id:new for old,new in literal_updates}
+            fields = [by_id.get(field.id, field) for field in fields]
+            await repo.add_audit(AuditLog(filing_id=filing.id, event='stored_parser_source_evidence_recovered',
+                message='Parser references re-evaluated against the stored PDF; absent quotes remain informational, not source-verified.',
+                details={'source_sha256':source_sha, 'recovered_rule_keys':[old.mapped_rule_key for old,new in literal_updates],
+                    'literal_quote_count':sum(bool(new.source_text) for old,new in literal_updates),
+                    'missing_quote_count':sum(not new.source_text for old,new in literal_updates)}))
+        if not missing and not needs_roster:
+            return filing, fields
         if (not getattr(filing.schedule_a_broker_roster,'reviewer_confirmation',None)
                 and not any(v.validator.startswith('reviewer_') and v.status=='PASS' for r in filing.schedule_a_broker_rows for v in r.validation_results)
                 and any(re.search(r'entire\s+account.*not\s+at\s+the\s+group\s+level',text,re.I) for _,text in pages)):

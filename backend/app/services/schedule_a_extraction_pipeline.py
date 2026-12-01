@@ -370,9 +370,12 @@ def _validate_source_evidence(
     # Approval references contain dates, hashes and worksheet cell numbers.
     # Those digits must never corroborate an extracted amount or identifier.
     from app.services.schedule_a_confirmed_clarifications import APPROVAL_PROVIDER
-    numeric_source_evidence = [item for item in field.evidence if item.provider != APPROVAL_PROVIDER]
+    from app.services.schedule_a_literal_evidence import is_parser_reference
+    numeric_source_evidence = [item for item in field.evidence if item.provider != APPROVAL_PROVIDER
+                               and not is_parser_reference(item.source_text)]
     pages = [field.page, *(item.page for item in numeric_source_evidence)]
-    source_texts = [field.source_text, *(item.source_text for item in numeric_source_evidence)]
+    source_texts = [None if is_parser_reference(field.source_text) else field.source_text,
+                    *(item.source_text for item in numeric_source_evidence)]
     has_page = any(isinstance(page, int) and page > 0 for page in pages)
     has_source_text = any(bool(str(text or "").strip()) for text in source_texts)
     supports_value = any(

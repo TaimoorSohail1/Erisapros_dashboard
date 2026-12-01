@@ -525,6 +525,8 @@ class ExtractionService:
             capture_extraction_stage(result, "before_confirmed_client_clarifications")
             from app.services.schedule_a_confirmed_clarifications import apply_confirmed_clarifications
             apply_confirmed_clarifications(result, review_pages, approval, file_bytes)
+        from app.services.schedule_a_literal_evidence import bind_parser_source_evidence
+        bind_parser_source_evidence(result.fields, review_pages)
         capture_extraction_stage(result, "before_customer_rules_and_validation")
         settings = get_settings()
         final_result = apply_schedule_a_pipeline(
@@ -11425,6 +11427,8 @@ def extract_guardian_schedule_a_fields(page_texts: list[tuple[int, str]]) -> lis
         "3e. Organizational Code": "3",
     }
     fields = _pomerene_fields(values, page=page, source="Guardian Schedule A/5500 parser")
+    from app.services.schedule_a_literal_evidence import bind_parser_source_evidence
+    bind_parser_source_evidence(fields, page_texts)
     for label, pattern, normalizer in (
         ("1e. Persons Covered (End of Policy Year)", persons_pattern, clean_extracted_value),
         ("3b. Amount of Commissions", commission_pattern, money_value),
