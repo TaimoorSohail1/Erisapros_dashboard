@@ -95,13 +95,18 @@ def recover_parser_field_quotes(fields, pages):
             page=field.page, source_text=field.source_text)
         bind_parser_source_evidence([native], pages)
         if not native.source_text:
-            continue
+            # A caption is not a contradictory quote. Older extracted values
+            # still follow the approved missing-evidence scalar policy, but
+            # must not acquire a source page or a claim of verification.
+            native.page = None
         resolve_schedule_a_result(NormalizedExtractionResult(provider='Stored literal source recovery', fields=[native]))
         if native.decision != 'AUTOMATIC' or any(v.status == 'ERROR' for v in native.validation_results):
             continue
         updates.append((field, field.model_copy(update={'proposed_value':field.value,
-            'status':ExtractedFieldStatus.MATCHED, 'page':native.page, 'source_text':native.source_text,
+            'status':ExtractedFieldStatus.MATCHED if native.source_text else ExtractedFieldStatus.LOW_CONFIDENCE,
+            'page':native.page, 'source_text':native.source_text,
             'validation_results':native.validation_results,
-            'status_reason':'Replaced parser metadata with literal evidence from the hash-verified stored PDF.',
+            'status_reason':('Replaced parser metadata with literal evidence from the hash-verified stored PDF.'
+                if native.source_text else 'Automatic extraction requires a source page and source text that supports the extracted value.'),
             'updated_at':datetime.utcnow()}, deep=True)))
     return updates

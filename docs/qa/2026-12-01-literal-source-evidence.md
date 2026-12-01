@@ -13,6 +13,8 @@ and dates, even when current FT Williams values matched.
 - Refresh legacy captions from the hash-verified existing PDF before comparing
   current FT Williams data. Use transactional preimage checks and preserve edits,
   Keep Current choices, candidate conflicts and real source contradictions.
+- If a quote cannot be recovered, record missing evidence with no source page;
+  do not retain a false contradiction or claim that the value was source-verified.
 - Retain broker identity, payment classification, complete-list and reconciliation
   requirements. This change cannot approve a broker list or assign missing fees.
 

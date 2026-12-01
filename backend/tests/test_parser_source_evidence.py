@@ -102,6 +102,25 @@ def test_nonliteral_default_or_purpose_does_not_trigger_repeated_pdf_recovery():
     assert not recoverable_parser_field(field)
 
 
+def test_missing_quote_reclassifies_legacy_metadata_without_claiming_verification():
+    from app.services.schedule_a_literal_evidence import recover_parser_field_quotes
+    field = ExtractedField(filing_id='qa', source_field_name='1d. Contract/Policy Number',
+        normalized_field_name='contract', mapped_rule_key='schedule_a_part_i_1d_contract_policy_number',
+        form_type=FormType.SCHEDULE_A, value='00999991', page=1,
+        source_text='Guardian Schedule A/5500 parser', status=ExtractedFieldStatus.LOW_CONFIDENCE,
+        validation_results=[ExtractionValidationResult(validator='source_value_conflict',status='ERROR',
+            reason='The available source text disagrees with the extracted value.')])
+    updates = recover_parser_field_quotes([field], [(1, 'Unreadable carrier statement')])
+    assert len(updates) == 1
+    recovered = updates[0][1]
+    assert recovered.page is None and recovered.source_text is None
+    assert not any(v.status == 'ERROR' for v in recovered.validation_results)
+    assert any(v.validator == 'source_evidence' and v.status == 'WARN' for v in recovered.validation_results)
+    row = FTWilliamsReviewService()._comparison_fields([recovered], {}, {'InsContractNum':'00999991'})[0]
+    assert row.decision.value == 'NO_CHANGE'
+    assert row.processing_warnings
+
+
 def test_existing_placeholder_is_rebound_without_reupload_or_broker_approval():
     import asyncio
     asyncio.run(_existing_placeholder_recovery())

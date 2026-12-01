@@ -78,8 +78,10 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
             by_id = {old.id:new for old,new in literal_updates}
             fields = [by_id.get(field.id, field) for field in fields]
             await repo.add_audit(AuditLog(filing_id=filing.id, event='stored_parser_source_evidence_recovered',
-                message='Parser references replaced with literal PDF quotes; no upload or provider rerun.',
-                details={'source_sha256':source_sha, 'recovered_rule_keys':[old.mapped_rule_key for old,new in literal_updates]}))
+                message='Parser references re-evaluated against the stored PDF; absent quotes remain informational, not source-verified.',
+                details={'source_sha256':source_sha, 'recovered_rule_keys':[old.mapped_rule_key for old,new in literal_updates],
+                    'literal_quote_count':sum(bool(new.source_text) for old,new in literal_updates),
+                    'missing_quote_count':sum(not new.source_text for old,new in literal_updates)}))
         if not missing and not needs_roster:
             return filing, fields
         if (not getattr(filing.schedule_a_broker_roster,'reviewer_confirmation',None)
