@@ -136,3 +136,22 @@ def test_question_heading_without_an_answer_is_not_a_boolean_contradiction(quote
         value='No',page=1,source_text=quote)
     resolve_schedule_a_result(NormalizedExtractionResult(provider='test',fields=[field]))
     assert field.decision==decision
+
+
+def test_legacy_workbook_enrollment_excerpt_can_recheck_its_semantics_without_a_pdf_trace():
+    import asyncio
+    from app.models import Filing
+    from app.repositories import MemoryRepository
+    from app.services.stored_scalar_review import recheck_stored_scalars
+    async def run():
+        repo=MemoryRepository()
+        filing=await repo.create_filing(Filing(file_name='enrollment.xlsx',content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            file_size=100,s3_key='retained',package_documents=[{'document_type':'SCHEDULE_A','file_name':'enrollment.xlsx','source_sha256':'a'*64}]))
+        fields=await repo.add_fields([ExtractedField(filing_id=filing.id,source_field_name='1e. Persons Covered (End of Policy Year)',
+            normalized_field_name='persons covered',value='1581',proposed_value='',status=ExtractedFieldStatus.LOW_CONFIDENCE,
+            source_text='LAST MONTH OF PERIOD ENROLLMENT\nEmployees 718 0 0\nEmployee & Dependents 1581 0 0',page=1,
+            validation_results=[{'validator':'persons_covered_semantics','status':'ERROR','reason':'Old enrollment interpretation'}])])
+        _,after=await recheck_stored_scalars(repo,filing,fields)
+        assert after[0].status==ExtractedFieldStatus.MATCHED and after[0].proposed_value=='1581'
+        assert len(repo.audit)==1
+    asyncio.run(run())

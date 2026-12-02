@@ -71,6 +71,15 @@ async def recheck_stored_scalars(repo, filing, fields):
     for field in candidates:
         label = field.mapped_label or field.source_field_name
         native = next((n for n in natives if n.field_name == label), None)
+        workbook = len(documents) == 1 and str(documents[0].get('file_name', '')).lower().endswith('.xlsx')
+        if (native is None and str(field.source_text or '').strip()
+                and (label.lower().startswith('11.') or (workbook and label.lower().startswith('1e.')
+                    and not any(v.validator == 'candidate_conflict' and v.status == 'ERROR' for v in field.validation_results)))):
+            # These are local interpretation checks, not roster/source proof.
+            # A workbook's retained enrolment excerpt can establish the label;
+            # competing candidates still require the full original evidence.
+            native = NormalizedExtractionField(field_name=label, value=field.value,
+                page=field.page, source_text=field.source_text)
         after = recheck_scalar(field, native)
         if after != field:
             updates.append((field, after))
