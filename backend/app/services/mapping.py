@@ -85,6 +85,8 @@ def map_extraction_to_rules(
             created_at=now,
             updated_at=now,
         )
+        from app.services.schedule_a_scalar_context import normalize_money_proposal
+        normalize_money_proposal(extracted)
         if not field_rule:
             unmapped.append(extracted)
             continue

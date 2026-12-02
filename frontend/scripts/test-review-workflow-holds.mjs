@@ -37,6 +37,11 @@ assert.equal(api.brokerRowValidationIssues(row, false).length, 0, "The draft mus
 assert.ok(api.brokerRowValidationIssues({ ...row, zip_code: "50398-900" }, false).length > 0);
 assert.ok(api.brokerRowValidationIssues({ ...row, validation_results: [] }).length > 0, "An unexplained REVIEW_REQUIRED decision must not disappear.");
 assert.equal(api.brokerRowValidationIssues({ ...row, decision: "UNASSESSED", validation_results: [] }).length, 0);
+for (const code of ['03', '0', '9', '']) {
+  assert.equal(api.brokerRowValidationIssues({ ...row, decision: 'AUTOMATIC', organization_code: code, validation_results: [] }).length, 0,
+    'A valid source code or configured blank default must not add a browser-only hold.');
+}
+assert.ok(api.brokerRowValidationIssues({ ...row, decision: 'AUTOMATIC', organization_code: 'ABC', validation_results: [] }).length);
 
 let actions = [];
 const notice = renderToStaticMarkup(React.createElement(api.AutomationWorkflowNotice, {

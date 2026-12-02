@@ -238,6 +238,8 @@ class FTWilliamsReviewService:
             if not filing or filing.id != filing_id:
                 raise ValueError("Filing not found")
 
+        from app.services.stored_scalar_review import recheck_stored_scalars
+        filing, fields = await recheck_stored_scalars(repo, filing, fields)
         from app.services.schedule_a_source_verification import verify_stored_schedule_a_source
         filing, fields = await verify_stored_schedule_a_source(repo, filing, fields)
         existing_review = self._discard_unsubmitted_auto_new_target_after_source_change(
@@ -5498,8 +5500,10 @@ class FTWilliamsReviewService:
         worksheet_summaries: list | None = None,
     ) -> list[FTWilliamsComparisonField]:
         from app.services.single_value_policy import restore_single_value_proposal, scalar_issues
+        from app.services.schedule_a_scalar_context import normalize_money_proposal
         for field in fields:
             restore_single_value_proposal(field)
+            normalize_money_proposal(field)
         comparison: list[FTWilliamsComparisonField] = []
         update_field_ids = {id(field) for field in update_fields} if update_fields is not None else None
         corroborated_dates = self._corroborated_month_only_policy_tags(fields, schedule_a_current, worksheet_summaries)
@@ -5622,6 +5626,10 @@ class FTWilliamsReviewService:
                 validation_expected_format = None
                 validation_normalized_value = None
                 validation_blocking = False
+            if retains_matching_current and not invalid_current_value:
+                validation_status='VALID'
+                validation_message=None
+                validation_blocking=False
             if (
                 tag == "InsCarrierName"
                 and current_value.strip()
@@ -5747,8 +5755,10 @@ class FTWilliamsReviewService:
     ) -> list[ExtractedField]:
         safe_fields: list[ExtractedField] = []
         from app.services.single_value_policy import restore_single_value_proposal, scalar_issues
+        from app.services.schedule_a_scalar_context import normalize_money_proposal
         for field in fields:
             restore_single_value_proposal(field)
+            normalize_money_proposal(field)
             if field.status == ExtractedFieldStatus.LOW_CONFIDENCE and scalar_issues(field)[0]:
                 continue
             if field.form_type != form_type:

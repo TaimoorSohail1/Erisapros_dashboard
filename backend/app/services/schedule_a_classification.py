@@ -157,7 +157,7 @@ def apply_schedule_a_classification(
     classification_signals: list[str] | None = None,
 ) -> ScheduleAClassification:
     for field in fields:
-        if field.status == ExtractedFieldStatus.EDITED:
+        if field.status in {ExtractedFieldStatus.EDITED, ExtractedFieldStatus.IGNORED} or field.keep_current_context:
             continue
         if not str(field.status_reason or "").startswith("Automatically derived"):
             continue
@@ -171,13 +171,18 @@ def apply_schedule_a_classification(
         )
 
     classification = classify_schedule_a_fields(fields, classification_signals)
+    if 'DEFAULT_NONEXPERIENCE' in classification.evidence:
+        # No populated rating section exists. Blank data is not proof that
+        # every experience-rated amount is zero; retain blanks/current values.
+        return classification
     classification_source = _trusted_classification_source(fields, classification)
     if classification.contract_type == ScheduleAContractType.EXPERIENCE_RATED:
         _derive_experience_calculated_totals(fields)
     if classification.contract_type == ScheduleAContractType.NONEXPERIENCE_RATED:
         line_10a = next((field for field in fields if field.mapped_rule_key == NONEXPERIENCE_PREMIUM_RULE), None)
         premium_source = _premium_amount_source(fields)
-        if line_10a and line_10a.status != ExtractedFieldStatus.EDITED and premium_source and not _has_meaningful_amount(line_10a.proposed_value or line_10a.value):
+        if (line_10a and line_10a.status not in {ExtractedFieldStatus.EDITED, ExtractedFieldStatus.IGNORED}
+                and not line_10a.keep_current_context and premium_source and not _has_meaningful_amount(line_10a.proposed_value or line_10a.value)):
             line_10a.proposed_value = str(premium_source.proposed_value or premium_source.value or "").strip()
             trusted_premium = _field_has_trusted_source_evidence(premium_source)
             line_10a.status = (
@@ -199,7 +204,7 @@ def apply_schedule_a_classification(
         else NONEXPERIENCE_ZERO_RULES
     )
     for field in fields:
-        if field.form_type != FormType.SCHEDULE_A or field.mapped_rule_key not in zero_rules or field.status == ExtractedFieldStatus.EDITED:
+        if field.form_type != FormType.SCHEDULE_A or field.mapped_rule_key not in zero_rules or field.status in {ExtractedFieldStatus.EDITED, ExtractedFieldStatus.IGNORED} or field.keep_current_context:
             continue
         direct_source = field if _field_has_trusted_source_evidence(field) and str(field.value or "").strip() else None
         trusted_source = direct_source or classification_source
@@ -221,7 +226,7 @@ def apply_schedule_a_classification(
             field.page = trusted_source.page
             field.source_text = trusted_source.source_text
             field.status_reason = (
-                f"Automatically derived as zero for a {rating_label} Schedule A using page-level classification evidence."
+                f"Automatically derived as zero for a {rating_label} Schedule A using accepted classification evidence."
             )
         else:
             field.status_reason = (
@@ -253,7 +258,8 @@ def _derive_experience_calculated_totals(fields: list[ExtractedField]) -> None:
     )
     for target_rule, component_rules in formulas:
         target = by_rule.get(target_rule)
-        if not target or target.status == ExtractedFieldStatus.EDITED or _field_has_trusted_source_evidence(target):
+        if (not target or target.status in {ExtractedFieldStatus.EDITED, ExtractedFieldStatus.IGNORED}
+                or target.keep_current_context or _field_has_trusted_source_evidence(target)):
             continue
         components = [by_rule.get(rule) for rule, _ in component_rules]
         if any(
@@ -298,8 +304,13 @@ def _trusted_classification_source(
     fields: list[ExtractedField],
     classification: ScheduleAClassification,
 ) -> ExtractedField | None:
+    from app.services.single_value_policy import scalar_issues
     for field in fields:
-        if not _field_has_trusted_source_evidence(field):
+        if scalar_issues(field)[0]:
+            continue
+        accepted = (field.status in {ExtractedFieldStatus.MATCHED, ExtractedFieldStatus.EDITED}
+                    and _has_meaningful_amount(field.proposed_value or field.value))
+        if not (_field_has_trusted_source_evidence(field) or accepted):
             continue
         text = " ".join(
             str(value or "")

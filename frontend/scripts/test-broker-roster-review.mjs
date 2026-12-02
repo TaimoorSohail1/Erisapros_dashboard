@@ -47,6 +47,9 @@ const choose=async value=>{const e=document.querySelector(`input[type="radio"][v
 const row={name:'Source broker',address_line_1:'10 Main St',city:'Boston',state:'MA',zip_code:'02110',organization_code:'0',commission_total:'100',fee_total:'-100'};
 const sourceProps={rows:[row],roster:{...roster,other_disclosures:[]}};
 
+await render(sourceProps);
+assert.match(document.querySelector('#broker-source-status').textContent,/Paused: Source coverage needs confirmation/);
+assert.doesNotMatch(document.querySelector('#broker-source-status').textContent,/Ready for approval/);
 
 // Verified source rosters, with blank or complete addresses, require no approval.
 for (const addressValues of [{address_line_1:'',city:'',state:'',zip_code:''}, {}]) {

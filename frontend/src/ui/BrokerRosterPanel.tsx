@@ -152,6 +152,7 @@ export function BrokerRosterPanel({ busy, currentRows, roster, rows, onSaveRevie
   const problem = stale ? 'Source or FTWilliam data changed. Cancel edits and reopen Edit to refresh.' :
     destinationProblem ?? sourceProblem(view) ?? view.items.map(item => itemProblem(item)).find(Boolean) ?? (!view.items.some(item => item.included) && !view.emptyEvidence.trim() ? 'Confirm the complete source broker list before replacing current brokers.' : null);
   const approved = !problem && !draft?.dirty && (roster?.mode === 'REPLACE' || Boolean(approvedContext && approvedContext === roster?.review_context_sha256));
+  const statusProblem = problem ?? (!approved && !draft?.dirty && roster?.mode === 'PRESERVE' ? roster.reasons?.[0] : null);
   const disabled = busy || pending;
   useEffect(() => { if (editing) { heading.current?.focus(); heading.current?.scrollIntoView({ block: 'nearest' }); } }, [Boolean(editing)]);
   useEffect(() => { if (identityEditing) { identityHeading.current?.focus(); identityHeading.current?.scrollIntoView({ block: 'nearest' }); } }, [Boolean(identityEditing)]);
@@ -305,7 +306,7 @@ export function BrokerRosterPanel({ busy, currentRows, roster, rows, onSaveRevie
   const identityGroup = view.roster?.identity_groups?.find(g => g.id === identityEditing?.groupId);
   return <section className="schedule-a-broker-panel card" id="schedule-a-broker-rows">
     <div className="schedule-a-broker-panel-head"><h3>Schedule A brokers</h3><span>{view.items.length} item{view.items.length === 1 ? '' : 's'}</span></div>
-    <p id="broker-source-status" role="status" className="broker-short-status">{approved ? 'Broker list approved. Normal automatic-update controls apply.' : problem ? `Paused: ${problem}` : 'Ready for approval.'}</p>
+    <p id="broker-source-status" role="status" className="broker-short-status">{approved ? 'Broker list approved. Normal automatic-update controls apply.' : statusProblem ? `Paused: ${statusProblem}` : 'Ready for approval.'}</p>
     {allocation ? <section className="broker-payment-summary" aria-label="Payment reconciliation">
       <h4>Reconcile commission and fee totals</h4>
       <p>Keep each payment with its source-supported recipient. Do not assign an unnamed fee to another broker.</p>

@@ -5031,7 +5031,8 @@ def _read_schedule_a_broker_document(file_bytes: bytes, file_name: str | None = 
     if any(re.search(r'Commissions\s+paid\s+to\s*:',text,re.I)
            and re.search(r'Invoice\s+Month\s+Premium\s+Paid\s+Commission',text,re.I) for _,text in layout_pages):
         return monthly_commission_recipient(layout_pages)
-    for parser in (labelled_payee_rows, labelled_recipient_blocks, commission_payee_bullets, labelled_payee_compensation,
+    from app.services.schedule_a_numbered_recipient import numbered_recipient
+    for parser in (numbered_recipient, labelled_payee_rows, labelled_recipient_blocks, commission_payee_bullets, labelled_payee_compensation,
                    labelled_payee_totals_table, labelled_id_payment_table, labelled_contract_payment_table,
                    approved_commission_recipient_blocks, labelled_single_recipient,
                    labelled_benefit_compensation, monthly_commission_recipient, header_named_fee_rows):
