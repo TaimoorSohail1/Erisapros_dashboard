@@ -96,6 +96,12 @@ function paymentAllocation(view: Draft) {
   const source = view.roster?.payment_reconciliation;
   if (!source?.required && !view.sourceRows.some(row => row.validation_results?.some(v => v.status === 'ERROR' && needsReconciliation(v)))) return null;
   const expected = [cents(source?.expected_commission), cents(source?.expected_fees)];
+  view.items.filter(item => item.included && item.disclosure?.payment_category === 'ADDITIONAL_COMPENSATION').forEach(item => {
+    (['commission_total','fee_total'] as const).forEach((key,index) => {
+      const amount = cents(item.row[key]);
+      expected[index] = expected[index] !== null && amount !== null ? expected[index]! + amount : null;
+    });
+  });
   const allocated = (['commission_total','fee_total'] as const).map(key => {
     const amounts = view.items.filter(item => item.included).map(item => cents(item.row[key]));
     return amounts.some(value => value === null) ? null : amounts.reduce<bigint>((sum,value) => sum + value!,0n);
@@ -303,6 +309,7 @@ export function BrokerRosterPanel({ busy, currentRows, roster, rows, onSaveRevie
     {allocation ? <section className="broker-payment-summary" aria-label="Payment reconciliation">
       <h4>Reconcile commission and fee totals</h4>
       <p>Keep each payment with its source-supported recipient. Do not assign an unnamed fee to another broker.</p>
+      {view.items.some(item => item.included && item.disclosure?.payment_category === 'ADDITIONAL_COMPENSATION') ? <p>These totals include your classification of separately disclosed additional compensation.</p> : null}
       {allocation.source?.source === 'UNAVAILABLE' || allocation.source?.source === 'CONFLICTING_SOURCE' || !allocation.source ? <p role="alert">Source totals are unavailable or conflicting. Verify the commission and fee section totals before saving the complete list.</p> : null}
       <table><thead><tr><th>Category</th><th>Source total</th><th>Allocated to recipients</th><th>Remaining to reconcile</th></tr></thead><tbody>
         {(['Commission','Fees'] as const).map((label,index) => <tr key={label}><th>{label}</th><td aria-label={`Source ${label.toLowerCase()}`}>{`Source ${label.toLowerCase()}: ${moneyCents(allocation.expected[index])}`}</td><td>{moneyCents(allocation.allocated[index])}</td><td aria-label={`Remaining ${label.toLowerCase()}`}>{`Remaining ${label.toLowerCase()}: ${moneyCents(allocation.remaining[index])}`}</td></tr>)}
@@ -331,7 +338,7 @@ export function BrokerRosterPanel({ busy, currentRows, roster, rows, onSaveRevie
     <div className="schedule-a-broker-table-wrap" aria-label="Schedule A broker rows" role="region" tabIndex={0}>
       <table className="schedule-a-broker-table"><thead><tr><th>Broker / person</th><th>Address</th><th>Payment</th><th>Purpose / status</th><th>Action</th></tr></thead><tbody>
         {view.items.map((item, index) => <tr key={item.source === 'NEW' ? `NEW:${index}` : item.source}>
-          <td data-label="Broker / person">{item.row.name}<small className="broker-draft-badge">{item.disclosure ? 'Separate service-provider disclosure' : 'Schedule A broker'}{item.row.source_page ? ` · Page ${item.row.source_page}` : ''}</small></td>
+          <td data-label="Broker / person">{item.row.name}<small className="broker-draft-badge">{item.disclosure?.payment_category === 'ADDITIONAL_COMPENSATION' ? 'Additional compensation' : item.disclosure ? 'Separate service-provider disclosure' : 'Schedule A broker'}{item.row.source_page ? ` · Page ${item.row.source_page}` : ''}</small></td>
           <td data-label="Address">{address(item.row) || item.disclosure?.address}</td>
           <td data-label="Payment">{item.disclosure ? <strong>Original {formatMoney(item.disclosure.amount)}<br /></strong> : null}Commission: {formatMoney(item.row.commission_total)}<br />Fees: {formatMoney(item.row.fee_total)}</td>
           <td data-label="Purpose / status">{item.treatment === 'SUPPORTING_ONLY' ? 'Supporting information only' : !item.included && !item.disclosure ? 'Excluded' : purpose(item.row)}{blockingSourceIssues(item, view).map((issue, index) => <p className="broker-review-error" key={index}>Needs review: {issue.validator === 'recipient_identity_ambiguity' ? 'Broker identity not confirmed.' : sourceIssueMessage(issue)}</p>)}</td>

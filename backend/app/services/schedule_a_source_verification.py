@@ -99,12 +99,18 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
                 saved=await repo.save_source_verification(filing,[],{'schedule_a_broker_rows':scoped,'schedule_a_broker_roster':scoped_result.schedule_a_broker_roster})
                 return (saved or filing),fields
         coverage, native_proof, independent, unbound_payment_mismatch = {}, None, None, False
+        from app.services.schedule_a_three_column_payments import corroborated_grid, apply_compensation_grid
+        three_column_proof = await asyncio.to_thread(corroborated_grid, content, pages, (evidence or {}).get('local_ocr_source_reads')) if needs_roster else None
         if not evidence:
             # Old traces without a hash cannot act as a corroborating read.
             # Establish a NEW proof from two separate native source readers.
             from app.services.schedule_a_closed_source import closed_native_roster
-            independent = await asyncio.to_thread(extract_schedule_a_broker_rows_from_document, content, document['file_name'], page_coverage=coverage)
-            closed_rows, native_proof = await asyncio.to_thread(closed_native_roster, content, pages, coverage)
+            if three_column_proof:
+                _, grid, coverage, native_proof = three_column_proof
+                independent, closed_rows = grid.rows, grid.rows
+            else:
+                independent = await asyncio.to_thread(extract_schedule_a_broker_rows_from_document, content, document['file_name'], page_coverage=coverage)
+                closed_rows, native_proof = await asyncio.to_thread(closed_native_roster, content, pages, coverage)
             if native_proof is None:
                 from app.services.schedule_a_native_brokers import printed_payment_totals
                 if printed_payment_totals(independent) is None:
@@ -136,6 +142,13 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
                 schedule_a_broker_roster=roster.model_copy(deep=True) if roster else None,
                 schedule_a_worksheet_summaries=source_summaries,
                 raw=dict(evidence))
+            grid_proof = three_column_proof
+            if grid_proof and apply_compensation_grid(result, grid_proof[0]):
+                _, grid, coverage, native_proof = grid_proof
+                independent = grid.rows
+                result.schedule_a_broker_rows=[r.model_copy(deep=True) for r in grid.rows]
+                from app.services.schedule_a_broker_source_repair import set_corroborated_totals
+                set_corroborated_totals(result,grid.rows,corroboration='two source reads of all three payment columns; recipient-address and page-coverage review remain separate')
             if independent is None:
                 independent = await asyncio.to_thread(extract_schedule_a_broker_rows_from_document, content, document['file_name'],
                     page_coverage=coverage, retained_ocr_source_reads=evidence.get('local_ocr_source_reads'))

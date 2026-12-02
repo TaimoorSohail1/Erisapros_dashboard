@@ -28,4 +28,4 @@ BOSTON MA 02110
     assert len(rows)==1
     assert rows[0].name=='EXAMPLE BENEFITS AGENCY LLC'
     assert rows[0].commission_total=='125.25'
-    assert rows[0].fee_total=='0'
+    assert rows[0].fee_total=='0.00'

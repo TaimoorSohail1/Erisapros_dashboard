@@ -159,6 +159,17 @@ def confirm_broker_review(rows, original_rows, status, request, *, actor, source
         raise ValueError('Review or explicitly exclude every original broker row.')
     verified,final_sources=apply_identity_decisions(verified,sources,identity_decisions)
     if requires_reconciliation:
+        # The three-column source's printed fee total excludes separately
+        # disclosed additional compensation. Only a source-bound explicit
+        # reviewer classification may add that exact amount to either category.
+        if expected_payment_totals is not None and all(v is not None for v in expected_payment_totals):
+            expected_payment_totals=list(expected_payment_totals)
+            for draft,source in zip(rows,sources):
+                disclosure=disclosures.get(source[11:]) if source.startswith('DISCLOSURE:') else None
+                if disclosure and disclosure.get('payment_category')=='ADDITIONAL_COMPENSATION':
+                    for index,key in enumerate(('commission_total','fee_total')):
+                        expected_payment_totals[index]+=Decimal(_money(getattr(draft,key)))
+            expected_payment_totals=tuple(expected_payment_totals)
         actual_totals = tuple(sum((Decimal(_money(getattr(row, field))) for row in verified), Decimal(0))
                               for field in ('commission_total', 'fee_total'))
         if actual_totals != expected_payment_totals:

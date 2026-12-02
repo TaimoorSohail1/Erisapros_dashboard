@@ -14,6 +14,13 @@ const source=await readFile(new URL('../src/ui/BrokerRosterPanel.tsx',import.met
 const code=ts.transpileModule(source.replace(/^import .*$/gm,'').replace(/^export /gm,''),{
   compilerOptions:{module:ts.ModuleKind.None,jsx:ts.JsxEmit.React,target:ts.ScriptTarget.ES2022}}).outputText;
 const Panel=runInNewContext(code+'\nBrokerRosterPanel',{React,useState,useEffect,useRef,Intl,Number});
+const allocationFor=runInNewContext(code+'\npaymentAllocation',{React,useState,useEffect,useRef,Intl,Number});
+const classifiedAdditional=allocationFor({roster:{payment_reconciliation:{required:true,expected_commission:'3415.63',expected_fees:'0'}},sourceRows:[],items:[
+  {included:true,row:{commission_total:'3415.63',fee_total:'0'}},
+  {included:true,disclosure:{payment_category:'ADDITIONAL_COMPENSATION',amount:'170.64'},row:{commission_total:'0',fee_total:'170.64'}}]});
+assert.equal(classifiedAdditional.expected[0],341563n);
+assert.equal(classifiedAdditional.expected[1],17064n);
+assert.equal(classifiedAdditional.balanced,true);
 const root=createRoot(document.getElementById('root'));
 let saves=[],key=0;
 const roster={state:'NEEDS_REVIEW',mode:'PRESERVE',existing_count:1,replacement_count:0,

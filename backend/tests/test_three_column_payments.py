@@ -1,0 +1,133 @@
+"""Regress the real scanned Unum table through source recovery and its guard."""
+from copy import deepcopy
+import hashlib
+import unittest
+
+from app.models import NormalizedExtractionResult, ScheduleABrokerRow
+from app.services.schedule_a_three_column_payments import read_compensation_grid, apply_compensation_grid
+
+SOURCE = '''First Unum Life Insurance Company
+INSURANCE DATA FOR SCHEDULE A (FORM 5500)
+5. INSURANCE FEES AND COMMISSION INFORMATION:
+NAME AND ADDRESS OF SALES ADDITIONAL
+EACH SOLICITING AGENT COMMISSION FEES COMPENSATION
+OR BROKER RECEIVING PAID PAID PAID
+COMPENSATION:
+NFP Insurance Services, Inc . 00 . 00 .00
+Bldg 2, Ste 125
+1250 Capital of Texas Hwy
+Austin TX 78746
+NFP Corporate Services (NY) LL 3,415.63 . 00 170.64
+PO Box 9101
+Plainview NY 11803
+6. COVERAGE/BENEFITS PROVIDED: LIFE
+'''
+
+
+class ThreeColumnPayments(unittest.TestCase):
+    def test_real_ocr_spacing_preserves_all_three_categories_and_recipients(self):
+        grid = read_compensation_grid([(1, SOURCE)])
+        self.assertTrue(grid.complete)
+        self.assertEqual(len(grid.rows), 2)
+        row = grid.rows[1]
+        self.assertEqual(row.name, 'NFP Corporate Services (NY) LL')
+        self.assertEqual(row.commission_total, '3415.63')
+        self.assertEqual(row.fee_total, '0.00')
+        self.assertEqual(grid.additional[0]['amount'], '170.64')
+        self.assertEqual(grid.additional[0]['payment_category'], 'ADDITIONAL_COMPENSATION')
+
+    def test_apply_replaces_corrupted_purpose_without_turning_additional_into_fees(self):
+        result = NormalizedExtractionResult(provider='captured provider', fields=[], schedule_a_broker_rows=[
+            ScheduleABrokerRow(name='NFP Corporate Services (NY) LL', commission_total='3415.63', fee_total='0', purpose='170.64')])
+        self.assertTrue(apply_compensation_grid(result, [(1, SOURCE)]))
+        self.assertEqual(result.schedule_a_broker_rows[1].purpose, 'COMMISSIONS')
+        self.assertEqual(result.schedule_a_broker_rows[1].fee_total, '0.00')
+        self.assertEqual(result.schedule_a_broker_roster.other_disclosures[0]['amount'], '170.64')
+        self.assertIn('Additional compensation', ' '.join(result.schedule_a_broker_roster.reasons))
+        self.assertFalse(any(f.value == '170.64' for f in result.fields if f.field_name.startswith('3c.')))
+
+    def test_zero_additional_needs_no_classification_review(self):
+        result = NormalizedExtractionResult(provider='source', fields=[])
+        apply_compensation_grid(result, [(1, SOURCE.replace('170.64', '.00'))])
+        self.assertFalse(result.schedule_a_broker_roster.other_disclosures)
+        self.assertTrue(all(row.decision != 'REVIEW_REQUIRED' for row in result.schedule_a_broker_rows))
+
+    def test_incomplete_money_row_is_not_a_complete_grid(self):
+        self.assertFalse(read_compensation_grid([(1, SOURCE.replace('3,415.63 . 00 170.64', '3,415.63 . 00'))]).complete)
+
+    def test_missing_required_heading_does_not_capture_two_column_layout(self):
+        self.assertIsNone(read_compensation_grid([(1, SOURCE.replace('ADDITIONAL', 'OTHER'))]))
+
+    def test_manual_confirmation_is_preserved(self):
+        result = NormalizedExtractionResult(provider='source', fields=[])
+        apply_compensation_grid(result, [(1, SOURCE)])
+        result.schedule_a_broker_roster.reviewer_confirmation = {'actor': 'reviewer'}
+        before = deepcopy(result.model_dump())
+        self.assertFalse(apply_compensation_grid(result, [(1, SOURCE.replace('3415.63', '100.00'))]))
+        self.assertEqual(result.model_dump(), before)
+
+    def test_fourth_money_cell_and_missing_name_fail_closed(self):
+        for value in ('3,415.63 .00 10.00 170.64', '3,415.63 .00'):
+            self.assertFalse(read_compensation_grid([(1,SOURCE.replace('3,415.63 . 00 170.64',value))]).complete)
+        self.assertFalse(read_compensation_grid([(1,SOURCE.replace('NFP Corporate Services (NY) LL 3,415.63','3,415.63'))]).complete)
+
+    def test_signed_cells_are_preserved(self):
+        grid=read_compensation_grid([(1,SOURCE.replace('3,415.63 . 00 170.64','-3,415.63 -10.00 -170.64'))])
+        self.assertTrue(grid.complete)
+        self.assertEqual(grid.rows[1].commission_total,'-3415.63')
+        self.assertEqual(grid.rows[1].fee_total,'-10.00')
+        self.assertEqual(grid.additional[0]['amount'],'-170.64')
+
+    def test_literal_zero_is_a_zero_cell_not_a_missing_decimal_guess(self):
+        grid=read_compensation_grid([(1,SOURCE.replace('3,415.63 . 00 170.64','3,415.63 00 170.64'))])
+        self.assertTrue(grid.complete)
+        self.assertEqual(grid.rows[1].fee_total,'0.00')
+
+    def test_supplemental_heading_does_not_hide_primary_grid_or_hide_unknown_payments(self):
+        supplement='SUPPLEMENTAL COMPENSATION DATA\nName and Address of\nAgent Broker or entity\nNo Additional Compensation\n'
+        self.assertTrue(read_compensation_grid([(1,supplement),(2,SOURCE)]).complete)
+        self.assertFalse(read_compensation_grid([(1,supplement.replace('No Additional Compensation','Additional payment $500.00')),(2,SOURCE)]).complete)
+
+    def test_hash_bound_complete_ocr_reads_must_agree_on_every_column(self):
+        from io import BytesIO
+        from pypdf import PdfWriter
+        from app.services.schedule_a_three_column_payments import corroborated_grid
+        writer=PdfWriter();writer.add_blank_page(width=612,height=792)
+        target=BytesIO();writer.write(target);content=target.getvalue();sha=hashlib.sha256(content).hexdigest()
+        reads=[{'page':1,'psm':mode,'text':SOURCE,'source_sha256':sha} for mode in (4,6)]
+        self.assertIsNotNone(corroborated_grid(content,[(1,'')],reads))
+        self.assertIsNone(corroborated_grid(content,[(1,'')],reads[:1]))
+        wrong=deepcopy(reads);wrong[1]['source_sha256']='0'*64
+        self.assertIsNone(corroborated_grid(content,[(1,'')],wrong))
+        wrong=deepcopy(reads);wrong[1]['text']=SOURCE.replace('3,415.63 . 00 170.64','3,415.63 170.64 .00')
+        self.assertIsNone(corroborated_grid(content,[(1,'')],wrong))
+
+    def test_separate_additional_cannot_receive_an_automatic_roster_proof(self):
+        from app.services.schedule_a_broker_roster import attest_source_broker_roster
+        result=NormalizedExtractionResult(provider='source',fields=[])
+        apply_compensation_grid(result,[(1,SOURCE)])
+        attest_source_broker_roster(result,result.schedule_a_broker_rows,'a'*64)
+        self.assertEqual(result.schedule_a_broker_roster.mode,'PRESERVE')
+        self.assertIn('Additional compensation',result.schedule_a_broker_roster.reasons[0])
+
+    def test_explicit_classification_reconciles_extra_without_changing_base_fees(self):
+        from decimal import Decimal
+        from app.models import BrokerRosterReviewRequest
+        from app.services.broker_review_confirmation import disclosure_items,review_token,confirm_broker_review
+        result=NormalizedExtractionResult(provider='source',fields=[])
+        apply_compensation_grid(result,[(1,SOURCE)])
+        originals=result.schedule_a_broker_rows;status=result.schedule_a_broker_roster
+        disclosure=disclosure_items(status)[0];context='a'*64;snapshot='b'*64
+        extra=ScheduleABrokerRow(name=disclosure['name'],commission_total='0',fee_total='170.64',organization_code='3')
+        request=BrokerRosterReviewRequest(expected_context=review_token(originals,status,context,snapshot),
+            complete_list_confirmed=True,reason='Confirmed additional compensation treatment from client instructions',
+            row_sources=['SOURCE:0','SOURCE:1','DISCLOSURE:'+disclosure['id']],
+            disclosure_decisions=[{'disclosure_id':disclosure['id'],'treatment':'INCLUDED'}])
+        verified,confirmed=confirm_broker_review([*originals,extra],originals,status,request,actor='reviewer',
+            source_context=context,snapshot=snapshot,expected_payment_totals=(Decimal('3415.63'),Decimal('0')))
+        self.assertEqual(sum(Decimal(r.fee_total) for r in verified),Decimal('170.64'))
+        self.assertEqual(originals[1].fee_total,'0.00')
+        self.assertEqual(confirmed.reviewer_confirmation['actor'],'reviewer')
+
+
+if __name__ == '__main__': unittest.main()

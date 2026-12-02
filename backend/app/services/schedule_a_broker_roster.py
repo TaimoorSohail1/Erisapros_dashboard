@@ -140,6 +140,10 @@ def attest_source_broker_roster(result, independent_rows, source_sha256, *, nati
     rows = result.schedule_a_broker_rows
     for row in rows:
         row.validation_results = [v for v in row.validation_results if v.validator != VALIDATOR]
+    if (result.schedule_a_broker_roster and not result.schedule_a_broker_roster.reviewer_confirmation
+            and any(d.get('payment_category') == 'ADDITIONAL_COMPENSATION'
+                    for d in result.schedule_a_broker_roster.other_disclosures)):
+        return note_incomplete_source_roster(result, 'Additional compensation is separately disclosed. Confirm its commission/fee treatment; printed fees remain separate.')
     if not rows or not independent_rows:
         return note_incomplete_source_roster(result, 'No complete independent full-document broker read is available; existing brokers will be preserved.')
     if not re.fullmatch(r"[a-f0-9]{64}", str(source_sha256)):
