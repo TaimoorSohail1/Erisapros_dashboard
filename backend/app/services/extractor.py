@@ -487,6 +487,8 @@ class ExtractionService:
             result.raw if isinstance(result.raw, dict) else {})
         hold_local_ocr_recipient_conflicts(result,corroborating_rows=identity_reader,
             grid_corroborating_rows=lambda page:[row for row in grid_corroborated_rows if row.source_page==page])
+        from app.services.schedule_a_three_column_payments import apply_compensation_grid
+        apply_compensation_grid(result, semantic_pages)
         attach_schedule_a_source_observations(result, semantic_pages,
             source_sha256=hashlib.sha256(file_bytes).hexdigest(), source_file_name=file_name)
         supplement_unreadable_cost_source_observations(result, file_bytes, file_name)
@@ -554,9 +556,9 @@ class ExtractionService:
             from app.services.schedule_a_broker_roster import attest_source_broker_roster, note_incomplete_source_roster, separate_service_provider_disclosures, source_roster_review
             separate_service_provider_disclosures(final_result, review_pages)
             roster_raw = final_result.raw if isinstance(final_result.raw, dict) else {}
-            if final_result.schedule_a_broker_rows and any(isinstance(stage, dict)
+            if final_result.schedule_a_broker_rows and (roster_raw.get('three_column_compensation_recovery') or any(isinstance(stage, dict)
                 and stage.get("stage") == "structured_provider_normalized" and stage.get("broker_rows")
-                for stage in roster_raw.get("extraction_stages", [])):
+                for stage in roster_raw.get("extraction_stages", []))):
                 try:
                     coverage = {}
                     independent_rows = extract_schedule_a_broker_rows_from_document(file_bytes, file_name,
@@ -568,6 +570,17 @@ class ExtractionService:
                     repair_source_rows(final_result, independent_rows)
                     from app.services.schedule_a_closed_source import closed_native_roster
                     closed_rows, native_proof = closed_native_roster(file_bytes, extract_pdf_layout_text_pages(file_bytes), coverage)
+                    from app.services.schedule_a_three_column_payments import corroborated_grid
+                    grid_proof = corroborated_grid(file_bytes, extract_pdf_layout_text_pages(file_bytes), roster_raw.get('local_ocr_source_reads'))
+                    if grid_proof:
+                        _, grid, coverage, native_proof = grid_proof
+                        closed_rows = grid.rows
+                        independent_rows = grid.rows
+                        final_result.schedule_a_broker_rows=[r.model_copy(deep=True) for r in grid.rows]
+                        from app.services.schedule_a_broker_source_repair import set_corroborated_totals
+                        set_corroborated_totals(final_result,grid.rows,corroboration='two source reads of all three payment columns; recipient-address and page-coverage review remain separate')
+                        roster_raw['independent_source_page_coverage'] = coverage
+                        final_result.raw = roster_raw
                     if native_proof is not None:
                         from app.services.schedule_a_broker_source_repair import set_corroborated_totals
                         independent_rows = closed_rows
@@ -4987,6 +5000,12 @@ def _read_schedule_a_broker_document(file_bytes: bytes, file_name: str | None = 
             for item in page_coverage['pages']:
                 if item['page'] in duplicates:
                     item['duplicate_of'] = duplicates[item['page']]
+    from app.services.schedule_a_three_column_payments import read_compensation_grid
+    three_columns = read_compensation_grid(layout_pages)
+    if three_columns is not None:
+        # A recognized third payment column must never fall through to a
+        # two-column parser, including when OCR left an incomplete row.
+        return three_columns.rows if three_columns.complete else []
     if str(file_name or '').lower().endswith('.pdf'):
         from app.services.schedule_a_native_brokers import bordered_recipient_tables
         if any('Agent Number' in text and re.search(r'Address\s+of\s+the\s+Agents',text,re.I) for _,text in layout_pages):
@@ -8235,6 +8254,10 @@ def extract_columnar_broker_compensation_rows(page_texts: list[tuple[int, str]])
     merge repeated name/address rows, and return nothing if any paid block
     cannot be resolved so an incomplete broker set is never sent to FTW.
     """
+    from app.services.schedule_a_three_column_payments import read_compensation_grid
+    grid = read_compensation_grid(page_texts)
+    if grid is not None:
+        return grid.rows if grid.complete else []
     combined = ""
     page_offsets: list[tuple[int, int]] = []
     for page, text in page_texts:
@@ -11171,6 +11194,14 @@ def extract_first_unum_schedule_a_fields(
 
 
 def extract_first_unum_broker_rows(page_texts: list[tuple[int, str]]) -> list[ScheduleABrokerRow]:
+    from app.services.schedule_a_three_column_payments import read_compensation_grid
+    grid = read_compensation_grid(page_texts)
+    if grid is not None:
+        if not grid.complete:
+            for row in grid.rows:
+                row.decision='REVIEW_REQUIRED'
+                row.validation_results.append(ExtractionValidationResult(validator='incomplete_source_compensation_table',status='ERROR',reason=grid.reason))
+        return grid.rows
     joined = "\n".join(normalize_ocr_text(text) for _, text in page_texts)
     if "FIRST UNUM LIFE INSURANCE COMPANY" not in joined.upper() or not re.search(
         r"OFFICIAL ERISA NOTIFICATION|INSURANCE DATA FOR SCHEDULE A", joined, re.IGNORECASE,

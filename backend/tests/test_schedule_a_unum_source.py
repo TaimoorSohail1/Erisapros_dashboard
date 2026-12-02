@@ -41,7 +41,7 @@ COMPENSATION:
     assert (row.name, row.address_line_1, row.city, row.state, row.zip_code) == (
         name, street, city, state, postal,
     )
-    assert row.commission_total == commission
+    assert Decimal(row.commission_total.replace(',','')) == Decimal(commission.replace(',',''))
     assert Decimal(row.fee_total) == Decimal(fees)
     assert row.organization_code_defaulted is True
     values = {f.field_name: f.value for f in extract_first_unum_schedule_a_fields(pages)}

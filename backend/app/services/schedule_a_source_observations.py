@@ -98,7 +98,18 @@ def collect_schedule_a_source_observations(page_texts):
                 'applicability':'Only if line 11 is Yes; this source instruction is not an independently populated answer.',
                 'decision':'SOURCE_ONLY_NOT_AN_OUTBOUND_ANSWER',
             })
-        if re.search(r"SALES[\s\S]{0,140}COMMISSION[\s\S]{0,100}FEES[\s\S]{0,100}COMPENSATION", text, re.I):
+        from app.services.schedule_a_three_column_payments import read_compensation_grid
+        grid = read_compensation_grid([(page,text)])
+        if grid and grid.rows:
+            for row in grid.rows:
+                for value,category,purpose in ((row.commission_total,'commission','COMMISSIONS'),(row.fee_total,'fee','FEES')):
+                    result['broker_components'].append({'broker_name':row.name,'coverage':None,'literal':value,
+                        'amount':value,'category':category,'purpose':purpose,'page':page,'source_text':row.commission_source_text})
+            for extra in grid.additional:
+                result['broker_components'].append({'broker_name':extra['name'],'coverage':None,'literal':extra['amount'],
+                    'amount':extra['amount'],'category':'additional_compensation','purpose':'ADDITIONAL COMPENSATION',
+                    'page':page,'source_text':extra['source_text']})
+        if grid is None and re.search(r"SALES[\s\S]{0,140}COMMISSION[\s\S]{0,100}FEES[\s\S]{0,100}COMPENSATION", text, re.I):
             amount = r"[-+]?\$?(?:\d[\d,]*)?\.\d{2}"
             for match in re.finditer(r"(?m)^[ \t]*(?P<name>[A-Za-z][^\n$]+?)[ \t]+"
                                      + r"[ \t]+".join(rf"(?P<{key}>{amount})" for key in ("commission", "fee", "additional"))

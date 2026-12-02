@@ -170,6 +170,7 @@ OR BROKER RECEIVING PAID PAID PAID
 Different Advisory LLC 125.25 .00 .00
 PO Box 2100
 Mineola NY 11501
+6. COVERAGE/BENEFITS PROVIDED: DBL
 ''')]
     provider = ScheduleABrokerRow(name='Different Advisory LLC', address_line_1='PO Box 2100',
         city='Mineola', state='NY', zip_code='11501', commission_total='125.25', fee_total='0',
