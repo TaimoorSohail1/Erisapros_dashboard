@@ -7,7 +7,7 @@ from datetime import datetime
 import re
 import logging
 from app.models import AuditLog, ExtractedFieldStatus, NormalizedExtractionField
-from app.services.schedule_a_scalar_context import money_proposal
+from app.services.schedule_a_scalar_context import money_proposal, is_money_field
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +29,7 @@ def recheck_scalar(field, native=None):
         for validation in (_validate_candidate_consistency(native), _validate_persons_covered_semantics(native)):
             if validation:
                 replacements[validation.validator] = validation
-    if (str(field.xml_tag or '').endswith('Amt') and money_proposal(field.value) is not None
+    if (is_money_field(field) and money_proposal(field.value) is not None
             and any(v.validator == 'currency' and v.status == 'ERROR' for v in field.validation_results)):
         from app.services.schedule_a_extraction_pipeline import _validate_currency
         replacements['currency'] = _validate_currency(field.value)
@@ -39,7 +39,7 @@ def recheck_scalar(field, native=None):
     after.validation_results = [replacements.get(v.validator, v) for v in after.validation_results]
     if not any(v.status == 'ERROR' for v in after.validation_results) and before_errors & replacements.keys():
         after.status = ExtractedFieldStatus.MATCHED
-        after.proposed_value = (money_proposal(field.value) if str(field.xml_tag or '').endswith('Amt') else field.value)
+        after.proposed_value = (money_proposal(field.value) if is_money_field(field) else field.value)
         after.status_reason = 'Stored scalar checks re-evaluated using retained source values and the shared interpretation rules.'
         after.updated_at = datetime.utcnow()
     return after

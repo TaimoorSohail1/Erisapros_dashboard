@@ -155,3 +155,16 @@ def test_legacy_workbook_enrollment_excerpt_can_recheck_its_semantics_without_a_
         assert after[0].status==ExtractedFieldStatus.MATCHED and after[0].proposed_value=='1581'
         assert len(repo.audit)==1
     asyncio.run(run())
+
+
+def test_legacy_alias_money_mapping_is_rechecked_and_rounded():
+    from app.services.stored_scalar_review import recheck_scalar
+    from app.services.schedule_a_scalar_context import normalize_money_proposal
+    field=ExtractedField(filing_id='test',source_field_name='9b(4). Claims Charged',normalized_field_name='claims charged',
+        mapped_rule_key='schedule_a_part_iii_9b_4_claims_charged',xml_tag='field_9b_4_claims_charged',
+        form_type=FormType.SCHEDULE_A,value='9288269.6434',proposed_value='9288269.6434',status=ExtractedFieldStatus.LOW_CONFIDENCE,
+        validation_results=[{'validator':'currency','status':'ERROR','reason':'Legacy precision check'}])
+    after=recheck_scalar(field)
+    normalize_money_proposal(after)
+    assert after.status==ExtractedFieldStatus.MATCHED
+    assert after.proposed_value=='9288269.64' and after.value=='9288269.6434'
