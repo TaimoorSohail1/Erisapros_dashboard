@@ -4054,9 +4054,8 @@ function brokerRowValidationIssues(row: ScheduleABrokerRow, includeSourceReview 
     }
   }
   if (!String(row.name || "").trim()) issues.push("Broker / person is required.");
-  const organizationCode = String(row.organization_code || "").trim();
-  if (!organizationCode) issues.push("Organization code is required.");
-  else if (!/^[0-9]$/.test(organizationCode)) issues.push("Organization code must be from 0 to 9.");
+  const organizationCode = String(row.organization_code || "3").trim() || "3";
+  if (!/^0?\d$/.test(organizationCode)) issues.push("Organization code must be from 0 to 9.");
   const moneyPattern = /^-?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/;
   for (const [label, value] of [["Commission", row.commission_total], ["Fees", row.fee_total]] as const) {
     if (String(value || "").trim() && !moneyPattern.test(String(value).trim().replace("$", ""))) {

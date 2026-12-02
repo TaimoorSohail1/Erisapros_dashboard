@@ -398,6 +398,15 @@ def _validate_source_evidence(
                 supports_value = True
                 break
     valid = has_page and has_source_text and supports_value
+    if not supports_value and field.field_name.strip().lower().startswith('11.'):
+        # A form heading/certification without an answer is absent evidence,
+        # not an opposite Yes/No answer. Retain explicit contradictory answers.
+        answers = [answer.casefold() for text in source_texts for answer in re.findall(
+            r'(?:11[.)]|fail(?:ed)?\s+to\s+provide|information\s+necessary)[^\n]{0,160}?\b(yes|no|true|false)\b',
+            str(text or ''), re.I)]
+        if not answers:
+            return ExtractionValidationResult(validator='source_evidence', status='WARN',
+                reason='Missing source evidence: the retained excerpt contains no explicit answer to this Yes/No question.')
     return ExtractionValidationResult(
         validator="source_value_conflict" if has_page and has_source_text and not supports_value else "source_evidence",
         status="PASS" if valid else "ERROR",
@@ -449,9 +458,10 @@ def _source_text_supports_value(value: str, source_text: str) -> bool:
 def _validate_candidate_consistency(
     field: NormalizedExtractionField,
 ) -> ExtractionValidationResult:
+    from app.services.schedule_a_scalar_context import covered_candidates
     candidates = {
         _candidate_identity(field.field_name, str(value or ""))
-        for value in [field.value, *field.candidate_values]
+        for value in covered_candidates(field)
         if str(value or "").strip()
     }
     valid = len(candidates) <= 1
@@ -544,18 +554,15 @@ def _validate_persons_covered_semantics(
             return _result("persons_covered_semantics", valid,
                 "Selected the highest valid count in the source covered-lives column." if valid
                 else "Covered-lives count does not match the column maximum.", extracted)
-    evidence_text = " ".join(
-        text
-        for text in [field.source_text, *(item.source_text for item in field.evidence)]
-        if text
-    )
+    from app.services.schedule_a_scalar_context import covered_context
+    evidence_text = covered_context(field)
     normalized = re.sub(r"\s+", " ", evidence_text).strip().lower()
     explicit_totals = {
         match.group(1).replace(",", "")
         for pattern in (
             r"(?:total\s+)?(?:persons?|people|lives?)\s+covered(?:\s+at\s+(?:the\s+)?end)?\D{0,24}([\d,]+)",
             r"total\s+covered\s+(?:persons?|people|lives?)\D{0,24}([\d,]+)",
-            r"(?:subscribers?|employees?)\s*(?:\+|plus|and)\s*dependents?\D{0,24}([\d,]+)",
+            r"(?:subscribers?|employees?)\s*(?:\+|plus|and|&)\s*dependents?\D{0,24}([\d,]+)",
             r"(?:approximate\s+number\s+of\s+)?employees\s+covered\s+at\s+(?:the\s+)?end\s+of\s+(?:the\s+)?plan\s+year\D{0,24}([\d,]+)",
         )
         for match in re.finditer(pattern, normalized, re.IGNORECASE)
@@ -786,13 +793,14 @@ def _validate_integer(value: str) -> ExtractionValidationResult:
 
 
 def _validate_currency(value: str) -> ExtractionValidationResult:
-    valid = _is_currency_amount(value)
-    normalized = parse_decimal(value)
+    from app.services.schedule_a_scalar_context import money_proposal
+    normalized = money_proposal(value)
+    valid = normalized is not None
     return _result(
         "currency",
         valid and normalized is not None,
         "Valid currency amount." if valid else "Expected a valid currency amount.",
-        format(normalized, "f") if valid and normalized is not None else None,
+        normalized,
     )
 
 
@@ -804,8 +812,8 @@ def _validate_boolean(value: str) -> ExtractionValidationResult:
 
 def _validate_organization_code(value: str) -> ExtractionValidationResult:
     clean = value.strip()
-    valid = clean in {"1", "2", "3", "4", "5", "6"}
-    return _result("organization_code", valid, "Valid organization code." if valid else "Expected a supported organization code (1-6).", clean)
+    valid = bool(re.fullmatch(r'0?\d', clean))
+    return _result("organization_code", valid, "Valid organization code." if valid else "Expected a supported organization code (0-9).", str(int(clean)) if valid else clean)
 
 
 def _validate_text(value: str) -> ExtractionValidationResult:

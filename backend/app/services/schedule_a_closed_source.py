@@ -55,6 +55,10 @@ def closed_native_roster(content, pages, coverage):
         return [], None
     if not coverage.get('pages') or not all(p.get('readable') for p in coverage['pages']):
         return [], None
+    from app.services.schedule_a_numbered_recipient import numbered_recipient
+    numbered = numbered_recipient(pages)
+    if numbered:
+        return _corroborate_numbered_words(content, numbered, coverage)
     if all(re.search(r'Address\s+of\s+the\s+Agents', text, re.I)
            and 'Agent Number' in text for _, text in pages):
         return _closed_ruled_roster(content, coverage)
@@ -194,3 +198,51 @@ def proof_matches(proof, rows, coverage, source_sha256):
     return (isinstance(proof, ClosedSourceProof) and proof.source_sha256 == source_sha256
         and proof.roster_sha256 == _fingerprint(rows)
         and proof.coverage_sha256 == hashlib.sha256(json.dumps(coverage, sort_keys=True, separators=(',', ':')).encode()).hexdigest())
+
+
+def _corroborate_numbered_words(content, rows, coverage):
+    """Independently decode every physical word of the complete source packet.
+
+    The layout reader assigns labels/roles; PDFium must agree on each word's
+    physical cell, including other pages. Partial/unreadable reads cannot prove
+    completeness. No provider answer is used as independent evidence.
+    """
+    import pdfplumber
+    import pypdfium2 as pdfium
+    from app.services.schedule_a_pdf_source import source_page
+    from app.services.schedule_a_numbered_recipient import numbered_recipient
+    normalize = lambda text: re.sub(r'\s+', '', str(text or '')).casefold()
+    try:
+        with _PDFIUM_LOCK, pdfplumber.open(BytesIO(content)) as geometry:
+            independent = numbered_recipient([(index + 1, source_page(physical).extract_text(
+                layout=True, x_density=2, y_density=3) or '') for index, physical in enumerate(geometry.pages)])
+            if (len(independent) != len(rows)
+                    or sorted((_key(r), r.organization_code) for r in independent)
+                    != sorted((_key(r), r.organization_code) for r in rows)):
+                return [], None
+            document = pdfium.PdfDocument(content)
+            try:
+                if len(document) != coverage.get('page_count') or len(geometry.pages) != len(document):
+                    return [], None
+                for index, physical in enumerate(geometry.pages):
+                    page = document[index]
+                    textpage = page.get_textpage()
+                    try:
+                        height = page.get_height()
+                        words = source_page(physical).extract_words(x_tolerance=1, y_tolerance=2)
+                        if not words:
+                            return [], None
+                        for word in words:
+                            independent = textpage.get_text_bounded(word['x0'] - .1, height - word['bottom'] - .1,
+                                word['x1'] + .1, height - word['top'] + .1)
+                            if normalize(independent) != normalize(word['text']):
+                                return [], None
+                    finally:
+                        textpage.close()
+                        page.close()
+            finally:
+                document.close()
+    except Exception:
+        return [], None
+    digest = hashlib.sha256(json.dumps(coverage, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    return rows, ClosedSourceProof(hashlib.sha256(content).hexdigest(), _fingerprint(rows), digest)
