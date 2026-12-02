@@ -308,7 +308,9 @@ def _trusted_classification_source(
     for field in fields:
         if scalar_issues(field)[0]:
             continue
-        accepted = (field.status in {ExtractedFieldStatus.MATCHED, ExtractedFieldStatus.EDITED}
+        classified_low_confidence = (field.status == ExtractedFieldStatus.LOW_CONFIDENCE
+            and (str(field.status_reason or '').startswith('Confidence ') or bool(field.validation_results)))
+        accepted = ((field.status in {ExtractedFieldStatus.MATCHED, ExtractedFieldStatus.EDITED} or classified_low_confidence)
                     and _has_meaningful_amount(field.proposed_value or field.value))
         if not (_field_has_trusted_source_evidence(field) or accepted):
             continue

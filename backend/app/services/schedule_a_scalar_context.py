@@ -44,11 +44,15 @@ def money_proposal(value):
     except InvalidOperation:return None
 
 
+def is_money_field(field):
+    from app.services.ftwilliams_tags import resolve_ftw_update_tag
+    return str(resolve_ftw_update_tag(field) or getattr(field, 'xml_tag', '') or '').endswith('Amt')
+
+
 def normalize_money_proposal(field):
     if (str(getattr(field,'status','')).split('.')[-1] in {'EDITED','IGNORED'}
             or getattr(field, 'keep_current_context', None)):return
-    tag=str(getattr(field,'xml_tag','') or '')
-    if not tag.endswith('Amt'):return
+    if not is_money_field(field):return
     value=str(field.proposed_value or '')
     if re.search(r'\.\d{3,}\)?$',value):
         canonical=money_proposal(value)
