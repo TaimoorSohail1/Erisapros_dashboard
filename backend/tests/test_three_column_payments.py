@@ -131,3 +131,29 @@ class ThreeColumnPayments(unittest.TestCase):
 
 
 if __name__ == '__main__': unittest.main()
+
+
+class StoredThreeColumnRecovery(unittest.IsolatedAsyncioTestCase):
+    async def test_mapping_is_saved_without_old_roster_or_provider_stage_when_address_still_needs_review(self):
+        from io import BytesIO
+        from unittest.mock import AsyncMock,patch
+        from pypdf import PdfWriter
+        from app.models import Filing,DocumentType
+        from app.repositories import MemoryRepository
+        from app.services.storage import StorageService
+        from app.services.schedule_a_source_verification import verify_stored_schedule_a_source
+        writer=PdfWriter();writer.add_blank_page(width=612,height=792);out=BytesIO();writer.write(out)
+        content=out.getvalue();sha=hashlib.sha256(content).hexdigest()
+        filing=Filing(id='legacy',file_name='statement.pdf',content_type='application/pdf',file_size=len(content),
+            document_type=DocumentType.SCHEDULE_A,s3_key='stored/statement.pdf',
+            package_documents=[{'document_type':'SCHEDULE_A','file_name':'statement.pdf','s3_key':'stored/statement.pdf','source_sha256':sha}],
+            schedule_a_broker_rows=[ScheduleABrokerRow(name='NFP Corporate Services (NY) LL',commission_total='3415.63',fee_total='0',purpose='170.64')])
+        repo=MemoryRepository();repo.filings['legacy']=filing
+        reads=[{'page':1,'psm':mode,'text':SOURCE if mode==6 else SOURCE.replace('PO Box 9101','PO Box 2100'),'source_sha256':sha} for mode in (4,6)]
+        repo.source_verification_evidence=AsyncMock(return_value={'local_ocr_source_reads':reads,'extraction_stages':[],'document_worksheet_summaries':[]})
+        with patch.object(StorageService,'load_pdf',return_value=content):
+            updated,_=await verify_stored_schedule_a_source(repo,filing,[])
+        self.assertIsNotNone(updated.schedule_a_broker_roster)
+        self.assertEqual(updated.schedule_a_broker_roster.other_disclosures[0]['amount'],'170.64')
+        self.assertEqual(updated.schedule_a_broker_rows[1].commission_total,'3415.63')
+        self.assertEqual(updated.schedule_a_broker_roster.mode,'PRESERVE')

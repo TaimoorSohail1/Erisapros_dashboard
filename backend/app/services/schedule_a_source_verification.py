@@ -143,7 +143,9 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
                 schedule_a_worksheet_summaries=source_summaries,
                 raw=dict(evidence))
             grid_proof = three_column_proof
+            grid_repaired = False
             if grid_proof and apply_compensation_grid(result, grid_proof[0]):
+                grid_repaired = True
                 _, grid, coverage, native_proof = grid_proof
                 independent = grid.rows
                 result.schedule_a_broker_rows=[r.model_copy(deep=True) for r in grid.rows]
@@ -175,7 +177,7 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
                 set_corroborated_totals(result, independent, corroboration='two independent source readers and both printed section totals')
                 repaired = not protected_rows
             else:
-                repaired = repair_source_rows(result, independent) or unbound_payment_mismatch
+                repaired = repair_source_rows(result, independent) or unbound_payment_mismatch or grid_repaired
             # A payee/producer identifier accidentally mapped into org code is
             # a role error, not an explicit unsupported organization code.
             # Confirm the role across complete reads of these exact source bytes.
