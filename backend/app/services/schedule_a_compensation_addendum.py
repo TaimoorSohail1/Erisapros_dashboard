@@ -24,6 +24,16 @@ def _plan(text):
 
 def _identity(text):
     parts=[re.sub(r'\s+',' ',line).strip() for line in text.splitlines() if line.strip()]
+    numeric_address = bool(parts and re.match(r'^\d+\s+\S', parts[0])
+        and not re.search(r'\b(?:LLC|LLP|LP|INC|CORP|CORPORATION|COMPANY|LIMITED|PARTNERSHIP|ADVISORS|AGENCY|INSURANCE|BROKERAGE|SERVICES)\b', parts[0], re.I))
+    if parts and (numeric_address
+            or re.fullmatch(r'\d+\s+[A-Z0-9 .\x27-]+\s+(?:STREET|ST|ROAD|RD|AVENUE|AVE|BOULEVARD|BLVD|DRIVE|DR|PARKWAY|PKWY|LANE|LN|HIGHWAY|HWY|COURT|CT|WAY)\.?',parts[0],re.I)
+            or re.fullmatch(r'P\.?\s*O\.?\s+BOX\s+\S+',parts[0],re.I)
+            or re.fullmatch(r'[A-Z .\x27-]+,?\s+[A-Z]{2}\s+\d{5}(?:-\d{4})?',parts[0],re.I)
+            or re.fullmatch(r'(?:SUITE|STE|UNIT|BLDG|BUILDING)\s+[A-Z0-9-]+',parts[0],re.I)):
+        # A missing payee name must not promote its street, postal line or
+        # unit into a recipient. The source still needs a confirmed identity.
+        return '',[]
     return (parts[0],parts[1:]) if parts else ('',[])
 
 

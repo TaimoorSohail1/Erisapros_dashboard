@@ -318,3 +318,21 @@ rows remain ambiguous; character offsets in wrapped headings are not required
 to match the data row's text offsets. Contract/count signatures must agree in
 both readers. Other validation errors survive, and this does not choose an FTW
 destination or resolve a genuine source/current difference.
+
+A numbered worksheet can print its ending-persons total as `Total (E)` beside
+the abbreviated `Approx. no. of Persons cov.` heading. This total requires the
+complete bounded coverage section, matching group/contract identity, EIN, NAIC,
+ending-year role and valid ordered From/To dates in both original native reads.
+An explicit unchanged zero remains a source fact even when premiums are paid;
+only the exact automatic zero/premium confirmation is superseded by that proof.
+Other business confirmations, different counts and human choices remain held.
+
+A native Word main form and its compensation addendum can close together when
+they repeat the same plan and contract, each paid recipient is named, Schedule C
+is blank, and every monetary cell in all content parts is accounted for. The
+separate bonus is Fees for its literal recipient. Recipient names and physical
+cells remain separate; scalar category fields use the verified aggregate without
+counting summary cells twice. Address fragments cannot substitute for an unnamed
+payee. Revisions, fields, unread form images, unexplained money, competing forms
+and changed source hashes prevent closure. Native Word references describe one
+logical body with distinct sections rather than asserting rendered pagination.

@@ -131,6 +131,8 @@ def closed_word_roster(content):
         paragraphs = parts['word/document.xml']
         text = '\n'.join(paragraphs)
         headings = list(re.finditer(r'Part\s+(?:I|l)\s*Information\s+Concerning\s+Insurance\s+Contract', text, re.I))
+        if len(headings) == 2:
+            return _closed_word_addendum(content, body, parts, headings)
         if len(headings) != 1:
             return None
         # A logo before the form is allowed. Images in or after the completed
@@ -220,6 +222,72 @@ def closed_word_roster(content):
         return None
 
 
+def _closed_word_addendum(content, body, parts, headings):
+    """Close a native main form and its same-plan, same-contract bonus form."""
+    from app.services.schedule_a_compensation_addendum import addendum_roster,RECIPIENT
+    text='\n'.join(parts['word/document.xml'])
+    boundaries=list(re.finditer(r'(?im)^\s*Addendum\s+to\s+Schedules?\s+A\b',text))
+    if len(boundaries)!=1 or not headings[0].start()<boundaries[0].start()<headings[1].start():
+        return None
+    main,extra=text[:boundaries[0].start()],text[boundaries[0].start():]
+    in_form=False
+    for element in body:
+        if re.search(r'Part\s+(?:I|l)\s*Information\s+Concerning\s+Insurance\s+Contract',
+                ' '.join(_paragraphs_et(element)),re.I):in_form=True
+        if in_form and any(node.tag.rsplit('}',1)[-1] in {'drawing','pict'} for node in element.iter()):
+            return None
+    rows=addendum_roster([(1,main),(2,extra)])
+    if len(rows)!=2 or len(list(RECIPIENT.finditer(text)))!=2:
+        return None
+    welfare=_one(r'Part\s+(?:III|lll)\s+Welfare\s+Benefit\s+Contract\s+Information',main)
+    section=_one(r'^\s*2\s*\.?\s*Insurance\s+fees\s+and\s+commissions\s+paid\s+to\s+agents,\s*brokers,\s*and\s*other\s+persons\s*$',main)
+    if welfare is None or section is None or section.start()>=welfare.start():return None
+    header=main[headings[0].start():section.start()]
+    contract=_one(r'\(d\)\s*Contract\s+or\s+identification\s+number\s*:\s*([A-Za-z0-9/-]+)\s*$',header)
+    ein=_one(r'\(b\)\s*EIN\s*:\s*(\d{2}-\d{7})\b',header)
+    naic=_one(r'\(c\)\s*NAIC\s+code\s*:\s*(\d{5})\b',header)
+    persons=_one(r'\(e\)\s*Approximate\s+number\s+of\s+persons\s+covered\s+at\s+the\s+end\s+of\s+policy\s+or\s+contract\s+year\s*:\s*\*?\s*(\d+)\s*$',header)
+    period=_one(r'\(f\)\s*from\s*:\s*(\d{1,2}/\d{1,2}/\d{4})\s*\(g\)\s*to\s*:\s*(\d{1,2}/\d{1,2}/\d{4})',header)
+    if any(m is None for m in (contract,ein,naic,persons,period)):return None
+    dates=[datetime.strptime(value,'%m/%d/%Y') for value in period.groups()]
+    if dates[0]>dates[1]:return None
+    # Four main recipient/summary cells, one separate bonus, and the known
+    # welfare cells must account for all money in every native content part.
+    main_payments=main[section.end():welfare.start()]
+    expected=ALL_CASH.findall(main_payments)+ALL_CASH.findall(extra)
+    if len(ALL_CASH.findall(main_payments))!=4 or len(ALL_CASH.findall(extra))!=1:return None
+    following=main[welfare.end():]
+    for label in (r'Total\s+premiums\s+or\s+subscription\s+charges\s+paid\s+to\s+carrier',
+                  r'Total\s+Fees\s+paid\s+to\s+carrier',
+                  r'Organization\s+not\s+reported\s+in\s+Part\s+1,\s*item\s+2\s+above'):
+        values=list(re.finditer(label+r'\s*:\s*'+MONEY,following,re.I))
+        if len(values)>1:return None
+        expected.extend(m[1] for m in values)
+    all_text='\n'.join('\n'.join(part) for part in parts.values())
+    normalize=lambda values:Counter(Decimal(value.replace(',','')) for value in values)
+    if normalize(ALL_CASH.findall(all_text))!=normalize(expected):return None
+    monetary_text=re.sub(r'\b\d+\s+CFR\s+\d+\.\d+(?:-\d+\([a-z]\))?','',all_text,flags=re.I)
+    if normalize(BARE_MONEY.findall(monetary_text))!=normalize(expected):return None
+    for section_number,row in enumerate(rows,1):
+        # Both sections are in the same native body. These are logical source
+        # references, never a claim about Word's rendered page breaks.
+        row.source_page=1
+        if str(row.organization_code or '').isdigit():row.organization_code=str(int(row.organization_code))
+        for evidence in row.evidence:evidence.page=1
+        for component in row.payment_components:
+            component.source_page=1
+            component.component_id=f'word-body-section-{section_number}-'+component.component_id
+    mark_closed_roster(rows,'The complete native Word main form and same-plan/contract bonus addendum reconcile every recipient and all monetary cells; Schedule C is blank.')
+    sha=hashlib.sha256(content).hexdigest()
+    coverage={'source_sha256':sha,'source_format':'DOCX_NATIVE_PARAGRAPHS','page_count':1,
+        'pages':[{'page':1,'readable':True,'text_sha256':hashlib.sha256(all_text.encode()).hexdigest()}],
+        'parts':sorted(parts),'source_unit':'Complete Word body and auxiliary content parts, not rendered pagination',
+        'native_body_sections':2}
+    proof=ClosedSourceProof(sha,_fingerprint(rows),hashlib.sha256(json.dumps(coverage,sort_keys=True,separators=(',',':')).encode()).hexdigest())
+    return WordSource(contract[1],rows,proof,coverage,persons[1],dates[0].strftime('%m/%d/%Y'),dates[1].strftime('%m/%d/%Y'),
+        {'persons':persons[0],'period':period[0]})
+
+
 def _field_updates(fields, source):
     from app.models import ExtractionValidationResult
     role_values = {
@@ -229,13 +297,20 @@ def _field_updates(fields, source):
         'schedule_a_part_i_3b_amount_of_commissions': (source.rows[0].commission_total, source.rows[0].commission_source_text),
         'schedule_a_part_i_3c_amount_of_fees': (source.rows[0].fee_total, source.rows[0].fee_source_text),
     }
+    if len(source.rows)>1:
+        from app.services.schedule_a_broker_source_repair import set_corroborated_totals
+        totals=NormalizedExtractionResult(provider='Complete native Word recipient cells',fields=[])
+        set_corroborated_totals(totals,source.rows,corroboration='two complete native Word readers, same-contract main form and named bonus addendum')
+        for field in totals.fields:
+            key=('schedule_a_part_i_3b_amount_of_commissions' if field.field_name.startswith('3b.') else 'schedule_a_part_i_3c_amount_of_fees')
+            role_values[key]=(field.value,field.source_text)
     updates = []
     for field in fields:
         if (field.mapped_rule_key not in role_values
                 or field.status in {ExtractedFieldStatus.EDITED, ExtractedFieldStatus.IGNORED}
                 or field.keep_current_context
                 or field.proposed_value not in {'', field.value}
-                or re.search(r'reviewer|manual|marked missing|user', field.status_reason or '', re.I)
+                or re.search(r'reviewer|manual|marked missing|user|client[- ]approved|the client approved', field.status_reason or '', re.I)
                 or any(v.status == 'PASS' and re.search(r'client[- ]approved|the client approved', v.reason or '', re.I)
                        for v in field.validation_results)):
             continue

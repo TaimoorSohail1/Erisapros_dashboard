@@ -47,6 +47,8 @@ def lives_column_selections(pages: list[tuple[int, str]]) -> list[LivesColumnSel
     selections = []
     for page, text in pages:
         lines = text.splitlines()
+        if total := _labelled_ending_total(page, text):
+            selections.append(total)
         for index, header in enumerate(lines):
             inline=_BEGIN_END_LIVES.search(header)
             if inline and re.search(r'INSURANCE\s+INFORMATION',text,re.I) and re.search(r'FORM\s+5500[^\w\n]*SCHEDULE\s+A\b',text,re.I):
@@ -127,6 +129,35 @@ def lives_column_selections(pages: list[tuple[int, str]]) -> list[LivesColumnSel
                 selections.append(LivesColumnSelection(highest, page, selected_row, evidence,
                     tuple(counts), tuple(sorted(contracts)), incomplete or len(contracts) > 1))
     return selections
+
+
+def _labelled_ending_total(page, text):
+    """Read a numbered ending-persons total, not employee benefit-row counts."""
+    flat=re.sub(r'\s+',' ',text).strip()
+    if not re.search(r'Schedule\s+A\s*\(Form\s*5500\)',flat,re.I):return None
+    starts=list(re.finditer(r'Section\s+1\s*:\s*Coverage\b',flat,re.I))
+    ends=list(re.finditer(r'Section\s+2\s*:',flat,re.I))
+    if len(starts)!=1 or len(ends)!=1 or starts[0].end()>=ends[0].start():return None
+    header=flat[starts[0].end():ends[0].start()]
+    groups=re.findall(r'Group\s+Number\s*:\s*([A-Z0-9/-]+)',flat[:starts[0].start()],re.I)
+    contracts=re.findall(r'\(D\)\s*Contract\s+or\s+([A-Z0-9/-]+)',header,re.I)
+    counts=re.findall(r'Total\s*\(E\)\s*(\d+(?:,\d{3})*)(?![\d,.])',header,re.I)
+    eins=re.findall(r'\(B\)\s*EIN\s*:\s*(\d{2}-\d{7})\b',header,re.I)
+    naics=re.findall(r'\(C\)\s*NAIC\s+Code\s*:\s*(\d{5})\b',header,re.I)
+    periods=re.findall(r'\(F\)\s*From\s*(?:\(F\)\s*)?(\d{4}-\d{2}-\d{2})\s*'
+        r'\(G\)\s*To\s*(?:\(G\)\s*)?(\d{4}-\d{2}-\d{2})',header,re.I)
+    if any(len(values)!=1 for values in (groups,contracts,counts,eins,naics,periods)):return None
+    if groups[0].casefold()!=contracts[0].casefold():return None
+    if not all(re.search(pattern,header,re.I) for pattern in (
+            r'ID\s+Number',r'Approx\.?\s*no\.?\s*of\s*Persons\s+cov\.',
+            r'At\s+End\s+of\s+Policy\s+Year',r'Combined\s+Numbers',r'Policy\s+or\s+Contract\s+Year')):
+        return None
+    try:
+        if datetime.strptime(periods[0][0],'%Y-%m-%d')>datetime.strptime(periods[0][1],'%Y-%m-%d'):return None
+    except ValueError:return None
+    count=counts[0].replace(',','')
+    quote=f'Counts in covered-lives column: {count}\nGroup Number: {groups[0]}\n'+flat[starts[0].start():ends[0].start()]
+    return LivesColumnSelection(count,page,0,quote,(count,),(contracts[0].casefold(),))
 
 
 def _wrapped_coverage_selection(
