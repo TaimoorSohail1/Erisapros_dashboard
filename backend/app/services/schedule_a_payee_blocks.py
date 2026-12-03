@@ -101,6 +101,61 @@ def closed_payee_rows(pages):
     return mark_closed_roster(rows,'Every payee block has explicit commission and fee cells, each reconciles to its own compensation total, and every compensation amount is accounted for.')
 
 
+def corroborated_scanned_payee_blocks(content, source_reads):
+    """Close an image-only statement only when both complete OCR packets agree.
+
+    Table borders at line edges are layout. Internal characters, names,
+    addresses and digits are retained, so uncertain OCR cannot be guessed into
+    agreement. Both modes must independently account for every payment cell.
+    """
+    import hashlib
+    import json
+    from pypdf import PdfReader
+    from app.services.extractor import _broker_page_coverage
+    from app.services.schedule_a_broker_roster import _key, _fingerprint
+    from app.services.schedule_a_closed_source import ClosedSourceProof
+
+    digest = hashlib.sha256(content).hexdigest()
+    pdf = PdfReader(BytesIO(content))
+    if not 1 <= len(pdf.pages) <= 20 or any((p.extract_text() or '').strip() for p in pdf.pages):
+        return None
+    packets = []
+    for mode in (4, 6):
+        reads = [r for r in source_reads or [] if r.get('psm') == mode
+            and r.get('source_sha256') == digest]
+        if (len(reads) != len(pdf.pages) or any(type(r.get('page')) is not int
+                or not isinstance(r.get('text'), str) for r in reads)):
+            return None
+        original = sorted((r['page'], r['text']) for r in reads)
+        if [n for n, _ in original] != list(range(1, len(pdf.pages) + 1)):
+            return None
+        if not all(p['readable'] for p in _broker_page_coverage(original)):
+            return None
+        packet = [(n, '\n'.join(line.strip(' \t|\r\f') for line in text.splitlines()))
+            for n, text in original]
+        text = '\n'.join(t for _, t in packet)
+        contracts = re.findall(r'(?im)^Policy\s+Number\s*:\s*(\S+)\s*$', text)
+        periods = re.findall(r'(?im)^Policy\s+Contract\s+Year\s*:\s*([^\n]+)$', text)
+        # Do not combine separate statements or contracts into one destination.
+        if len(contracts) != 1 or len(periods) != 1:
+            return None
+        rows = closed_payee_rows(packet)
+        if not rows:
+            return None
+        signature = (contracts[0], periods[0], sorted(
+            [(*_key(r), r.organization_code) for r in rows], key=repr))
+        packets.append((original, rows, signature))
+    if packets[0][2] != packets[1][2]:
+        return None
+    original, rows, _ = packets[0]
+    coverage = {'source_sha256': digest, 'page_count': len(pdf.pages),
+        'pages': _broker_page_coverage(original), 'source_read_modes': [4, 6],
+        'source_contract': packets[0][2][0]}
+    coverage_hash = hashlib.sha256(json.dumps(coverage, sort_keys=True,
+        separators=(',', ':')).encode()).hexdigest()
+    return original, rows, coverage, ClosedSourceProof(digest, _fingerprint(rows), coverage_hash)
+
+
 def corroborated_payee_blocks(content,pages,coverage):
     rows=closed_payee_rows(pages)
     if not rows:return [],None

@@ -120,6 +120,30 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
                 saved=await repo.save_source_verification(filing,[],{'schedule_a_broker_rows':scoped,'schedule_a_broker_roster':scoped_result.schedule_a_broker_roster})
                 return (saved or filing),fields
         coverage, native_proof, independent, unbound_payment_mismatch = {}, None, None, False
+        if (needs_roster and not any(text.strip() for _, text in pages)
+                and not any(v.validator.startswith('reviewer_') and v.status == 'PASS'
+                    for row in filing.schedule_a_broker_rows for v in row.validation_results)):
+            from app.services.schedule_a_payee_blocks import corroborated_scanned_payee_blocks
+            reads = list((evidence or {}).get('local_ocr_source_reads') or [])
+            scanned = await asyncio.to_thread(corroborated_scanned_payee_blocks, content, reads)
+            if scanned is None and not reads:
+                # Legacy scans can lack retained OCR entirely. Read the original
+                # bytes locally; this does not reupload or contact a provider.
+                from app.services.extractor import extract_image_only_pdf_ocr_pages
+                from pypdf import PdfReader
+                from io import BytesIO
+                if 1 <= len(PdfReader(BytesIO(content)).pages) <= 20:
+                    await asyncio.to_thread(extract_image_only_pdf_ocr_pages, content, source_reads=reads)
+                    scanned = await asyncio.to_thread(corroborated_scanned_payee_blocks, content, reads)
+            if reads:
+                evidence = dict(evidence or {'document_worksheet_summaries': [], 'extraction_stages': []})
+                evidence['local_ocr_source_reads'] = reads
+            if scanned is not None:
+                normalize = lambda value: re.sub(r'[^a-z0-9]', '', str(value).lower())
+                contracts = {normalize(f.value) for f in fields
+                    if f.mapped_rule_key == 'schedule_a_part_i_1d_contract_policy_number' and f.value.strip()}
+                if contracts == {normalize(scanned[2]['source_contract'])}:
+                    _, independent, coverage, native_proof = scanned
         from app.services.schedule_a_three_column_payments import corroborated_grid, apply_compensation_grid
         three_column_proof = await asyncio.to_thread(corroborated_grid, content, pages, (evidence or {}).get('local_ocr_source_reads')) if needs_roster else None
         if not evidence:

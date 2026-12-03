@@ -486,6 +486,18 @@ def _normalize_address_compare(value: str) -> str:
     still detecting changed street numbers, unit values, localities, or ZIPs.
     """
 
+    from app.services.broker_address_policy import split_flat_source_address
+    parts = split_flat_source_address(value)
+    if parts and len(re.findall(r'[A-Za-z0-9]+', parts[0])) >= 3:
+        street, unit, city, state, postal = parts
+        # Expand only a uniquely parsed street suffix. A city or street name
+        # such as St Charles is not a suffix and must retain its own identity.
+        suffixes = {'STREET': 'ST', 'AVENUE': 'AVE', 'ROAD': 'RD', 'PARKWAY': 'PKWY',
+            'DRIVE': 'DR', 'BOULEVARD': 'BLVD', 'LANE': 'LN', 'COURT': 'CT',
+            'TRAIL': 'TRL', 'PLACE': 'PL'}
+        street = re.sub(r'\b(' + '|'.join(suffixes) + r')$',
+            lambda m: suffixes[m[0].upper()], street, flags=re.I)
+        value = ' '.join((street, unit or '', city, state, postal))
     return re.sub(r"[^a-z0-9]", "", value.casefold())
 
 

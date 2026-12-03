@@ -112,3 +112,18 @@ revision, field, hidden text or unread payment image prevents closure. Existing
 broker confirmation, reviewer fields, Keep Current, client-approved values and
 unsaved alternative proposals remain protected. A verified source roster never
 substitutes for FT Williams editability, destination or account authorization.
+
+Image-only recipient-owned compensation statements can use two complete,
+hash-bound OCR packets in distinct segmentation modes. Each packet must close
+every labelled recipient subtotal and every payment token, cover every physical
+page, and identify the same single contract and period. Recipient identity,
+address, organization code and amounts must agree. Only outer table borders are
+removed; internal unclear characters are never guessed. The stored contract
+must match before a proof can replace an unconfirmed roster. Legacy documents
+without retained OCR are read locally from the original bytes. Confirmed
+brokers, reviewer fields and FT Williams receipts remain protected.
+
+Address comparison recognizes standard street suffix abbreviations only after
+a unique literal street/city/state/postal split. It retains house numbers,
+units, locality, postal extensions and names such as St Charles. Formatting
+equivalence keeps the current value and does not authorize a data change.
