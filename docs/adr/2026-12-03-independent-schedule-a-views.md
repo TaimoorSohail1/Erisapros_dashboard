@@ -191,3 +191,9 @@ regions remain disallowed. The reader consumes all later premium amounts and
 both empty Schedule C disclosures; extra names, payments, unknown sections,
 missing totals or independent disagreements prevent closure. Recipient and
 roster reviewer confirmations remain protected during stored-source recovery.
+
+The literal US address splitter also recognizes an ordinal before Floor/FL
+(for example, “21ST FLOOR”). It retains that exact unit separately from the
+street and city. This prevents a complete source address from acquiring a
+partial-address hold during independent recovery. A missing city or competing
+street/city boundaries still fail; no postal or unit value is inferred.
