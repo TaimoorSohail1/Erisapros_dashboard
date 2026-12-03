@@ -89,6 +89,41 @@ def read(pages):
 def changed(old,new):return [(p,t.replace(old,new)) for p,t in PAGES]
 
 
+@pytest.mark.parametrize('prefix',['https:/(', 'https://('])
+def test_ocr_parenthesis_in_a_complete_guardian_footer_does_not_interrupt_payment_detail(prefix):
+    pages=[(p,t+'\n'+prefix+'www.guardiananytime.com/reportsapp/employer/reports/a5500 '+str(p)+'/3') for p,t in PAGES]
+    rows,proof=read(pages)
+    assert proof is not None and len(rows)==3
+    assert sum(len(r.payment_components) for r in rows)==4
+
+
+@pytest.mark.parametrize('arrow',['a','aA'])
+def test_ocr_fees_arrow_before_its_total_fees_caption_is_not_a_recipient(arrow):
+    rows,proof=read(changed('Fees\nTotal fees','Fees '+arrow+'\nTotal fees'))
+    assert proof is not None and len(rows)==3
+    assert next(r for r in rows if r.name=='GAMMA SERVICES INC').fee_total=='30.00'
+
+
+@pytest.mark.parametrize('extra',[
+    'https://www.other.example/reportsapp/employer/reports/a5500 2/3',
+    'https://www.guardiananytime.com/reportsapp/employer/reports/a5500 2/3 $9.00',
+    'Fees aA OTHER RECIPIENT',
+])
+def test_footer_and_caption_handling_never_discards_other_text_or_payments(extra):
+    pages=[(p,t.replace('Total commissions for contract $200.00',
+        'Total commissions for contract $200.00\n'+extra)) for p,t in PAGES]
+    assert not portal_rows(pages)
+
+
+def test_ocr_parentheses_in_explicit_empty_disclosure_captions_preserve_the_whole_packet():
+    pages=changed('Elements(a & c)','Elements(a & (c)')
+    pages=[(p,t.replace('Elements(b. d & e)','Elements(b. d&(e)')) for p,t in pages]
+    rows,proof=read(pages)
+    assert proof is not None and len(rows)==3
+    for extra in [' OTHER RECIPIENT',' $9.00',' 000AB123']:
+        assert not portal_rows([(p,t.replace('Elements(a & (c)','Elements(a & (c)'+extra)) for p,t in pages])
+
+
 def test_cross_page_named_fee_is_recovered_without_copying_it_to_commission_recipients():
     rows,proof=read(PAGES)
     assert proof is not None

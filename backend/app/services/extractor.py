@@ -3780,7 +3780,12 @@ def extract_image_only_pdf_ocr_pages(file_bytes: bytes, *, source_reads: list[di
             # re-run standard forms in column-aware mode and keep the complete
             # packet together. This also covers sparse MetLife form packets.
             packet_text = "\n".join(text for _, text in pages).upper()
-            if not classification_only and "SCHEDULE A" in packet_text and "FORM 5500" in packet_text:
+            guardian_text=re.sub(r'\s+',' ',packet_text)
+            guardian_portal=bool(re.search(r'\bGUARDIAN\b',guardian_text)
+                and re.search(r'SCHEDULE A\s*/\s*5500',guardian_text)
+                and 'THE FOLLOWING FIGURE REPRESENTS COMMISSIONS' in guardian_text
+                and 'THE FOLLOWING FIGURE REPRESENTS FEES' in guardian_text)
+            if not classification_only and (("SCHEDULE A" in packet_text and "FORM 5500" in packet_text) or guardian_portal):
                 sparse_pages: list[tuple[int, str]] = []
                 for index, image_name in enumerate(images, start=1):
                     sparse = subprocess.run(

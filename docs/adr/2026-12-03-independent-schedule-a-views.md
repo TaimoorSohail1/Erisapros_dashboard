@@ -2,6 +2,19 @@
 
 Status: implemented locally; production validation pending.
 
+Image-only Guardian portal reports require two complete hash-bound optical
+packets, using both segmentation modes. Both must independently consume the
+full payment flow and agree on contract, carrier EIN, NAIC, policy period,
+recipient/address, organization code and every physical benefit or fee cell.
+Equal aggregate totals alone do not corroborate different detail allocations.
+Only complete known footer URLs and bounded section-caption OCR variants are
+layout. Additional names, payments, unknown text, missing pages or conflicting
+readings retain review. A legacy single-mode read triggers a fresh original
+read even when its captions wrap across lines; classification previews stay
+single-mode. Broker recovery also requires the source contract and EIN to
+agree with the filing. Reviewer-owned broker lists and client-approved scalar
+amounts are preserved, along with receipts and original source packages.
+
 ## Problem
 
 An uploaded PDF can contain several completed Schedule As, including benefits

@@ -26,11 +26,17 @@ def _packet(pages):
     text='';spans=[]
     for page,body in pages:
         lines=[]
-        for line in body.splitlines():
-            line=_flat(line)
+        source_lines=[_flat(line) for line in body.splitlines() if _flat(line)]
+        for index,line in enumerate(source_lines):
             if (re.fullmatch(r'\d+/\d+/\d+,?\s+\d+:\d+\s+[AP]M\s+Schedule A\s*/\s*5500s\s*-\s*(?:Employer|Producer)\s*\|\s*Guardian',line,re.I)
-                    or re.fullmatch(r'https://www\.guardiananytime\.com/reportsapp/(?:employer|broker)/reports/a5500\s+\d+/\d+',line,re.I)):
+                    or re.fullmatch(r'https:(?://|/\(|//\()www\.guardiananytime\.com/reportsapp/(?:employer|broker)/reports/a5500\s+\d+/\d+',line,re.I)):
                 continue
+            # The portal disclosure arrow can OCR as a/aA. Only this complete
+            # heading immediately before its exact caption is layout, never a
+            # partial recipient name, payment line or arbitrary OCR suffix.
+            if (re.fullmatch(r'Fees (?:a|aA)',line)
+                    and index+1<len(source_lines) and source_lines[index+1].casefold()=='total fees'):
+                line='Fees'
             if line:lines.append(line)
         body=' '.join(lines)
         start=len(text);text+=body+' ';spans.append((page,start,len(text)))
@@ -70,14 +76,18 @@ def _entries(text,*,with_id=True):
 
 def _empty_disclosures(text):
     """Consume complete known headers; leftover names, codes or money fail."""
+    # A scan may read an opening bracket immediately before c/e. Consume only
+    # the complete fixed element caption; additional names/amounts stay visible.
+    ac=r'\(a\s*&\s*\(?c\)'
+    bde=r'\(b[.,]\s*d\s*&\s*\(?e\)'
     patterns=[
-        r'Indirect compensation\s*-\s*Schedule C, Part 1,\s*3, Elements\s*\(a & c\)',
-        r'The following figure represents indirect Compensation to be reported on Schedule C, Part 1,\s*3, Elements\s*\(a & c\)',
+        r'Indirect compensation\s*-\s*Schedule C, Part 1,\s*3, Elements\s*'+ac,
+        r'The following figure represents indirect Compensation to be reported on Schedule C, Part 1,\s*3, Elements\s*'+ac,
         r'Contract Identification \(a\) Name and Address of Recipient of Indirect Compensation \(a\) Amount \(c\)',
         r'Contract Identification Name and Address of Recipient of Indirect Amount \(a\) Compensation \(a\) \(c\)',
         r'Total Indirect Compensation Paid\s*:',
-        r'Indirect compensation\s*-\s*Schedule C, Part 1,\s*3, Elements\s*\(b, d & e\)',
-        r'The following figure represents indirect Compensation information to be reported on Schedule C, Part 1,\s*3, Elements\s*\(b[.,] d & e\)',
+        r'Indirect compensation\s*-\s*Schedule C, Part 1,\s*3, Elements\s*'+bde,
+        r'The following figure represents indirect Compensation information to be reported on Schedule C, Part 1,\s*3, Elements\s*'+bde,
         r'Service Code \(b\) Name and Address \(d\) Indirect Compensation \(e\)',
         r'Back',
     ]
@@ -263,3 +273,77 @@ def corroborated_guardian_portal(content,pages,coverage):
         return [],None
     return rows,ClosedSourceProof(hashlib.sha256(content).hexdigest(),_fingerprint(rows),
         hashlib.sha256(json.dumps(coverage,sort_keys=True,separators=(',',':')).encode()).hexdigest())
+
+
+def _scan_packets(content,source_reads):
+    from io import BytesIO
+    import hashlib
+    from pypdf import PdfReader
+    digest=hashlib.sha256(content).hexdigest();pdf=PdfReader(BytesIO(content))
+    count=len(pdf.pages)
+    if not 1<=count<=20 or any((p.extract_text() or '').strip() for p in pdf.pages):return None
+    packets={}
+    for mode in (4,6):
+        reads=[r for r in source_reads or [] if isinstance(r,dict)
+            and r.get('source_sha256')==digest and r.get('psm')==mode]
+        if (len(reads)!=count or any(type(r.get('page')) is not int
+                or not isinstance(r.get('text'),str) or not r['text'].strip() for r in reads)):
+            continue
+        pages=sorted((r['page'],r['text']) for r in reads)
+        if [p for p,_ in pages]==list(range(1,count+1)):packets[mode]=pages
+    return digest,count,packets
+
+
+def guardian_portal_needs_second_read(content,source_reads):
+    """Recognize a complete legacy single OCR mode, never certify its roster."""
+    inputs=_scan_packets(content,source_reads)
+    if inputs is None or len(inputs[2])!=1:return False
+    text=_flat('\n'.join(t for _,t in next(iter(inputs[2].values()))))
+    return bool(re.search(r'\bGuardian\b',text,re.I) and re.search(r'Schedule A\s*/\s*5500',text,re.I)
+        and re.search(INTRO.format(kind='commissions',letter='b'),text,re.I)
+        and re.search(INTRO.format(kind='fees',letter='c'),text,re.I))
+
+
+def corroborated_scanned_guardian_portal(content,source_reads):
+    """Require both complete optical reads to close the same policy and cells."""
+    import hashlib,json
+    from datetime import datetime
+    from app.services.extractor import _broker_page_coverage,normalize_ocr_text
+    from app.services.schedule_a_broker_roster import _fingerprint,_key,_organization_code
+    from app.services.schedule_a_closed_source import ClosedSourceProof
+    inputs=_scan_packets(content,source_reads)
+    if inputs is None or set(inputs[2])!={4,6}:return None
+    digest,count,packets=inputs;answers=[]
+    normalize=lambda value:re.sub(r'[^a-z0-9]','',str(value or '').casefold())
+    for mode in (4,6):
+        original=packets[mode]
+        if not all(p['readable'] for p in _broker_page_coverage(original)):return None
+        pages=[(p,normalize_ocr_text(t)) for p,t in original]
+        text,_=_packet(pages)
+        intro=re.search(INTRO.format(kind='commissions',letter='b'),text,re.I)
+        if intro is None:return None
+        metadata=text[:intro.start()]
+        plan=re.search(r'Plan Number\b(.*?)(?:Guardian\W*s EIN|Approximate number|Group Insurance|Commissions|$)',metadata,re.I)
+        contracts=set(re.findall(r'\b\d{8}\b',plan[1])) if plan else set()
+        identifiers=re.findall(r"Guardian['’]s EIN\s+Guardian['’]s NAIC\s+(\d{2}-\d{7})\s+(\d{5})\b",metadata,re.I)
+        periods=re.findall(r'\bFrom\s+To\s+(\d{2}/\d{2}/\d{4})\s+(\d{2}/\d{2}/\d{4})\b',metadata,re.I)
+        if len(contracts)!=1 or len(identifiers)!=1 or len(periods)!=1:return None
+        try:
+            if datetime.strptime(periods[0][0],'%m/%d/%Y')>datetime.strptime(periods[0][1],'%m/%d/%Y'):return None
+            rows=portal_rows(pages)
+        except (ValueError,TypeError,StopIteration):return None
+        if not rows:return None
+        # Check individual physical benefit/fee cells, not just equal totals.
+        # Whitespace/punctuation is formatting; differing letters/digits remain.
+        cells=sorted((normalize(r.name),p.source_page,p.source_label,p.amount,normalize(p.source_text))
+            for r in rows for p in r.payment_components)
+        signature=(next(iter(contracts)),identifiers[0],periods[0],
+            sorted([(*_key(r),_organization_code(r)) for r in rows],key=repr),cells)
+        answers.append((original,rows,signature))
+    if answers[0][2]!=answers[1][2]:return None
+    original,rows,identity=answers[0]
+    coverage={'source_sha256':digest,'page_count':count,'pages':_broker_page_coverage(original),
+        'source_read_modes':[4,6],'source_contract':identity[0],'source_carrier_ein':identity[1][0],
+        'source_policy_period':list(identity[2])}
+    coverage_hash=hashlib.sha256(json.dumps(coverage,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+    return original,rows,coverage,ClosedSourceProof(digest,_fingerprint(rows),coverage_hash)

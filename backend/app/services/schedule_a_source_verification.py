@@ -23,10 +23,17 @@ IDENTITY_KEYS = {
 }
 
 
+def _reviewer_owned(field):
+    return bool(field.status in {ExtractedFieldStatus.EDITED,ExtractedFieldStatus.IGNORED}
+        or field.keep_current_context
+        or re.search(r'reviewer|manual|marked missing|user|client[- ]approved|the client approved',field.status_reason or '',re.I)
+        or any(v.status=='PASS' and re.search(r'client[- ]approved|the client approved',v.reason or '',re.I)
+               for v in field.validation_results))
+
+
 def _recoverable(field):
     return (field.mapped_rule_key in IDENTITY_KEYS and field.status == ExtractedFieldStatus.MISSING
-        and not field.value.strip() and not field.proposed_value.strip() and not field.keep_current_context
-        and not re.search(r'reviewer|manual|marked missing|user', field.status_reason or '', re.I))
+        and not field.value.strip() and not field.proposed_value.strip() and not _reviewer_owned(field))
 
 
 async def verify_stored_schedule_a_source(repo, filing, fields):
@@ -124,17 +131,25 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
                 and not any(v.validator.startswith('reviewer_') and v.status == 'PASS'
                     for row in filing.schedule_a_broker_rows for v in row.validation_results)):
             from app.services.schedule_a_payee_blocks import corroborated_scanned_payee_blocks
+            from app.services.schedule_a_guardian_portal import corroborated_scanned_guardian_portal,guardian_portal_needs_second_read
             reads = list((evidence or {}).get('local_ocr_source_reads') or [])
             scanned = await asyncio.to_thread(corroborated_scanned_payee_blocks, content, reads)
-            if scanned is None and not reads:
+            if scanned is None:
+                scanned = await asyncio.to_thread(corroborated_scanned_guardian_portal, content, reads)
+            needs_second = scanned is None and bool(reads) and await asyncio.to_thread(guardian_portal_needs_second_read,content,reads)
+            if scanned is None and (not reads or needs_second):
                 # Legacy scans can lack retained OCR entirely. Read the original
                 # bytes locally; this does not reupload or contact a provider.
                 from app.services.extractor import extract_image_only_pdf_ocr_pages
                 from pypdf import PdfReader
                 from io import BytesIO
                 if 1 <= len(PdfReader(BytesIO(content)).pages) <= 20:
-                    await asyncio.to_thread(extract_image_only_pdf_ocr_pages, content, source_reads=reads)
+                    fresh_reads=[]
+                    await asyncio.to_thread(extract_image_only_pdf_ocr_pages, content, source_reads=fresh_reads)
+                    reads=fresh_reads or reads
                     scanned = await asyncio.to_thread(corroborated_scanned_payee_blocks, content, reads)
+                    if scanned is None:
+                        scanned = await asyncio.to_thread(corroborated_scanned_guardian_portal, content, reads)
             if reads:
                 evidence = dict(evidence or {'document_worksheet_summaries': [], 'extraction_stages': []})
                 evidence['local_ocr_source_reads'] = reads
@@ -142,7 +157,10 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
                 normalize = lambda value: re.sub(r'[^a-z0-9]', '', str(value).lower())
                 contracts = {normalize(f.value) for f in fields
                     if f.mapped_rule_key == 'schedule_a_part_i_1d_contract_policy_number' and f.value.strip()}
-                if contracts == {normalize(scanned[2]['source_contract'])}:
+                eins={normalize(f.value) for f in fields
+                    if f.mapped_rule_key=='schedule_a_part_i_1b_insurance_carrier_ein' and f.value.strip()}
+                ein_matches=not scanned[2].get('source_carrier_ein') or eins=={normalize(scanned[2]['source_carrier_ein'])}
+                if contracts == {normalize(scanned[2]['source_contract'])} and ein_matches:
                     _, independent, coverage, native_proof = scanned
         from app.services.schedule_a_three_column_payments import corroborated_grid, apply_compensation_grid
         three_column_proof = await asyncio.to_thread(corroborated_grid, content, pages, (evidence or {}).get('local_ocr_source_reads')) if needs_roster else None
@@ -257,9 +275,8 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
                     continue
                 field = next((f for f in fields if f.form_type and str(f.form_type) in {'SCHEDULE_A', 'FormType.SCHEDULE_A'}
                     and (f.mapped_label or f.source_field_name) == native.field_name), None)
-                if (field and field.status not in {ExtractedFieldStatus.EDITED, ExtractedFieldStatus.IGNORED}
-                        and not field.keep_current_context and (field.value != native.value or field.proposed_value != native.value)
-                        and not re.search(r'reviewer|manual|user', field.status_reason or '', re.I)):
+                if (field and not _reviewer_owned(field)
+                        and (field.value != native.value or field.proposed_value != native.value)):
                     updates.append((field, field.model_copy(update={'value':native.value, 'proposed_value':native.value,
                         'status':ExtractedFieldStatus.MATCHED, 'confidence':native.confidence, 'page':native.page,
                         'source_text':native.source_text, 'status_reason':'Category sum recovered from labelled physical rows and independent source corroboration.',
@@ -280,8 +297,7 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
                     if printed is not None and str(label).startswith(('3b.','3c.')) else None)
                 wrong_printed_value = printed_value is not None and _money(field.value) != _money(printed_value)
                 if ((not owned and not wrong_printed_value) or label in verified or not str(label).startswith(('3b.', '3c.'))
-                        or field.status in {ExtractedFieldStatus.EDITED, ExtractedFieldStatus.IGNORED}
-                        or field.keep_current_context or re.search(r'reviewer|manual|user',field.status_reason or '',re.I)):
+                        or _reviewer_owned(field)):
                     continue
                 native = originals.get(label) or {}
                 value = printed_value if printed_value is not None else (native.get('value') if native.get('value') is not None else field.value)
