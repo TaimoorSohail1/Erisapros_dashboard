@@ -150,3 +150,11 @@ A bare reporter name can be retained without a write only when a literal
 roles, the legal name agrees and independently source-supported EIN and
 contract match the selected FT Williams record. This creates no global alias
 and does not confirm payment categories or authorize a destination.
+
+When a durable validation hold covers a filing or its parent, preparing the
+comparison preserves its previous send receipt, counters, per-field results,
+readback evidence, approval time and verified-outcome summary. New comparison
+fields, query results and blockers still refresh. This includes historical
+NO_CHANGE completions that did not create a send receipt. Validation does not
+invent a receipt or rewrite the historical outcome from the new comparison.
+Ordinary refreshes outside a validation hold retain their existing behavior.

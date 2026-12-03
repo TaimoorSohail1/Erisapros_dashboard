@@ -876,6 +876,19 @@ class FTWilliamsReviewService:
         self._mark_broker_review_destination(review, fields)
         decision_counts = self._review_decision_count_updates(review)
         review = review.model_copy(update=decision_counts)
+        validation_history = bool(existing_review and await repo.validation_hold_for_filing(filing_id))
+        if validation_history:
+            # Validation refreshes the comparison, not the historical send.
+            # In particular, legacy NO_CHANGE completions have no receipt or
+            # per-field send results; rebuilding them must not erase history.
+            review = review.model_copy(update={key: deepcopy(getattr(existing_review, key)) for key in (
+                'update_receipt', 'update_attempted_count', 'update_confirmed_count',
+                'update_remaining_count', 'update_results', 'update_retry_count',
+                'update_response_xml', 'update_verification_attempted',
+                'update_verification_success', 'update_verification_mismatches',
+                'update_verification_request_xml', 'update_verification_response_xml',
+                'update_readback_observations',
+            )})
         review = await repo.upsert_ftwilliams_review(review)
         filing_contract_updates = {
             "schedule_a_contract_type": extracted_contract_classification.contract_type,
@@ -892,6 +905,11 @@ class FTWilliamsReviewService:
         filing_contract_updates |= self._review_field_count_updates(fields, classification_relevant_fields)
         filing_contract_updates |= decision_counts
         filing_contract_updates |= self.verified_outcome_summary(review)
+        if validation_history:
+            filing_contract_updates |= {key: getattr(filing, key) for key in (
+                'verified_update_count', 'verified_update_at', 'verified_update_action',
+                'verified_receipt_id', 'approved_at', 'automation_completed_at',
+            )}
         if ftw_contract_classification:
             filing_contract_updates |= {
                 "ftw_schedule_a_contract_type": ftw_contract_classification.contract_type,
