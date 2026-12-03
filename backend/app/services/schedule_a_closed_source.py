@@ -61,6 +61,10 @@ def closed_native_roster(content, pages, coverage):
     recipients,proof=corroborated_guardian_tables(content,pages,coverage)
     if proof is not None:
         return recipients,proof
+    from app.services.schedule_a_guardian_portal import corroborated_guardian_portal
+    recipients,proof=corroborated_guardian_portal(content,pages,coverage)
+    if proof is not None:
+        return recipients,proof
     from app.services.schedule_a_recipient_contract_tables import corroborated_recipient_contract_tables
     recipients,proof=corroborated_recipient_contract_tables(content,pages,coverage)
     if proof is not None:

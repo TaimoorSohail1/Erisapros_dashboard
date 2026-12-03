@@ -174,3 +174,20 @@ any populated disclosure remains outside this path. Unknown payments outside
 decoded tables, conflicting plan identities, payment images and independent
 cell disagreements preserve the hold. This does not waive missing editable
 destinations, reviewer choices or any other automation prerequisite.
+
+The Guardian portal flow also has a complete native reader for browser prints
+and modern exports. It joins source page breaks, reconciles every named
+commission summary against that recipient's benefit detail and subtotal, and
+keeps independently named fee recipients separate. Summary and subtotal cells
+are corroboration, not additional payments. Each component retains its actual
+payment page, including a fee whose recipient ID appears on the previous page.
+
+Both native layouts must decode the same complete roster. PDFium must agree
+on every physical text line and the entire page's character inventory; this
+avoids a word-boundary crop including the adjacent slash in “Schedule A/5500”
+without ignoring text or financial discrepancies. A bounded branding image may
+precede the first native title in a modern export. Images in payment/data
+regions remain disallowed. The reader consumes all later premium amounts and
+both empty Schedule C disclosures; extra names, payments, unknown sections,
+missing totals or independent disagreements prevent closure. Recipient and
+roster reviewer confirmations remain protected during stored-source recovery.
