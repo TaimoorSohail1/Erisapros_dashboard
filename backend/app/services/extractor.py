@@ -4980,6 +4980,9 @@ def _read_schedule_a_broker_document(file_bytes: bytes, file_name: str | None = 
         prior_coverage = {p['page']: p for p in page_coverage.get('pages', [])}
         page_coverage['pages'] = [p if p['readable'] else prior_coverage.get(p['page'], p)
                                   for p in _broker_page_coverage(layout_pages)]
+    from app.services.schedule_a_repeated_recipient_letters import repeated_recipient_letters
+    if repeated_recipients := repeated_recipient_letters(layout_pages):
+        return repeated_recipients
     if pdf_document is not None:
         # An exact duplicated physical page is one statement, not a second
         # payment. Require identical drawing streams, resource references,
@@ -5218,6 +5221,8 @@ def extract_tabular_broker_rows(page_texts: list[tuple[int, str]]) -> list[Sched
             continue
         for line in normalized.splitlines():
             stripped = line.strip()
+            if _RULE_DATE_TOKEN.fullmatch(stripped):
+                continue
             match = _TABULAR_BROKER_ROW.match(stripped)
             if not match:
                 continue

@@ -9,6 +9,13 @@ MONEY = r'\$\s*([\d,]+\.\d{2})'
 
 
 def numbered_recipient(pages):
+    if sum(len(re.findall(r'(?im)^\s*(?:Part\s+I,\s*)?3[.\s]+Persons\s+receiving\s+commissions\b',text)) for _,text in pages)>1:
+        from app.services.schedule_a_repeated_recipient_letters import repeated_recipient_letters
+        return repeated_recipient_letters(pages)
+    return _single_numbered_recipient(pages)
+
+
+def _single_numbered_recipient(pages,*,reconcile=True):
     joined = '\n'.join(text for _, text in pages)
     # Unclassified disclosures, repeated schedules, and combined-category
     # statements need their own readers and cannot certify this closed block.
@@ -63,6 +70,8 @@ def numbered_recipient(pages):
         [r'Total\s+Amount\s+of\s+Commissions\s+Paid', r'(?:Total\s+)?Amount\s+of\s+Fees\s+Paid']]
     if any(len(values) != 1 for values in totals):
         return []
+    if not reconcile:
+        return row,tuple(_amount(values[0]) for values in totals),header
     if (Decimal(_amount(totals[0][0])) != Decimal(row.commission_total)
             or Decimal(_amount(totals[1][0])) != Decimal(row.fee_total)):
         return []

@@ -87,3 +87,15 @@ recovered only when two source readers agree on the ending role within one
 schedule. Reviewer edits, Keep Current and client-approved replacements remain
 protected. This source-role correction is independent of the maximum-count
 rule used for supported covered-population tables.
+
+Repeated numbered carrier letters can instead be recipient copies of one
+policy. They are combined only when their full coverage identity, period,
+benefit continuation, premium and repeated policy totals agree. Distinct
+recipient payments must reconcile once to those totals; repeated policy totals
+and premiums are not added. Different benefits, duplicate recipient identities,
+unexplained monetary cells or incomplete physical evidence prevent this path.
+Independent source readers and payment-section image checks still apply.
+
+A full cover-letter date is excluded from the fallback tabular payment reader.
+For example, "August 5, 2026" is a date, while "August Benefits LLC" remains a
+valid recipient name. Dates cannot supply spurious commission or fee amounts.

@@ -80,6 +80,9 @@ def closed_native_roster(content, pages, coverage):
     from app.services.schedule_a_numbered_recipient import numbered_recipient
     numbered = numbered_recipient(pages)
     if numbered:
+        if len(numbered)>1:
+            from app.services.schedule_a_repeated_recipient_letters import corroborated_recipient_letters
+            return corroborated_recipient_letters(content,pages,coverage)
         return _corroborate_numbered_words(content, numbered, coverage)
     if all(re.search(r'Address\s+of\s+the\s+Agents', text, re.I)
            and 'Agent Number' in text for _, text in pages):
