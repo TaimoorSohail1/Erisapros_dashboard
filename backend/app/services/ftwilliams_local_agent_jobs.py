@@ -398,6 +398,8 @@ class FTWLocalAgentService:
         run_id: str,
         before_record_ids: list[str],
     ) -> FTWLocalAgentJob:
+        from app.services.automation_validation import assert_filing_mutations_allowed
+        await assert_filing_mutations_allowed(str(filing.id), self.repo)
         lookup = review.plan_lookup
         if not lookup:
             raise ValueError("A confirmed FT Williams plan lookup is required for the local agent.")
@@ -593,6 +595,11 @@ class FTWLocalAgentService:
             )
             if not candidate:
                 break
+            if await self.repo.validation_hold_for_filing(candidate.filing_id):
+                await self._hold_preflight(candidate, "VALIDATION_ONLY",
+                    "Evaluation-only validation suppresses FT Williams browser actions.")
+                await self.repo.release_ftw_device_job(str(device.id), str(candidate.id))
+                continue
             review = await self.repo.get_ftwilliams_review(candidate.filing_id)
             if review and review.bring_forward_required and not review.current_year_exists:
                 # A polling device with no eligible assigned work must not take
@@ -619,6 +626,13 @@ class FTWLocalAgentService:
                         "status": FTWLocalAgentJobStatus.QUEUED,
                         "claim_token_hash": None, "claim_expires_at": None, "device_id": None,
                     })
+                    await self.repo.release_ftw_device_job(str(device.id), str(candidate.id))
+                    break
+                # Source refresh and device checks perform I/O. Recheck the
+                # durable validation guard at the last dispatch boundary too.
+                if await self.repo.validation_hold_for_filing(candidate.filing_id):
+                    await self._hold_preflight(candidate, "VALIDATION_ONLY",
+                        "Evaluation-only validation suppresses FT Williams browser actions.")
                     await self.repo.release_ftw_device_job(str(device.id), str(candidate.id))
                     break
                 job = await self.repo.mark_ftw_job_dispatched(str(candidate.id), str(device.id),
@@ -775,6 +789,9 @@ class FTWLocalAgentService:
         A submitted/uncertain same-target journal entry also stops copies during
         vendor propagation delays, across filings, workspaces and API processes.
         """
+        if await self.repo.validation_hold_for_filing(job.filing_id):
+            return await self._hold_preflight(job, "VALIDATION_ONLY",
+                "Evaluation-only validation suppresses FT Williams browser actions.")
         from app.services.ftwilliams import FTWilliamsService
         from app.services.ftwilliams_review import FTWilliamsReviewService
         pair = self._browser_plan_ids(job.target_url)

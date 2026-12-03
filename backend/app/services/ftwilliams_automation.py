@@ -532,6 +532,18 @@ class FTWAutomationService:
         *,
         review: FTWilliamsReview | None = None,
     ) -> FTWAutomationDecision:
+        validation_run = await self.repo.validation_hold_for_filing(filing_id)
+        if validation_run:
+            filing = await self.repo.get_filing(filing_id)
+            if not filing:
+                raise ValueError("Filing not found.")
+            current = review or await self.repo.get_ftwilliams_review(filing_id)
+            fields = await self.repo.list_fields(filing_id)
+            decision = self.policy.evaluate(filing, current, fields)
+            decision = decision.model_copy(update={"next_action": "VALIDATION_ONLY"})
+            if filing.automation_status != FTWAutomationStatus.COMPLETED:
+                await self._persist_decision(filing_id, decision, run_id=filing.automation_run_id or str(uuid4()))
+            return decision
         lease_id = str(uuid4())
         acquired = await self.repo.try_acquire_automation_lease(
             filing_id,

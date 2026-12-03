@@ -846,8 +846,8 @@ assert.doesNotMatch(
 );
 assert.match(
   source,
-  /manual-ftw-send-toolbar[\s\S]*?disabled=\{reviewInteractionBusy\}[\s\S]*?onClick=\{requestFtwSend\}[\s\S]*?Send to FT Williams/,
-  "The Send action must be present independently of review/automation state and disabled only during an active request.",
+  /manual-ftw-send-toolbar[\s\S]*?disabled=\{reviewInteractionBusy \|\| Boolean\(filing\.automation_validation_run_id\)\}[\s\S]*?onClick=\{requestFtwSend\}[\s\S]*?Send to FT Williams/,
+  "The Send action stays available for review exceptions, but an active request or evaluation-only hold must disable dispatch.",
 );
 assert.match(
   source,

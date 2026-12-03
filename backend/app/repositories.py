@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from app.config import get_settings
 from app.services.ftwilliams_failures import classify_ftwilliams_failure, failure_reason
 from app.models import (
+    AutomationValidationRun,
     AuditLog,
     ExtractedField,
     ExtractedFieldStatus,
@@ -267,6 +268,11 @@ def from_mongo(data: dict, model):
 
 
 class Repository:
+    async def get_validation_run(self, run_id: str) -> AutomationValidationRun | None: ...
+    async def create_validation_run(self, run: AutomationValidationRun) -> AutomationValidationRun: ...
+    async def update_validation_run(self, run_id: str, values: dict) -> AutomationValidationRun: ...
+    async def validation_hold_for_filing(self, filing_id: str) -> str | None: ...
+    async def validation_hold_for_targets(self, targets: list[dict[str, str]]) -> str | None: ...
     async def ensure_indexes(self) -> None: ...
     async def create_filing(self, filing: Filing) -> Filing: ...
     async def list_filings(self) -> list[Filing]: ...
@@ -417,6 +423,12 @@ class MongoRepository(Repository):
         self.db = self.client[db_name]
 
     async def ensure_indexes(self) -> None:
+        await self.db.automation_validation_runs.create_index("run_id", unique=True, name="validation_run_unique")
+        await self.db.automation_validation_runs.create_index("filing_ids", name="validation_run_filings")
+        await self.db.automation_validation_runs.create_index(
+            [("suppress_writes", 1), ("targets.customer_id", 1), ("targets.plan_id", 1), ("targets.year", 1)],
+            name="validation_run_targets",
+        )
         await self.db.ftwilliams_schemas.create_index(
             "cache_key", name="ftwilliams_schema_cache_key_idx", unique=True
         )
@@ -660,6 +672,7 @@ class MongoRepository(Repository):
             "verified_update_action": 1,
             "verified_receipt_id": 1,
             "automation_run_id": 1,
+            "automation_validation_run_id": 1,
             "automation_bring_forward_target_key": 1,
             "automation_bring_forward_submitted_at": 1,
             "automation_bring_forward_verified_at": 1,
@@ -692,6 +705,47 @@ class MongoRepository(Repository):
             return None
         doc = await self.db.filings.find_one({"_id": ObjectId(filing_id)})
         return from_mongo(doc, Filing) if doc else None
+
+    async def get_validation_run(self, run_id: str) -> AutomationValidationRun | None:
+        doc = await self.db.automation_validation_runs.with_options(read_preference=ReadPreference.PRIMARY).find_one({"run_id": run_id})
+        return AutomationValidationRun.model_validate(doc) if doc else None
+
+    async def create_validation_run(self, run: AutomationValidationRun) -> AutomationValidationRun:
+        doc = await self.db.automation_validation_runs.find_one_and_update(
+            {"run_id": run.run_id}, {"$setOnInsert": run.model_dump(mode="python")},
+            upsert=True, return_document=ReturnDocument.AFTER,
+        )
+        return AutomationValidationRun.model_validate(doc)
+
+    async def update_validation_run(self, run_id: str, values: dict) -> AutomationValidationRun:
+        doc = await self.db.automation_validation_runs.find_one_and_update(
+            {"run_id": run_id}, {"$set": _mongo_update_value(values)}, return_document=ReturnDocument.AFTER,
+        )
+        if not doc:
+            raise ValueError("Validation run not found.")
+        return AutomationValidationRun.model_validate(doc)
+
+    async def validation_hold_for_filing(self, filing_id: str) -> str | None:
+        # Authorization reads cannot use the repository's secondary-preferred default.
+        run = await self.db.automation_validation_runs.with_options(read_preference=ReadPreference.PRIMARY).find_one(
+            {"filing_ids": filing_id, "suppress_writes": True}, {"run_id": 1},
+        )
+        if run:
+            return run["run_id"]
+        if not ObjectId.is_valid(filing_id):
+            return None
+        doc = await self.db.filings.with_options(read_preference=ReadPreference.PRIMARY).find_one(
+            {"_id": ObjectId(filing_id)}, {"automation_validation_run_id": 1},
+        )
+        # A lost run record must not turn a bound filing into a write-authorized one.
+        return (doc or {}).get("automation_validation_run_id")
+
+    async def validation_hold_for_targets(self, targets: list[dict[str, str]]) -> str | None:
+        query = {"suppress_writes": True}
+        if targets:
+            query["$or"] = [{"targets": {"$elemMatch": target}} for target in targets]
+        doc = await self.db.automation_validation_runs.with_options(read_preference=ReadPreference.PRIMARY).find_one(query, {"run_id": 1})
+        return doc["run_id"] if doc else None
 
     async def get_filings_by_ids(self, filing_ids: set[str]) -> list[Filing]:
         object_ids = [ObjectId(value) for value in filing_ids if ObjectId.is_valid(value)]
@@ -1715,7 +1769,7 @@ class MongoRepository(Repository):
         return [from_mongo(doc, FTWLocalAgentJob) for doc in docs]
 
     async def list_ftw_local_agent_jobs_for_filing(self, filing_id: str) -> list[FTWLocalAgentJob]:
-        docs = await self.db.ftw_local_agent_jobs.find({"filing_id": filing_id}).sort("created_at", -1).to_list(100)
+        docs = await self.db.ftw_local_agent_jobs.with_options(read_preference=ReadPreference.PRIMARY).find({"filing_id": filing_id}).sort("created_at", -1).to_list(100)
         return [from_mongo(doc, FTWLocalAgentJob) for doc in docs]
 
     async def mark_ftw_job_dispatched(self, job_id, device_id, claim_token_hash, now) -> FTWLocalAgentJob | None:
@@ -1864,6 +1918,7 @@ class MemoryRepository(Repository):
         return None
 
     def __init__(self):
+        self.automation_validation_runs: dict[str, AutomationValidationRun] = {}
         self.ftw_browser_leases: dict[str, tuple[str, datetime]] = {}
         self.ftw_automation_plan_leases: dict[str, tuple[str, datetime]] = {}
         self.filings: dict[str, Filing] = {}
@@ -1918,6 +1973,39 @@ class MemoryRepository(Repository):
 
     async def get_filing(self, filing_id: str) -> Filing | None:
         return self.filings.get(filing_id)
+
+    async def get_validation_run(self, run_id: str) -> AutomationValidationRun | None:
+        run = self.automation_validation_runs.get(run_id)
+        return run.model_copy(deep=True) if run else None
+
+    async def create_validation_run(self, run: AutomationValidationRun) -> AutomationValidationRun:
+        self.automation_validation_runs.setdefault(run.run_id, run.model_copy(deep=True))
+        return await self.get_validation_run(run.run_id)
+
+    async def update_validation_run(self, run_id: str, values: dict) -> AutomationValidationRun:
+        run = self.automation_validation_runs.get(run_id)
+        if not run:
+            raise ValueError("Validation run not found.")
+        for key, value in values.items():
+            if key.startswith("results."):
+                run.results[key.split(".", 1)[1]] = value
+            else:
+                setattr(run, key, value)
+        return run.model_copy(deep=True)
+
+    async def validation_hold_for_filing(self, filing_id: str) -> str | None:
+        for run in self.automation_validation_runs.values():
+            if run.suppress_writes and filing_id in run.filing_ids:
+                return run.run_id
+        return getattr(self.filings.get(filing_id), "automation_validation_run_id", None)
+
+    async def validation_hold_for_targets(self, targets: list[dict[str, str]]) -> str | None:
+        for run in self.automation_validation_runs.values():
+            if run.suppress_writes and (not targets or any(
+                all(stored.get(k) == v for k, v in target.items()) for target in targets for stored in run.targets
+            )):
+                return run.run_id
+        return None
 
     async def get_filings_by_ids(self, filing_ids: set[str]) -> list[Filing]:
         return [self.filings[filing_id] for filing_id in filing_ids if filing_id in self.filings]
