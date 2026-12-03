@@ -566,6 +566,8 @@ def _validate_persons_covered_semantics(
     from app.services.schedule_a_scalar_context import covered_context
     evidence_text = covered_context(field)
     normalized = re.sub(r"\s+", " ", evidence_text).strip().lower()
+    ending_pattern = r"(?:approximate\s+number\s+of\s+)?(?:persons?|people|lives?)\s+covered\s+at\s+(?:the\s+)?end\s+of\s+(?:the\s+)?(?:policy(?:\s+(?:or\s+)?contract)?|contract|plan)\s+year\s*:?\s*([\d,]+)(?![\d,.])"
+    ending_totals = {match.group(1).replace(",", "") for match in re.finditer(ending_pattern, normalized, re.I)}
     explicit_totals = {
         match.group(1).replace(",", "")
         for pattern in (
@@ -575,7 +577,10 @@ def _validate_persons_covered_semantics(
             r"(?:approximate\s+number\s+of\s+)?employees\s+covered\s+at\s+(?:the\s+)?end\s+of\s+(?:the\s+)?plan\s+year\D{0,24}([\d,]+)",
         )
         for match in re.finditer(pattern, normalized, re.IGNORECASE)
-    }
+    } | ending_totals
+    if ending_totals and len(explicit_totals) != 1:
+        return _result("persons_covered_semantics", False,
+            "Competing printed covered-population totals require source correction.", extracted)
     if re.search(r"\b(?:subscribers?|members?|dependents?)\b", normalized):
         explicit_totals.update(
             match.group(1).replace(",", "")

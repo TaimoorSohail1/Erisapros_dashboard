@@ -136,8 +136,8 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
         from app.services.schedule_a_statement_evidence import statement_identity_fields
         pages = await asyncio.to_thread(extract_pdf_layout_text_pages, content)
         if not filing.schedule_a_parent_filing_id:
-            from app.services.schedule_a_source_groups import partition_schedule_a_pages
-            if len(partition_schedule_a_pages(pages))>1:
+            from app.services.schedule_a_source_groups import partition_schedule_a_pages,potential_mixed_packet
+            if needs_group_check or potential_mixed_packet(pages) or len(partition_schedule_a_pages(pages))>1:
                 from app.services.schedule_a_group_workflow import create_schedule_a_groups
                 groups=await create_schedule_a_groups(repo,filing.id,content=content,pages=pages)
                 if groups:return await repo.get_validation_filing(filing.id),fields

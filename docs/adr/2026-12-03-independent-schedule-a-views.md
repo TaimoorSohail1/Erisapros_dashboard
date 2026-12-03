@@ -229,3 +229,29 @@ or validation error is eligible. Duplicate fields and reviewer/client choices
 are preserved. Recovery also works after the broker roster is already verified,
 without changing that roster. Current FT Williams dates do not participate in
 source recovery; a remaining current/source difference still requires review.
+
+Mixed native/image packets require complete physical-page coverage before
+grouping. Both native readers must return the same page inventory and agree
+on which pages lack text. Physically empty pages retain their positions after
+independent PDF-operator/geometry verification. Other unread pages require one
+complete, hash-bound read in each optical mode. Missing, duplicated, stale or
+disagreeing reads cannot be used to attach an unread report to its neighbor.
+
+Fresh optical reads render only a deterministic, hash-verified view of the
+unread original pages. Their view hash, view page and original-page selection
+remain recorded when mapped back to the original packet and onward to a child.
+No source object is uploaded or rewritten. Completed Guardian portal, Health
+Net service statements and Kaiser carrier headers have explicit boundary and
+identity grammars. Both source packets must agree on those identities as well
+as page boundaries. An incomplete recognizable header blocks grouping instead
+of silently merging with an adjacent schedule. Health Net group suffixes never
+invent a master contract. Boundary verification does not attest recipients,
+payment totals, source scalar interpretations or a destination. Client-approved
+Schedule A choices require source ownership before grouping, just like manual
+edits and explicit Keep Current choices.
+
+The literal ending-population validator recognizes policy contract year and
+policy or contract year labels without relying on a generic text-gap limit.
+An ending label does not suppress a competing printed population total or
+approve a beginning/prior-period value. Existing client-approved population
+rules retain their separate evidence and precedence.

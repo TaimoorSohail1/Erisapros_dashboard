@@ -22,7 +22,54 @@ class SourceScheduleGroup:
     benefit: str | None
 
 
+def _carrier_report_hint(text):
+    flat = re.sub(r'\s+', ' ', text)
+    return bool(
+        re.search(r'Schedule A\s*/\s*5500', flat, re.I) and re.search(r"Guardian['’]s EIN", flat, re.I)
+        or re.search(r'Name of Service Organization\s*:\s*Health Net', flat, re.I)
+        or re.search(r'Part [I|l1]\s*:\s*Information Concerning Insurance Coverage', flat, re.I)
+        and 'kaiser foundation health plan' in flat.casefold()
+    )
+
+
+def _carrier_header(text):
+    """Completed carrier report identity, independent of filename or FTW data."""
+    flat = re.sub(r'\s+', ' ', text).strip()
+    has = lambda label: label.casefold() in flat.casefold()
+    eins = set(re.findall(r'\b[0-9]{2}-[0-9]{7}\b', flat))
+    if (re.search(r'Schedule A\s*/\s*5500', flat, re.I)
+            and all(has(label) for label in ('Plan Name', 'Plan Number'))
+            and re.search(r"Guardian['’]s EIN", flat, re.I)
+            and re.search(r"Guardian['’]s NAIC", flat, re.I)
+            and re.search(r'employees covered at the end of the plan year', flat, re.I)):
+        contracts = set(re.findall(r'\b[0-9]{8}\b', flat))
+        periods = re.findall(r'\bFrom\s+To\s+(\d{2}/\d{2}/\d{4})\s+(\d{2}/\d{2}/\d{4})\b', flat, re.I)
+        printed_eins = re.findall(r"Guardian['’]s EIN\s+(?:Guardian['’]s NAIC\s+)?([0-9]{2}-[0-9]{7})", flat, re.I)
+        if len(contracts) == len(eins) == len(periods) == len(printed_eins) == 1 and printed_eins[0] in eins:
+            return ('Guardian portal', next(iter(contracts)), next(iter(eins)), periods[0])
+    if (re.search(r'following information is for.*form 5500, Schedule A', flat, re.I)
+            and re.search(r'Name of Service Organization\s*:\s*Health Net', flat, re.I)
+            and re.search(r'Tax\s+ID\s*#\s*:\s*[0-9]{2}-[0-9]{7}\b', flat, re.I)
+            and all(has(label) for label in ('Data for Period', 'Benefits and Coverage',
+                'Premiums received by Health Net', 'Commission and bonus amounts paid to broker(s)',
+                'Total Compensation Paid to Brokers')) and len(eins) == 1):
+        # Group suffix detail is not a printed master policy identifier.
+        return ('Health Net statement', None, next(iter(eins)), None)
+    if (re.search(r'Part [I|l1]\s*:\s*Information Concerning Insurance Coverage', flat, re.I)
+            and has('Kaiser Foundation Health Plan')
+            and all(has(label) for label in ('INSURANCE INFORMATION', 'Form 5500',
+                'Information Concerning Insurance Contract Coverage', 'Insurance Carrier NAIC Code',
+                'Total Amount of Commissions Paid:', 'Total Amount of Fees Paid:'))):
+        contracts = re.findall(r'Plan Sponsor Contract or Identification Number\s*:\s*([A-Z0-9/_-]+)', flat, re.I)
+        carrier_eins = re.findall(r'Insurance Carrier Employer Identification Number\s*:\s*([0-9]{2}-[0-9]{7})', flat, re.I)
+        if len(contracts) == len(carrier_eins) == 1:
+            return ('Kaiser statement', contracts[0], carrier_eins[0], None)
+    return None
+
+
 def _starts_schedule(text):
+    if _carrier_header(text):
+        return True
     # Carrier statements can be completed schedules without the official
     # Part I grid. Require the full labelled insurance/contract identity.
     if (re.search(r'INSURANCE\s+INFORMATION',text,re.I)
@@ -43,6 +90,7 @@ def partition_schedule_a_pages(pages):
     if not pages:return []
     pages=sorted(pages)
     if [p for p,_ in pages]!=list(range(1,len(pages)+1)):return []
+    if any(_carrier_report_hint(text) and not _carrier_header(text) for _, text in pages):return []
     starts=[p for p,text in pages if _starts_schedule(text)]
     if not starts:return []
     if starts[0]>1:
@@ -58,6 +106,8 @@ def partition_schedule_a_pages(pages):
         contracts=set(re.findall(r'(?im)\bCONTRACT\s+(?:(?:OR\s+IDENTIFICATION)\s+)?NUMBER\s*:[ \t]*([A-Z0-9][A-Z0-9/_-]*)[ \t]*$',text))
         contracts.update(re.findall(r'(?im)^\s*PART\s+III\s*-[ \t]*([A-Z0-9][A-Z0-9/_-]*)[ \t]*$',text))
         contracts.update(re.findall(r'(?im)^\s*Policy\s+Number\s*:[ \t]*([A-Z0-9][A-Z0-9/_-]*)[ \t]*$',text))
+        carrier = _carrier_header(dict(pages)[start])
+        if carrier and carrier[1]:contracts.add(carrier[1])
         if len(contracts)>1:return []
         benefits={re.sub(r'\s+',' ',v).strip().upper() for v in re.findall(r'(?im)\b7[.)]\s*BENEFIT\s+TYPE\s*:[ \t]*([^\n]+)',text)}
         benefits.update(re.sub(r'\s+',' ',v).strip().upper() for v in re.findall(r'(?im)^\s*Policy\s+Type\s*:[ \t]*([^\n]+)',text))
@@ -69,7 +119,14 @@ def partition_schedule_a_pages(pages):
 
 def corroborated_partition(primary,independent):
     first,second=partition_schedule_a_pages(primary),partition_schedule_a_pages(independent)
-    return first if first and first==second else []
+    identities = lambda pages: [(page, _carrier_header(text)) for page, text in pages if _carrier_header(text)]
+    return first if first and first==second and identities(primary)==identities(independent) else []
+
+
+def potential_mixed_packet(pages):
+    """Route a partial native packet to complete-page verification, not grouping."""
+    headers = sum(bool(_starts_schedule(text) or _carrier_report_hint(text)) for _, text in pages)
+    return headers > 1 or bool(headers and any(not text.strip() for _, text in pages))
 
 
 def source_view_key(original_key,source_sha256,pages):

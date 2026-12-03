@@ -35,7 +35,9 @@ def _has_reviewer_choice(field):
     return bool(field.status==ExtractedFieldStatus.EDITED
         or (field.status==ExtractedFieldStatus.IGNORED and not automatic_ignore)
         or field.keep_current_context or re.search(
-            r'\b(?:marked missing by|(?:edited|confirmed|corrected|selected) by (?:the )?(?:reviewer|user)|manually (?:edited|corrected|selected))\b',reason,re.I))
+            r'\b(?:marked missing by|(?:edited|confirmed|corrected|selected) by (?:the )?(?:reviewer|user)|manually (?:edited|corrected|selected)|client[- ]approved|the client approved)\b',reason,re.I)
+        or any(v.status=='PASS' and re.search(r'client[- ]approved|the client approved',v.reason or '',re.I)
+               for v in field.validation_results))
 
 
 def parent_field_binding(fields):
@@ -175,6 +177,20 @@ async def create_schedule_a_groups(repo,filing_id,*,content=None,pages=None):
     if digest!=document.get('source_sha256'):raise ValueError('Original source identity changed before grouping.')
     pages=pages or await asyncio.to_thread(extract_pdf_layout_text_pages,content)
     independent=await asyncio.to_thread(_independent_pages,content)
+    evidence=await repo.source_verification_evidence(parent.id,document['file_name'],digest)
+    from app.services.schedule_a_hybrid_pages import complete_hybrid_pages,missing_source_pages,read_missing_source_pages
+    reads=(evidence or {}).get('local_ocr_source_reads') or []
+    completed=await asyncio.to_thread(complete_hybrid_pages,content,pages,independent,reads)
+    if completed is None:
+        missing=await asyncio.to_thread(missing_source_pages,content,pages,independent)
+        if not missing:return []
+        fresh=await asyncio.to_thread(read_missing_source_pages,content,document['s3_key'],missing)
+        if not fresh:return []
+        reads=[read for read in reads if read.get('page') not in missing]+fresh
+        completed=await asyncio.to_thread(complete_hybrid_pages,content,pages,independent,reads)
+        if completed is None:return []
+        evidence={**(evidence or {}),'local_ocr_source_reads':reads}
+    pages,independent=completed
     groups=corroborated_partition(pages,independent)
     if len(groups)<2:return []
     parent_review=await repo.get_ftwilliams_review(parent.id)
@@ -206,7 +222,6 @@ async def create_schedule_a_groups(repo,filing_id,*,content=None,pages=None):
         await repo.update_filing(parent.id,{'schedule_a_grouping_state':'PREPARING'})
         rule_snapshot=await FieldRuleService(repo).published_snapshot()
         rules=rule_snapshot.rules;children=[]
-        evidence=await repo.source_verification_evidence(parent.id,document['file_name'],digest)
         for index,group in enumerate(groups,1):
             key=source_view_key(document['s3_key'],digest,group.pages)
             view=await asyncio.to_thread(materialize_source_view,content,decode_source_view(key))
