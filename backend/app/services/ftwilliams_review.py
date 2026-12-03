@@ -5532,7 +5532,7 @@ class FTWilliamsReviewService:
     ) -> list[FTWilliamsComparisonField]:
         from app.services.single_value_policy import restore_single_value_proposal, scalar_issues
         from app.services.schedule_a_scalar_context import normalize_money_proposal
-        from app.services.carrier_spelling import source_verified_carrier_spelling, source_verified_carrier_shorthand
+        from app.services.carrier_spelling import source_verified_carrier_spelling, source_verified_carrier_shorthand, source_verified_carrier_reporter
         for field in fields:
             restore_single_value_proposal(field)
             normalize_money_proposal(field)
@@ -5678,10 +5678,12 @@ class FTWilliamsReviewService:
             retained_matching_noop = False
             noop_candidate = extracted_proposed_value.strip() or str(field.value or "").strip()
             verified_carrier_shorthand = tag == "InsCarrierName" and source_verified_carrier_shorthand(field,fields,current_values)
+            verified_carrier_reporter = tag == "InsCarrierName" and source_verified_carrier_reporter(field,fields,current_values)
             if (field.form_type == FormType.SCHEDULE_A and update_tag
                     and tag not in {"InsFailProvideInfoInd", "InsCarrierEIN", "InsContractNum"} and not skip_extracted_default
                     and current_value.strip() and noop_candidate and not invalid_current_value
-                    and (not values_meaningfully_different(current_value, noop_candidate, tag=tag) or verified_carrier_shorthand)):
+                    and (not values_meaningfully_different(current_value, noop_candidate, tag=tag)
+                         or verified_carrier_shorthand or verified_carrier_reporter)):
                 try:
                     # Retaining an already stored value is not approval of its
                     # extraction. Require a valid field format, keep source
@@ -5696,7 +5698,7 @@ class FTWilliamsReviewService:
                     validation_status = "VALID"
                     validation_message = "The existing FT Williams value is retained without a write; extracted source checks remain recorded."
                     validation_blocking = False
-                    if verified_carrier_shorthand:
+                    if verified_carrier_shorthand or verified_carrier_reporter:
                         proposed_value = current_value
             update_included = bool(
                 tag
@@ -5715,6 +5717,8 @@ class FTWilliamsReviewService:
             elif retains_matching_current:
                 decision = FTWFieldDecision.NO_CHANGE
                 decision_reason = (
+                    "The source identifies the stored reporting name as acting on behalf of this legal carrier for the same EIN and contract; existing name retained without a write."
+                    if verified_carrier_reporter else
                     "The existing FT Williams value already matches; no update or source approval is required."
                     if retained_matching_noop else
                     "The worksheet and FT Williams agree on the dates for the printed policy period. No update is required."

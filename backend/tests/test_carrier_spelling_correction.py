@@ -77,3 +77,37 @@ def test_membership_words_do_not_hide_unlabelled_or_incomplete_name_changes():
         assert values_meaningfully_different(current,value,tag='InsCarrierName')
     tagline=current+' A MEMBER OF THE TOKIO MARINE GROUP'
     assert values_meaningfully_different(current,tagline,tag='PlanSponsorName')
+
+
+def test_report_compiler_name_is_retained_only_with_explicit_source_relationship_and_policy_identity():
+    source=fields()
+    legal='Fidelity Security Life Insurance Company of New York'
+    source[0].value=source[0].proposed_value=legal
+    source[0].source_text='Information Compiled By: EyeMed Vision Care on behalf of the '+legal
+    current={'InsCarrierName':'EYEMED VISION CARE'}
+    row=compare(current,source)
+    assert row.decision==FTWFieldDecision.NO_CHANGE and not row.update_included
+    assert row.proposed_value=='EYEMED VISION CARE'
+    assert source[0].value==legal and 'behalf' in row.decision_reason
+    for change in [{'InsCarrierEIN':'99-9999999'}, {'InsContractNum':'OTHER'},
+                   {'InsCarrierName':'OTHER VISION CARE'}]:
+        assert compare({**current,**change},source).decision==FTWFieldDecision.CONFLICT
+    for quote in ['Information Compiled By: EyeMed Vision Care',
+                  'EyeMed Vision Care on behalf of the '+legal,
+                  'Information Compiled By: EyeMed Vision Care on behalf of the Other Life Insurance Company',
+                  'Information Compiled By: EyeMed Vision Care on behalf of the '+legal+'; payments administered elsewhere']:
+        changed=[f.model_copy(deep=True) for f in source];changed[0].source_text=quote
+        assert compare(current,changed).decision==FTWFieldDecision.CONFLICT
+    source[0].status=ExtractedFieldStatus.EDITED
+    assert compare(current,source).decision==FTWFieldDecision.WILL_UPDATE
+
+
+def test_combined_reporting_name_keeps_the_same_legal_insurer_without_a_name_write():
+    from app.services.ftwilliams_tags import values_meaningfully_different
+    stored='EYEMED VISION CARE ON BEHALF OF FIDELITY SECURITY LIFE INSURANCE CO.'
+    legal='Fidelity Security Life Insurance Company'
+    assert not values_meaningfully_different(stored,legal,tag='InsCarrierName')
+    assert values_meaningfully_different(stored,legal+' of New York',tag='InsCarrierName')
+    assert values_meaningfully_different(stored,'Other Life Insurance Company',tag='InsCarrierName')
+    assert values_meaningfully_different(stored,legal,tag='PlanSponsorName')
+    assert values_meaningfully_different(stored,'EyeMed Vision Care',tag='InsCarrierName')

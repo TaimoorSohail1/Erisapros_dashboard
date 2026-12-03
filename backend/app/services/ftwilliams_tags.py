@@ -460,6 +460,13 @@ def canonical_carrier_legal_name(value: str) -> str:
 def _normalize_carrier_name_compare(value: str) -> str:
     """Compare carrier legal names using the same alias cleanup as updates."""
     name = canonical_carrier_legal_name(value).casefold()
+    reporting_name = re.fullmatch(
+        r"[a-z][a-z &.,'\-]{2,100}?\s+on\s+behalf\s+of\s+(?:the\s+)?(.+)", name,
+    )
+    if reporting_name and re.search(r'\b(?:life|insurance|assurance|health)\b', reporting_name[1]):
+        # The full stored reporting name explicitly includes its legal insurer.
+        # Compare that insurer; never equate a bare compiler name with it here.
+        name = reporting_name[1]
     # A complete, explicitly labelled group-membership tagline is branding,
     # not part of the preceding legal carrier name. Comparison only: preserve
     # the original extraction and payload canonicalization. Truncated logos,

@@ -48,3 +48,31 @@ def source_verified_carrier_shorthand(field,fields,current):
     words=lambda value:tuple(w for w in re.findall(r'[a-z0-9]+',str(value or '').casefold()) if w not in generic)
     source=words(field.proposed_value or field.value);stored=words(current.get('InsCarrierName'))
     return bool(source and source==stored and _source_identity_verified(field,fields,current))
+
+
+def source_verified_carrier_reporter(field, fields, current):
+    """Keep an existing report-compiler name only for an explicitly linked policy.
+
+    This does not equate the compiler and insurer as legal entities, create an
+    alias, or update either name. The source must state the relationship, and
+    both printed policy identifiers must match the selected FTW record.
+    """
+    if (field.status in {ExtractedFieldStatus.EDITED, ExtractedFieldStatus.IGNORED}
+            or field.keep_current_context
+            or re.search(r'reviewer|manual|client[- ]approved', field.status_reason or '', re.I)
+            or any(v.status == 'PASS' and re.search(r'client[- ]approved|the client approved', v.reason or '', re.I)
+                   for v in field.validation_results)):
+        return False
+    match = re.fullmatch(
+        r'Information\s+Compiled\s+By\s*:\s*([A-Za-z][A-Za-z &.,\'-]{2,100}?)'
+        r'\s+on\s+behalf\s+of\s+(?:the\s+)?([A-Za-z][A-Za-z &.,\'-]{2,120})',
+        str(field.source_text or '').strip(), re.I,
+    )
+    if not match:
+        return False
+    def name(value):
+        value = re.sub(r'^the\s+', '', str(value or '').strip(), flags=re.I)
+        return re.sub(r'[^a-z0-9]', '', value.casefold())
+    return bool(name(current.get('InsCarrierName')) == name(match[1])
+        and name(field.proposed_value or field.value) == name(match[2])
+        and _source_identity_verified(field, fields, current))

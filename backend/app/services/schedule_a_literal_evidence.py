@@ -15,7 +15,21 @@ _IDENTITY_PREFIXES = ('1a.', '1b.', '1c.', '1d.', '1e.', '1f.', '1g.')
 
 
 def is_parser_reference(text):
-    return re.sub(r'\s+', ' ', str(text or '')).strip().casefold() in PARSER_REFERENCES
+    normalized = re.sub(r'\s+', ' ', str(text or '')).strip().casefold()
+    return normalized in PARSER_REFERENCES or _is_eyemed_caption(normalized)
+
+
+def _is_eyemed_caption(text):
+    # Summary provenance may include the selected contract, not a source quote.
+    # An actual statement containing a value/label must not match this grammar.
+    return bool(re.fullmatch(r'eyemed vision worksheet(?: vision)?'
+        r'(?: [0-9][0-9/,\-]*(?: [0-9][0-9/,\-]*)*)?',
+        re.sub(r'\s+', ' ', str(text or '')).strip().casefold()))
+
+
+def _quote_field(field_name, reference):
+    return field_name.startswith(_IDENTITY_PREFIXES) or (
+        field_name.startswith('10a.') and _is_eyemed_caption(reference))
 
 
 def _literal_supports(field, text):
@@ -54,7 +68,7 @@ def bind_parser_source_evidence(fields, pages):
             continue
         field.source_text = None
         field.evidence = [e.model_copy(update={'source_text':None}) for e in field.evidence]
-        if not field.field_name.startswith(_IDENTITY_PREFIXES):
+        if not _quote_field(field.field_name, reference):
             continue
         ordered = sorted(pages, key=lambda p: (p[0] != field.page, p[0]))
         quote = None
@@ -75,11 +89,13 @@ def bind_parser_source_evidence(fields, pages):
 
 def recoverable_parser_field(field):
     from app.services.single_value_policy import informational_validation
-    return bool((field.mapped_label or field.source_field_name).startswith(_IDENTITY_PREFIXES)
+    return bool(_quote_field(field.mapped_label or field.source_field_name, field.source_text)
         and is_parser_reference(field.source_text) and field.value.strip()
         and field.status not in {ExtractedFieldStatus.EDITED, ExtractedFieldStatus.IGNORED}
         and not field.keep_current_context and field.proposed_value in ('', field.value)
-        and not re.search(r'reviewer|manual|marked missing|user', field.status_reason or '', re.I)
+        and not re.search(r'reviewer|manual|marked missing|user|client[- ]approved|the client approved', field.status_reason or '', re.I)
+        and not any(v.status == 'PASS' and re.search(r'client[- ]approved|the client approved', v.reason or '', re.I)
+                    for v in field.validation_results)
         and not any(v.status == 'ERROR' and v.validator != 'source_value_conflict'
                     and not informational_validation(v) for v in field.validation_results))
 

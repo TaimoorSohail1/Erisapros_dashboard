@@ -135,3 +135,18 @@ remaining legal name must match under existing comparison rules. Truncated
 taglines, geographic qualifiers, different legal carriers and sponsor names
 remain significant. A matching name is excluded from updates; this rule does
 not approve missing source evidence or bypass any other filing prerequisite.
+
+EyeMed summary captions containing a contract number are parser provenance,
+not quotations. New extraction and stored-field refresh recognize the exact
+caption grammar. Literal quotes replace captions only where the original
+source contains the value. Absent quotes follow the existing informational
+single-value policy and never claim source verification. Competing candidates,
+policy-group holds and reviewer/client-approved fields remain protected.
+
+The reporting name and legal insurer are separate roles. A stored combined
+"reporter on behalf of insurer" name compares using its explicit legal insurer.
+A bare reporter name can be retained without a write only when a literal
+"Information Compiled By ... on behalf of ..." source quote identifies both
+roles, the legal name agrees and independently source-supported EIN and
+contract match the selected FT Williams record. This creates no global alias
+and does not confirm payment categories or authorize a destination.
