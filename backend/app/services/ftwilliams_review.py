@@ -129,11 +129,39 @@ def clear_ftw_current_snapshot_cache() -> None:
 
 def _is_source_less_zero_default(field: ExtractedField) -> bool:
     """Treat an unsourced parser default of zero as missing, not extracted data."""
-    if field.status == ExtractedFieldStatus.EDITED:
+    from app.services.schedule_a_classification import NONEXPERIENCE_ZERO_RULES
+    from app.services.single_value_policy import informational_validation
+
+    if (
+        field.status in {ExtractedFieldStatus.EDITED, ExtractedFieldStatus.IGNORED}
+        or field.keep_current_context
+        or re.search(r"reviewer|manual|client[- ]approved|the client approved", field.status_reason or "", re.I)
+        or any(
+            validation.status == "PASS"
+            and re.search(r"client[- ]approved|the client approved", validation.reason or "", re.I)
+            for validation in field.validation_results
+        )
+    ):
         return False
     if str(field.source_text or "").strip() or field.page is not None:
         return False
-    if not re.search(r'\bdefault\b', str(field.status_reason or ''), re.I):
+    if any(validation.status == "ERROR" and not informational_validation(validation)
+           for validation in field.validation_results):
+        return False
+    # This known classification fallback contains no extracted amount. Omitting
+    # its optional update does not accept a classification or approve evidence.
+    unwritten_classification_default = (
+        field.form_type == FormType.SCHEDULE_A
+        and field.mapped_rule_key in NONEXPERIENCE_ZERO_RULES
+        and field.status == ExtractedFieldStatus.LOW_CONFIDENCE
+        and not str(field.value or "").strip()
+        and str(field.proposed_value or "").strip() in {"0", "0.00"}
+        and field.status_reason == (
+            "Automatically derived as zero for a nonexperience-rated Schedule A, but needs Review "
+            "because page-level classification evidence is missing or uncertain."
+        )
+    )
+    if not unwritten_classification_default and not re.search(r'\bdefault\b', str(field.status_reason or ''), re.I):
         # An explicit extracted zero is a value. Missing provenance alone does
         # not establish that the parser invented it.
         return False
@@ -5585,7 +5613,7 @@ class FTWilliamsReviewService:
             proposed_value = extracted_proposed_value if extracted_proposed_value.strip() else current_value
             update_allowed = update_field_ids is None or id(field) in update_field_ids
             update_exclusion_reason = None
-            if not update_allowed and not orphaned_code_default:
+            if not update_allowed and not skip_extracted_default:
                 if field.form_type == FormType.FORM_5500:
                     update_exclusion_reason = self._unsafe_form_5500_field_reason(field, current_values)
                 elif field.form_type == FormType.SCHEDULE_A:
@@ -5625,6 +5653,13 @@ class FTWilliamsReviewService:
                 validation_status = "REVIEW_REQUIRED"
                 validation_message = update_exclusion_reason
                 validation_blocking = True
+            if source_less_zero_default and current_value.strip() and update_tag:
+                try:
+                    self._validated_field_value(field.model_copy(update={"proposed_value": current_value}))
+                except FTWPayloadValidationError as exc:
+                    validation_status = "INVALID"
+                    validation_message = "The current FT Williams value needs review: " + exc.issues[0].reason
+                    validation_blocking = True
             retains_matching_current = (
                 field.form_type == FormType.SCHEDULE_A
                 and field.status == ExtractedFieldStatus.LOW_CONFIDENCE
@@ -5638,7 +5673,10 @@ class FTWilliamsReviewService:
                 ))
                 and not values_meaningfully_different(current_value, field.value, tag=tag)
             )
-            if scalar_blockers and field.status == ExtractedFieldStatus.LOW_CONFIDENCE and not retains_matching_current:
+            if (
+                scalar_blockers and field.status == ExtractedFieldStatus.LOW_CONFIDENCE
+                and not retains_matching_current and not source_less_zero_default
+            ):
                 validation_status = 'REVIEW_REQUIRED'
                 validation_message = '; '.join(scalar_blockers)
                 validation_blocking = True
@@ -5747,10 +5785,20 @@ class FTWilliamsReviewService:
             elif not extracted_proposed_value.strip():
                 if current_value.strip():
                     decision = FTWFieldDecision.KEEP_CURRENT
-                    decision_reason = "Extraction is blank, so the current FT Williams value will be preserved."
+                    decision_reason = (
+                        "No source amount was extracted; the automatic zero is omitted and the current "
+                        "FT Williams value is retained without a write."
+                        if source_less_zero_default
+                        else "Extraction is blank, so the current FT Williams value will be preserved."
+                    )
                 else:
                     decision = FTWFieldDecision.SKIP_EMPTY
-                    decision_reason = "Extraction and FT Williams are both blank, so the field will be skipped."
+                    decision_reason = (
+                        "No source amount was extracted; the automatic zero is omitted and the empty "
+                        "field is skipped without a write."
+                        if source_less_zero_default
+                        else "Extraction and FT Williams are both blank, so the field will be skipped."
+                    )
             elif not changed:
                 decision = FTWFieldDecision.NO_CHANGE
                 decision_reason = "The extracted and current FT Williams values match."
@@ -5846,6 +5894,8 @@ class FTWilliamsReviewService:
             if field.status == ExtractedFieldStatus.LOW_CONFIDENCE and scalar_issues(field)[0]:
                 continue
             if field.form_type != form_type:
+                continue
+            if _is_source_less_zero_default(field):
                 continue
             if not resolve_ftw_update_tag(field):
                 continue

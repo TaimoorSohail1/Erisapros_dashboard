@@ -210,3 +210,12 @@ The literal US address splitter also recognizes an ordinal before Floor/FL
 street and city. This prevents a complete source address from acquiring a
 partial-address hold during independent recovery. A missing city or competing
 street/city boundaries still fail; no postal or unit value is inferred.
+
+An optional earned-premium, incurred-claims or retention zero generated solely
+because classification evidence is absent is not an extracted amount. Where
+the original value, source page and quote are all absent, the known generated
+fallback is omitted from outbound updates. Blank destinations remain blank and
+valid current amounts remain unchanged. This does not confirm a rating type or
+alter the stored source checks. Explicit source zeros, genuine validation errors,
+reviewer/client-approved values, invalid current amounts and actual rating
+conflicts remain protected. Insurance Schedule A Question 11 is unchanged.
