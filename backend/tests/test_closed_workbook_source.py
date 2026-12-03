@@ -96,6 +96,16 @@ def test_all_sheets_checked_and_duplicate_policy_grid_not_assumed_same():
     book=load_workbook(BytesIO(source()));book.copy_worksheet(book.active);b=BytesIO();book.save(b)
     assert closed_workbook_roster(b.getvalue()) is None
 
+
+def test_additional_compensation_sheet_cannot_hide_behind_plural_heading():
+    from openpyxl import load_workbook
+    book=load_workbook(BytesIO(source()))
+    extra=book.create_sheet('Extra')
+    extra.append(['Commissions paid'])
+    extra.append(['Other Recipient LLC',50])
+    b=BytesIO();book.save(b)
+    assert closed_workbook_roster(b.getvalue()) is None
+
 def test_stored_workbook_recovers_real_broker_without_reviewer_confirmation():
     async def run():
         content=source();repo=MemoryRepository()

@@ -128,7 +128,7 @@ def closed_workbook_roster(content):
                 summary=_summary_roster(sheet,page,text)
                 if summary is False:return None
                 if summary is not None:grids.append(summary)
-                elif re.search(r'\b(?:broker|commission|fees|bonus|compensation)\b',text,re.I):return None
+                elif re.search(r'\b(?:brokers?|commissions?|fees?|bonus(?:es)?|compensations?|payments?)\b',text,re.I):return None
         if len(grids)!=1:return None
         coverage={'source_sha256':hashlib.sha256(content).hexdigest(),'page_count':len(pages),
                   'pages':[{'page':p,'readable':True,'text_sha256':hashlib.sha256(t.encode()).hexdigest()} for p,t in pages]}
