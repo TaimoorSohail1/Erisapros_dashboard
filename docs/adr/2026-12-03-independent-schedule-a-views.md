@@ -263,3 +263,27 @@ group creation. Actual native header boundaries, unread pages adjacent to a
 recognized header, or explicit source-group errors determine that routing.
 This preserves an independently verified single-source broker roster while
 retaining the complete-page requirement for an actual mixed-source packet.
+
+Kaiser's seven-slot insurance statement has a complete source reader. Every
+recipient's separately labelled commission and fee cells must agree with the
+same named recipient; all seven slots, printed category totals, premium and
+later certification are consumed. Bonus detail is included in the printed fee
+cell and is not added again. Nonzero unnamed slots, unresolved nonmonetary
+compensation, extra money, missing sections and differing physical cells fail
+closure. The Part IV issuer certification signer is not a paid broker.
+
+Both complete native readers or both hash-bound optical modes must agree on
+the policy identity, metadata, recipients, addresses and individual monetary
+cells. A native read cannot attest unread image contents. A complete legacy
+single optical mode may trigger a fresh pair without any provider call or
+original upload. Source recovery still requires the stored contract and EIN
+to match the independently read identity.
+
+An unchanged, automatically extracted scalar may then be rebound to its
+verified source role. A printed Contract Year month range supports its first
+and last calendar-day boundaries; those days are explicitly described as
+derived rather than separately printed. A single verified recipient and its
+labelled payment cells support the matching broker name and derived purpose.
+Different values/proposals, duplicate fields, other validation errors, other
+forms and reviewer/client choices remain held. This recovery does not choose
+a missing FT Williams destination or resolve a source/current value conflict.

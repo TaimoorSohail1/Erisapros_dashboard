@@ -81,6 +81,16 @@ def _recover_period_roles(fields, scanned, source_sha):
     return updates
 
 
+def _source_identity_matches(fields, coverage):
+    normalize = lambda value: re.sub(r'[^a-z0-9]', '', str(value).lower())
+    contracts = {normalize(f.value) for f in fields
+        if f.mapped_rule_key == 'schedule_a_part_i_1d_contract_policy_number' and f.value.strip()}
+    eins = {normalize(f.value) for f in fields
+        if f.mapped_rule_key == 'schedule_a_part_i_1b_insurance_carrier_ein' and f.value.strip()}
+    return (contracts == {normalize(coverage['source_contract'])}
+        and (not coverage.get('source_carrier_ein') or eins == {normalize(coverage['source_carrier_ein'])}))
+
+
 async def verify_stored_schedule_a_source(repo, filing, fields):
     # Freeze preimages before storage I/O; the in-memory repository returns live models.
     filing = filing.model_copy(deep=True)
@@ -115,6 +125,9 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
     from app.services.schedule_a_population_recovery import population_candidate,population_updates
     population_fields=[f for f in fields if population_candidate(f)]
     period_fields = [f for f in fields if _period_candidate(f)]
+    from app.services.schedule_a_kaiser_statement import (kaiser_scalar_candidate, kaiser_scalar_updates,
+        corroborated_kaiser_statement, kaiser_needs_second_read)
+    kaiser_fields = [f for f in fields if kaiser_scalar_candidate(f) and re.search(r'\bKaiser\b', f.source_text or '', re.I)]
     roster = filing.schedule_a_broker_roster
     needs_roster = bool(not getattr(roster, 'reviewer_confirmation', None)
         and not (broker_roster_is_complete(filing.schedule_a_broker_rows, roster)
@@ -124,7 +137,7 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
             for field in fields for v in field.validation_results)
     needs_group_check=bool(not filing.schedule_a_parent_filing_id and (
         len(filing.schedule_a_worksheet_summaries)>1 or source_group_errors))
-    if not missing and not needs_roster and not parser_fields and not population_fields and not needs_group_check and not period_fields:
+    if not missing and not needs_roster and not parser_fields and not population_fields and not needs_group_check and not period_fields and not kaiser_fields:
         return filing, fields
     # Evidence must be tied to these exact bytes, never merely the same filename.
     evidence = await repo.source_verification_evidence(filing.id, document['file_name'], source_sha)
@@ -160,7 +173,7 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
                 details={'source_sha256':source_sha, 'recovered_rule_keys':[old.mapped_rule_key for old,new in literal_updates],
                     'literal_quote_count':sum(bool(new.source_text) for old,new in literal_updates),
                     'missing_quote_count':sum(not new.source_text for old,new in literal_updates)}))
-        if not missing and not needs_roster and not period_fields:
+        if not missing and not needs_roster and not period_fields and not kaiser_fields:
             return filing, fields
         if (not getattr(filing.schedule_a_broker_roster,'reviewer_confirmation',None)
                 and not any(v.validator.startswith('reviewer_') and v.status=='PASS' for r in filing.schedule_a_broker_rows for v in r.validation_results)
@@ -178,7 +191,7 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
                 return (saved or filing),fields
         coverage, native_proof, independent, unbound_payment_mismatch = {}, None, None, False
         period_updates = []
-        if ((needs_roster or period_fields) and not any(text.strip() for _, text in pages)
+        if ((needs_roster or period_fields or kaiser_fields) and not any(text.strip() for _, text in pages)
                 and not any(v.validator.startswith('reviewer_') and v.status == 'PASS'
                     for row in filing.schedule_a_broker_rows for v in row.validation_results)):
             from app.services.schedule_a_payee_blocks import corroborated_scanned_payee_blocks
@@ -187,7 +200,11 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
             scanned = await asyncio.to_thread(corroborated_scanned_payee_blocks, content, reads)
             if scanned is None:
                 scanned = await asyncio.to_thread(corroborated_scanned_guardian_portal, content, reads)
-            needs_second = scanned is None and bool(reads) and await asyncio.to_thread(guardian_portal_needs_second_read,content,reads)
+            if scanned is None:
+                scanned = await asyncio.to_thread(corroborated_kaiser_statement, content, reads)
+            needs_second = scanned is None and bool(reads) and (
+                await asyncio.to_thread(guardian_portal_needs_second_read,content,reads)
+                or await asyncio.to_thread(kaiser_needs_second_read,content,reads))
             if scanned is None and (not reads or needs_second):
                 # Legacy scans can lack retained OCR entirely. Read the original
                 # bytes locally; this does not reupload or contact a provider.
@@ -201,19 +218,24 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
                     scanned = await asyncio.to_thread(corroborated_scanned_payee_blocks, content, reads)
                     if scanned is None:
                         scanned = await asyncio.to_thread(corroborated_scanned_guardian_portal, content, reads)
+                    if scanned is None:
+                        scanned = await asyncio.to_thread(corroborated_kaiser_statement, content, reads)
             if reads:
                 evidence = dict(evidence or {'document_worksheet_summaries': [], 'extraction_stages': []})
                 evidence['local_ocr_source_reads'] = reads
             if scanned is not None:
-                normalize = lambda value: re.sub(r'[^a-z0-9]', '', str(value).lower())
-                contracts = {normalize(f.value) for f in fields
-                    if f.mapped_rule_key == 'schedule_a_part_i_1d_contract_policy_number' and f.value.strip()}
-                eins={normalize(f.value) for f in fields
-                    if f.mapped_rule_key=='schedule_a_part_i_1b_insurance_carrier_ein' and f.value.strip()}
-                ein_matches=not scanned[2].get('source_carrier_ein') or eins=={normalize(scanned[2]['source_carrier_ein'])}
-                if contracts == {normalize(scanned[2]['source_contract'])} and ein_matches:
+                if _source_identity_matches(fields, scanned[2]):
                     _, independent, coverage, native_proof = scanned
-                    period_updates = _recover_period_roles(fields, scanned, source_sha)
+                    period_updates = _recover_period_roles(fields, scanned, source_sha) + kaiser_scalar_updates(fields, scanned, source_sha)
+        if ((needs_roster or kaiser_fields) and any(text.strip() for _, text in pages)
+                and any(re.search(r'Kaiser Foundation Health Plan', text, re.I) for _, text in pages)
+                and not any(v.validator.startswith('reviewer_') and v.status == 'PASS'
+                    for row in filing.schedule_a_broker_rows for v in row.validation_results)):
+            complete = await asyncio.to_thread(corroborated_kaiser_statement, content)
+            if complete is not None and _source_identity_matches(fields, complete[2]):
+                _, independent, coverage, native_proof = complete
+                period_updates = kaiser_scalar_updates(fields, complete, source_sha)
+                evidence = dict(evidence or {'document_worksheet_summaries': [], 'extraction_stages': []})
         from app.services.schedule_a_three_column_payments import corroborated_grid, apply_compensation_grid
         three_column_proof = await asyncio.to_thread(corroborated_grid, content, pages, (evidence or {}).get('local_ocr_source_reads')) if needs_roster else None
         if not evidence:

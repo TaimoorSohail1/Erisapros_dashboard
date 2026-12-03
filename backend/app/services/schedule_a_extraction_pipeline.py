@@ -335,6 +335,10 @@ def _validate_source_evidence(
     if is_approved_missing_field_default(field):
         return ExtractionValidationResult(validator="source_evidence", status="PASS",
             reason="Value follows the customer-approved missing-value default; no printed value or OCR confidence is claimed.")
+    from app.services.schedule_a_kaiser_statement import supported_kaiser_role
+    kaiser_role = supported_kaiser_role(field)
+    if kaiser_role:
+        return ExtractionValidationResult(validator="source_evidence", status="PASS", reason=kaiser_role)
     from app.services.schedule_a_confirmed_clarifications import has_confirmed_rule
     if field.field_name.strip().lower().startswith("1e.") and has_confirmed_rule(field, "count_from_6a2"):
         from app.services.schedule_a_confirmed_clarifications import WORKSHEET_PROVIDER
