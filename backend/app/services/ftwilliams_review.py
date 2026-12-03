@@ -5737,6 +5737,8 @@ class FTWilliamsReviewService:
                 decision_reason = (
                     "The source identifies the stored reporting name as acting on behalf of this legal carrier for the same EIN and contract; existing name retained without a write."
                     if verified_carrier_reporter else
+                    "The source-supported EIN and contract agree and only generic legal wording differs; existing carrier name retained without a write."
+                    if verified_carrier_shorthand else
                     "The existing FT Williams value already matches; no update or source approval is required."
                     if retained_matching_noop else
                     "The worksheet and FT Williams agree on the dates for the printed policy period. No update is required."

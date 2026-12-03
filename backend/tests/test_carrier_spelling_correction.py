@@ -1,5 +1,7 @@
 from app.models import ExtractedField, ExtractedFieldStatus, FormType, FTWFieldDecision
 from app.services.ftwilliams_review import FTWilliamsReviewService
+from app.models import ExtractionValidationResult
+import pytest
 
 
 def fields():
@@ -111,3 +113,84 @@ def test_combined_reporting_name_keeps_the_same_legal_insurer_without_a_name_wri
     assert values_meaningfully_different(stored,'Other Life Insurance Company',tag='InsCarrierName')
     assert values_meaningfully_different(stored,legal,tag='PlanSponsorName')
     assert values_meaningfully_different(stored,'EyeMed Vision Care',tag='InsCarrierName')
+
+
+def missing_name_quote():
+    source=fields()
+    source[0].value=source[0].proposed_value='The Guardian Life Insurance Company of America'
+    source[0].page=None;source[0].source_text=None;source[0].status=ExtractedFieldStatus.LOW_CONFIDENCE
+    source[0].status_reason='Automatic extraction requires a source page and source text that supports the extracted value.'
+    source[0].validation_results=[ExtractionValidationResult(validator='carrier_name',status='PASS',reason='Valid carrier name.'),
+        ExtractionValidationResult(validator='source_evidence',status='WARN',reason=source[0].status_reason)]
+    return source
+
+
+def test_missing_legal_name_quote_does_not_require_changing_a_shorthand_for_the_same_printed_policy():
+    source=missing_name_quote();before=[f.model_dump(mode='json') for f in source]
+    row=compare({'InsCarrierName':'GUARDIAN'},source)
+    assert row.decision==FTWFieldDecision.NO_CHANGE
+    assert not row.update_included and row.proposed_value=='GUARDIAN'
+    assert 'without a write' in row.decision_reason and 'EIN' in row.decision_reason
+    assert [f.model_dump(mode='json') for f in source]==before,'Do not invent evidence or approve the extracted name'
+    assert source[0].page is None and source[0].source_text is None
+
+
+@pytest.mark.parametrize('override',[
+    {'InsCarrierName':'GUARDIAN OF NEW YORK'},{'InsCarrierName':'FIRST GUARDIAN'},
+    {'InsCarrierName':'OTHER LIFE INSURANCE COMPANY'},{'InsCarrierEIN':'99-9999999'},
+    {'InsContractNum':'OTHER'},
+])
+def test_unquoted_shorthand_never_hides_a_different_entity_or_policy(override):
+    assert compare({'InsCarrierName':'GUARDIAN',**override},missing_name_quote()).decision==FTWFieldDecision.CONFLICT
+
+
+@pytest.mark.parametrize('problem',['ein_quote','contract_quote','candidate_error','real_quote','parser_reference'])
+def test_missing_name_quote_does_not_waive_missing_identifiers_or_real_source_disagreements(problem):
+    source=missing_name_quote()
+    if problem=='ein_quote':source[1].source_text=None
+    elif problem=='contract_quote':source[2].source_text=None
+    elif problem=='candidate_error':source[0].validation_results.append(
+        ExtractionValidationResult(validator='candidate_conflict',status='ERROR',reason='Two source candidates disagree.'))
+    elif problem=='real_quote':source[0].source_text='Name of Insurance Company: OTHER INSURER'
+    else:source[0].source_text='Guardian Schedule A/5500 parser'
+    row=compare({'InsCarrierName':'GUARDIAN'},source)
+    assert row.decision in {FTWFieldDecision.CONFLICT,FTWFieldDecision.BLOCKED}
+
+
+@pytest.mark.parametrize('reason',['Manually confirmed carrier value','Client-approved carrier name'])
+def test_retaining_a_shorthand_does_not_discard_a_reviewer_or_client_name_choice(reason):
+    source=missing_name_quote();source[0].status_reason=reason
+    before=source[0].model_dump(mode='json')
+    assert compare({'InsCarrierName':'GUARDIAN'},source).decision!=FTWFieldDecision.NO_CHANGE
+    assert source[0].model_dump(mode='json')==before
+
+
+@pytest.mark.parametrize('with_name_quote',[False,True])
+def test_an_identifier_proposal_is_not_a_printed_identifier(with_name_quote):
+    source=missing_name_quote()
+    if with_name_quote:
+        source[0].page=1;source[0].source_text=source[0].value;source[0].status=ExtractedFieldStatus.MATCHED
+    source[1].proposed_value='99-9999999'
+    assert compare({'InsCarrierName':'GUARDIAN','InsCarrierEIN':'99-9999999'},source).decision==FTWFieldDecision.CONFLICT
+
+
+@pytest.mark.parametrize('problem',['ignored','keep_current','client_validation','name_proposal','duplicate_ein'])
+def test_unquoted_shorthand_preserves_explicit_choices_and_requires_unique_identity(problem):
+    source=missing_name_quote()
+    if problem=='ignored':source[0].status=ExtractedFieldStatus.IGNORED
+    elif problem=='keep_current':source[0].keep_current_context='Reviewer retained GUARDIAN'
+    elif problem=='client_validation':source[0].validation_results.append(
+        ExtractionValidationResult(validator='carrier_name',status='PASS',reason='The client approved this carrier name.'))
+    elif problem=='name_proposal':source[0].proposed_value='Guardian Life Insurance Company'
+    else:source.append(source[1].model_copy(update={'id':'second-ein'}))
+    before=[f.model_dump(mode='json') for f in source]
+    row=compare({'InsCarrierName':'GUARDIAN'},source)
+    assert not (row.decision==FTWFieldDecision.NO_CHANGE and row.proposed_value=='GUARDIAN')
+    assert [f.model_dump(mode='json') for f in source]==before
+
+
+def test_unquoted_shorthand_accepts_formatting_only_identifier_proposals_without_writing_the_name():
+    source=missing_name_quote();source[1].proposed_value='135581829';source[2].proposed_value='vstd-123'
+    row=compare({'InsCarrierName':'GUARDIAN'},source)
+    assert row.decision==FTWFieldDecision.NO_CHANGE and not row.update_included
+    assert row.proposed_value=='GUARDIAN'

@@ -10,12 +10,9 @@ def _one_edit(a,b):
     return any(long[:i]+long[i+1:]==short for i in range(len(long)))
 
 
-def _source_identity_verified(field,fields,current):
+def _source_identifiers_verified(fields,current):
     from app.services.schedule_a_extraction_pipeline import _source_text_supports_value
     from app.services.single_value_policy import scalar_issues
-    if (not field.page or not _source_text_supports_value(field.value,field.source_text or '')
-            or field.status==ExtractedFieldStatus.LOW_CONFIDENCE or scalar_issues(field)[0]):
-        return False
     for key,tag,normalize in [
         ('schedule_a_part_i_1b_insurance_carrier_ein','InsCarrierEIN',lambda v:re.sub(r'\D','',v)),
         ('schedule_a_part_i_1d_contract_policy_number','InsContractNum',lambda v:re.sub(r'[^a-z0-9]','',v.casefold())),
@@ -26,9 +23,18 @@ def _source_identity_verified(field,fields,current):
         value=str(identity.proposed_value or identity.value or '')
         if (identity.status==ExtractedFieldStatus.LOW_CONFIDENCE or scalar_issues(identity)[0]
                 or not identity.page or not _source_text_supports_value(identity.value,identity.source_text or '')
-                or not normalize(value) or normalize(value)!=normalize(str(current.get(tag) or ''))):return False
+                or not normalize(value) or normalize(value)!=normalize(str(identity.value or ''))
+                or normalize(value)!=normalize(str(current.get(tag) or ''))):return False
         if tag=='InsCarrierEIN' and len(normalize(value))!=9:return False
     return True
+
+
+def _source_identity_verified(field,fields,current):
+    from app.services.schedule_a_extraction_pipeline import _source_text_supports_value
+    from app.services.single_value_policy import scalar_issues
+    return bool(field.page and _source_text_supports_value(field.value,field.source_text or '')
+        and field.status!=ExtractedFieldStatus.LOW_CONFIDENCE and not scalar_issues(field)[0]
+        and _source_identifiers_verified(fields,current))
 
 
 def source_verified_carrier_spelling(field,fields,current):
@@ -43,11 +49,25 @@ def source_verified_carrier_spelling(field,fields,current):
 def source_verified_carrier_shorthand(field,fields,current):
     # Keep geographic/affiliate/brand words. Only generic legal descriptors may
     # be omitted, and both printed identifiers must establish the same carrier.
-    if field.status==ExtractedFieldStatus.EDITED or field.keep_current_context:return False
+    from app.services.single_value_policy import scalar_issues
+    if (field.status in {ExtractedFieldStatus.EDITED, ExtractedFieldStatus.IGNORED}
+            or field.keep_current_context
+            or re.search(r'reviewer|manual|client[- ]approved', field.status_reason or '', re.I)
+            or any(v.status == 'PASS' and re.search(r'client[- ]approved|the client approved', v.reason or '', re.I)
+                   for v in field.validation_results)):
+        return False
     generic={'the','life','insurance','company','co','corporation','corp','inc','incorporated','of','america'}
     words=lambda value:tuple(w for w in re.findall(r'[a-z0-9]+',str(value or '').casefold()) if w not in generic)
     source=words(field.proposed_value or field.value);stored=words(current.get('InsCarrierName'))
-    return bool(source and source==stored and _source_identity_verified(field,fields,current))
+    if not source or source!=stored:return False
+    if _source_identity_verified(field,fields,current):return True
+    # This fallback retains an existing name; it does not approve the unquoted
+    # extraction, manufacture evidence, or authorize a carrier-name write.
+    # A real quote/reference or a changed proposal must keep its source review.
+    return bool(not str(field.source_text or '').strip()
+        and field.status in {ExtractedFieldStatus.MATCHED, ExtractedFieldStatus.LOW_CONFIDENCE}
+        and str(field.proposed_value or '').strip() in {'', str(field.value or '').strip()}
+        and not scalar_issues(field)[0] and _source_identifiers_verified(fields,current))
 
 
 def source_verified_carrier_reporter(field, fields, current):
