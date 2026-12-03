@@ -273,6 +273,8 @@ class Repository:
     async def update_validation_run(self, run_id: str, values: dict) -> AutomationValidationRun: ...
     async def validation_hold_for_filing(self, filing_id: str) -> str | None: ...
     async def validation_hold_for_targets(self, targets: list[dict[str, str]]) -> str | None: ...
+    async def get_validation_filing(self, filing_id: str) -> Filing | None: ...
+    async def bind_validation_filing(self, filing: Filing, run_id: str, lease_id: str) -> Filing | None: ...
     async def ensure_indexes(self) -> None: ...
     async def create_filing(self, filing: Filing) -> Filing: ...
     async def list_filings(self) -> list[Filing]: ...
@@ -746,6 +748,26 @@ class MongoRepository(Repository):
             query["$or"] = [{"targets": {"$elemMatch": target}} for target in targets]
         doc = await self.db.automation_validation_runs.with_options(read_preference=ReadPreference.PRIMARY).find_one(query, {"run_id": 1})
         return doc["run_id"] if doc else None
+
+    async def get_validation_filing(self, filing_id: str) -> Filing | None:
+        if not ObjectId.is_valid(filing_id):
+            return None
+        doc = await self.db.filings.with_options(read_preference=ReadPreference.PRIMARY).find_one({"_id": ObjectId(filing_id)})
+        return from_mongo(doc, Filing) if doc else None
+
+    async def bind_validation_filing(self, filing: Filing, run_id: str, lease_id: str) -> Filing | None:
+        if not ObjectId.is_valid(filing.id):
+            return None
+        # Only bind metadata. Operational counters may change while a large
+        # scope is reserved; source identity and lease ownership must not.
+        doc = await self.db.filings.find_one_and_update(
+            {"_id":ObjectId(filing.id),"automation_lease_id":lease_id,"s3_key":filing.s3_key,
+             "package_documents":_mongo_update_value(filing.package_documents),
+             "status":{"$nin":["DELETED","SUPERSEDED"]},
+             "automation_validation_run_id":{"$in":[None,run_id]}},
+            {"$set":{"automation_validation_run_id":run_id,"updated_at":datetime.utcnow()}},
+            return_document=ReturnDocument.AFTER)
+        return from_mongo(doc,Filing) if doc else None
 
     async def get_filings_by_ids(self, filing_ids: set[str]) -> list[Filing]:
         object_ids = [ObjectId(value) for value in filing_ids if ObjectId.is_valid(value)]
@@ -2006,6 +2028,20 @@ class MemoryRepository(Repository):
             )):
                 return run.run_id
         return None
+
+    async def get_validation_filing(self, filing_id: str) -> Filing | None:
+        filing = self.filings.get(filing_id)
+        return filing.model_copy(deep=True) if filing else None
+
+    async def bind_validation_filing(self, filing: Filing, run_id: str, lease_id: str) -> Filing | None:
+        current=self.filings.get(filing.id)
+        if (not current or current.automation_lease_id!=lease_id or current.s3_key!=filing.s3_key
+                or current.package_documents!=filing.package_documents
+                or current.status in {FilingStatus.DELETED,FilingStatus.SUPERSEDED}
+                or current.automation_validation_run_id not in {None,run_id}):return None
+        current.automation_validation_run_id=run_id
+        current.updated_at=datetime.utcnow()
+        return current.model_copy(deep=True)
 
     async def get_filings_by_ids(self, filing_ids: set[str]) -> list[Filing]:
         return [self.filings[filing_id] for filing_id in filing_ids if filing_id in self.filings]

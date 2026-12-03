@@ -59,13 +59,15 @@ class WithheldFieldReviewTests(unittest.TestCase):
                     review, include_brokers=False))
                 self.assertEqual(service._review_decision_count_updates(review)["blocked_field_count"], 1)
 
-    def test_existing_vendor_value_does_not_silently_resolve_a_source_hold(self):
+    def test_existing_value_is_retained_without_silently_approving_source_evidence(self):
         service = FTWilliamsReviewService(ftwilliams=object())
         for label, value, tag, reason in CASES:
             with self.subTest(label=label):
                 field = withheld_field(label, value, reason)
                 row = service._comparison_fields([field], {}, {tag: value}, update_fields=[])[0]
-                self.assertEqual(row.decision, "BLOCKED")
+                self.assertEqual(row.decision, "NO_CHANGE")
+                self.assertFalse(row.validation_blocking)
+                self.assertTrue(any(v.status == 'ERROR' for v in field.validation_results))
                 self.assertEqual(row.current_value, value)
                 self.assertEqual(row.proposed_value, value)
                 self.assertFalse(row.changed)

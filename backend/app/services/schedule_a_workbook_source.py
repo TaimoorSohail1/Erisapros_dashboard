@@ -18,6 +18,51 @@ from app.services.schedule_a_native_brokers import _row
 
 NS = {'x':'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
 
+def _label(value):
+    return re.sub(r'[^a-z0-9]','',str(value or '').lower())
+
+
+def _summary_roster(sheet,page,text):
+    """Only an entire labelled appendix whose rows reconcile to its summary."""
+    data=[[c.value for c in row] for row in sheet]
+    headings=[(i,row) for i,row in enumerate(data) if any(_label(c)=='brokername' for c in row)]
+    if not headings:return None
+    if len(headings)!=1:return False
+    start,header=headings[0]
+    columns=[]
+    for label in ('brokername','commissionspaid','otherfees'):
+        matches=[i for i,c in enumerate(header) if _label(c)==label]
+        if len(matches)!=1:return False
+        columns.append(matches[0])
+    if any(c is not None and i not in columns for i,c in enumerate(header)):return False
+    summaries={}
+    for cells in data[:start]:
+        nonempty=[c for c in cells if c is not None and str(c).strip()]
+        if not nonempty:continue
+        key=_label(nonempty[0])
+        if key in {'groupnumber','commissionspaid','otherfees'}:
+            if key in summaries or len(nonempty)!=2:return False
+            summaries[key]=nonempty[1]
+    if set(summaries)!={'groupnumber','commissionspaid','otherfees'}:return False
+    rows=[]
+    for index,cells in enumerate(data[start+1:],start+2):
+        if not any(c is not None and str(c).strip() for c in cells):continue
+        if any(c is not None and i not in columns for i,c in enumerate(cells)):return False
+        name,commission,fees=[cells[i] if i<len(cells) else None for i in columns]
+        amounts=[_money(str(v)) if not isinstance(v,bool) else None for v in (commission,fees)]
+        if not isinstance(name,str) or any(v is None for v in amounts):return False
+        row=_row(name,[],*amounts,page,text,provider='Complete OOXML and workbook recipient appendix cells')
+        if row is None:return False
+        rows.append(row)
+    totals=[_money(str(summaries[key])) for key in ('commissionspaid','otherfees')]
+    if not rows or None in totals:return False
+    if any(sum(Decimal(getattr(r,attr)) for r in rows)!=Decimal(total)
+        for attr,total in zip(('commission_total','fee_total'),totals)):return False
+    from app.services.schedule_a_native_brokers import mark_section_totals
+    mark_section_totals(rows,*totals,[])
+    return str(summaries['groupnumber']),rows
+
+
 def closed_workbook_roster(content):
     with zipfile.ZipFile(BytesIO(content)) as z:
         if sum(i.file_size for i in z.infolist()) > 64*1024*1024:
@@ -78,14 +123,52 @@ def closed_workbook_roster(content):
                 row.organization_code=code
                 row.organization_code_defaulted=original_code is None or not str(original_code).strip()
                 row.purpose='COMMISSIONS AND FEES' if Decimal(amounts[1]) else 'COMMISSIONS'
-                grids.append((str(labels['1d']),row))
+                grids.append((str(labels['1d']),[row]))
+            else:
+                summary=_summary_roster(sheet,page,text)
+                if summary is False:return None
+                if summary is not None:grids.append(summary)
+                elif re.search(r'\b(?:brokers?|commissions?|fees?|bonus(?:es)?|compensations?|payments?)\b',text,re.I):return None
         if len(grids)!=1:return None
         coverage={'source_sha256':hashlib.sha256(content).hexdigest(),'page_count':len(pages),
                   'pages':[{'page':p,'readable':True,'text_sha256':hashlib.sha256(t.encode()).hexdigest()} for p,t in pages]}
-        rows=[grids[0][1]]
+        rows=grids[0][1]
         proof=ClosedSourceProof(coverage['source_sha256'],_fingerprint(rows),hashlib.sha256(json.dumps(coverage,sort_keys=True,separators=(',',':')).encode()).hexdigest())
         return grids[0][0],rows,proof,coverage
     finally:book.close()
+
+
+def workbook_population_updates(content,fields,*,verified=None):
+    """A subscriber count never substitutes for an explicitly labelled member total."""
+    from app.services.schedule_a_population_recovery import population_candidate
+    from app.models import ExtractedFieldStatus,ExtractionValidationResult
+    from datetime import datetime
+    candidates=[f for f in fields if population_candidate(f)]
+    if not candidates or not (verified or closed_workbook_roster(content)):return []
+    book=load_workbook(BytesIO(content),read_only=True,data_only=True)
+    counts=[]
+    try:
+        for page,sheet in enumerate(book,1):
+            for row in sheet:
+                nonempty=[c for c in row if c.value is not None and str(c.value).strip()]
+                if nonempty and _label(nonempty[0].value)=='numberofmembers':
+                    if len(nonempty)!=2 or not re.fullmatch(r'\d+',str(nonempty[1].value)):return []
+                    counts.append((page,str(nonempty[1].value),'Number of Members: '+str(nonempty[1].value)))
+    finally:book.close()
+    if len(counts)!=1:return []
+    page,value,quote=counts[0];updates=[]
+    for field in candidates:
+        replaced={'source_evidence','source_value_conflict','candidate_conflict','persons_covered_semantics'}
+        validations=[v for v in field.validation_results if v.validator not in replaced]
+        validations.append(ExtractionValidationResult(validator='persons_covered_semantics',status='PASS',
+            reason='The explicitly labelled member count agrees across all original workbook cells and OOXML; subscribers are a separate metric.',normalized_value=value))
+        blocked=any(v.status=='ERROR' for v in validations)
+        updates.append((field,field.model_copy(update={'value':value,'proposed_value':'' if blocked else value,
+            'page':page,'source_text':quote,'confidence':.99,'validation_results':validations,
+            'status':ExtractedFieldStatus.LOW_CONFIDENCE if blocked else ExtractedFieldStatus.MATCHED,
+            'status_reason':field.status_reason if blocked else 'Covered member total verified against original workbook and OOXML cells.',
+            'updated_at':datetime.utcnow()},deep=True)))
+    return updates
 
 
 async def verify_stored_workbook_source(repo,filing,fields,document):
@@ -94,7 +177,7 @@ async def verify_stored_workbook_source(repo,filing,fields,document):
     from app.services.schedule_a_broker_source_repair import set_corroborated_totals
     import asyncio
     roster=filing.schedule_a_broker_roster
-    if getattr(roster,'reviewer_confirmation',None) or any(v.validator.startswith('reviewer_') and v.status=='PASS' for r in filing.schedule_a_broker_rows for v in r.validation_results):return filing,fields
+    protected_roster=bool(getattr(roster,'reviewer_confirmation',None) or any(v.validator.startswith('reviewer_') and v.status=='PASS' for r in filing.schedule_a_broker_rows for v in r.validation_results))
     content=await asyncio.to_thread(StorageService().load_pdf,document['s3_key'],document.get('s3_bucket') or filing.s3_bucket,document.get('storage_path'))
     if hashlib.sha256(content).hexdigest()!=document.get('source_sha256'):return filing,fields
     answer=await asyncio.to_thread(closed_workbook_roster,content)
@@ -102,12 +185,19 @@ async def verify_stored_workbook_source(repo,filing,fields,document):
     contract,rows,proof,coverage=answer
     contracts={re.sub(r'[^a-z0-9]','',f.value.lower()) for f in fields if f.mapped_rule_key=='schedule_a_part_i_1d_contract_policy_number' and f.value}
     if contracts!={re.sub(r'[^a-z0-9]','',contract.lower())}:return filing,fields
+    updates=await asyncio.to_thread(workbook_population_updates,content,fields,verified=answer)
+    if protected_roster:
+        if not updates:return filing,fields
+        saved=await repo.save_source_verification(filing,updates,{})
+        if not saved:return (await repo.get_filing(filing.id)) or filing,await repo.list_fields(filing.id)
+        await repo.add_audit(AuditLog(filing_id=filing.id,event='stored_workbook_population_verified',message='Explicit member count recovered from independently checked workbook cells; confirmed broker list retained.',details={'source_sha256':proof.source_sha256}))
+        by_id={old.id:new for old,new in updates}
+        return saved,[by_id.get(f.id,f) for f in fields]
     result=NormalizedExtractionResult(provider='Stored OOXML source verification',fields=[],schedule_a_broker_rows=rows,raw={'independent_source_page_coverage':coverage})
     set_corroborated_totals(result,rows,corroboration='complete OOXML cell read and independent workbook reader; printed totals agree')
     attest_source_broker_roster(result,rows,proof.source_sha256,native_proof=proof)
-    result.schedule_a_broker_roster=source_roster_review(rows,roster)
+    result.schedule_a_broker_roster=source_roster_review(rows,result.schedule_a_broker_roster)
     if result.schedule_a_broker_roster.mode!='REPLACE':return filing,fields
-    updates=[]
     for f in fields:
         native=next((v for v in result.fields if v.field_name==(f.mapped_label or f.source_field_name)),None)
         if native and f.status not in {ExtractedFieldStatus.EDITED,ExtractedFieldStatus.IGNORED} and not f.keep_current_context:

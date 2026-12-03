@@ -58,6 +58,14 @@ const validationNotice = renderToStaticMarkup(React.createElement(api.Automation
 assert.match(validationNotice, /Validation only/);
 assert.match(validationNotice, /FT Williams updates are suppressed/);
 assert.doesNotMatch(validationNotice, /Ready to update FT Williams/);
+  const brokerHeldNotice = renderToStaticMarkup(React.createElement(api.AutomationWorkflowNotice, {
+    filing: {automation_status: "ACTION_NEEDED", automation_next_action: "RESOLVE_ISSUES",
+      automation_reasons: ["A complete broker list requires verification."]},
+    decisionLabels: [], onReview: () => {}, localAgentStatus: null,
+  }));
+  assert.doesNotMatch(brokerHeldNotice, /Ready to update FT Williams/);
+  assert.match(brokerHeldNotice, /broker list/i);
+  assert.match(brokerHeldNotice, /Review decisions/);
 const panel = renderToStaticMarkup(React.createElement(api.PlanYearConflictPanel, {
   conflict: { worksheet_begin: "01/01/2025", ftw_form_begin: "10/01/2025" },
   busy: false, onResolve: (value) => actions.push(value),

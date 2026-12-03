@@ -1,7 +1,7 @@
-"""Read explicitly labelled sales / fees / additional compensation grids.
+"""Read physical compensation columns and apply the approved outbound buckets.
 
-The third source column is not a fee or a purpose. Retain it as a separately
-classified disclosure; the existing human disclosure flow decides its FTW use.
+The third printed column remains separate source evidence. The client rule
+maps its confirmed compensation to Fees without requiring another decision.
 """
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -10,7 +10,8 @@ import json
 import re
 
 from app.models import (ExtractionValidationResult, NormalizedExtractionField,
-    ScheduleABrokerMoneyRow, ScheduleABrokerRosterReview, ScheduleABrokerRow, SourceEvidence)
+    ScheduleABrokerMoneyRow, ScheduleABrokerPaymentComponent, ScheduleABrokerRosterReview, ScheduleABrokerRow, SourceEvidence)
+from app.services.broker_payment_policy import apply_payment_policy, VERSION
 
 _CASH = re.compile(r'(?<![\w.,])(?:(?:[-+]\s*)?\$?\s*(?:\d[\d,]*)?\.\s*\d{2}(?![\d.])|0{1,2}(?![\w.,]))')
 _END = re.compile(r'(?im)^\s*\d+[.)]?\s*(?:COVERAGE\s*/?\s*BENEFITS|NON[- ]?PARTICIPATING|EXPERIENCE[- ]?RATED)')
@@ -109,15 +110,16 @@ def read_compensation_grid(pages):
                 commission_source_text=source,fee_source_text=source,source_page=page,confidence=.96,
                 evidence=[SourceEvidence(provider='Explicit three-column compensation grid',page=page,source_text=source)],
                 decision='AUTOMATIC')
+            row.payment_components=[ScheduleABrokerPaymentComponent(
+                component_id=f'page-{page}-recipient-{len(cells)}-column-{column}',
+                source_label=label,amount=amount,source_page=page,source_text=source)
+                for column,(label,amount) in enumerate(zip(('Sales Commission','Fees','Additional compensation'),amounts))]
             if Decimal(extra):
-                reason = (f'Additional compensation {extra} is separately reported; printed fees are {fees}. '
-                          'Confirm its commission/fee treatment before sending to FT Williams.')
-                row.decision='REVIEW_REQUIRED'
-                row.validation_results.append(ExtractionValidationResult(validator='source_section_ambiguity',status='ERROR',reason=reason))
                 additional.append({'name':name,'address':', '.join(v for v in (street,unit,city,state,zip_code) if v),
                     'page':page,'amount':extra,'payment_category':_CATEGORY,
-                    'source_form':'SCHEDULE_A_ADDITIONAL_COMPENSATION','source_text':source})
-            rows.append(row)
+                    'source_form':'SCHEDULE_A_ADDITIONAL_COMPENSATION','source_text':source,
+                    'outbound_category':'FEE','payment_rule_version':VERSION})
+            rows.append(apply_payment_policy([row])[0])
             cells.append((page,name,street,unit,city,state,zip_code,*amounts))
     # Merge repeated physical payments only for the exact same full recipient
     # address. The cell inventory still preserves each original payment.
@@ -130,6 +132,9 @@ def read_compensation_grid(pages):
         for attr in ('commission_total','fee_total'):
             setattr(prior,attr,format(Decimal(getattr(prior,attr))+Decimal(getattr(row,attr)),'.2f'))
         prior.commission_rows+=row.commission_rows;prior.fee_rows+=row.fee_rows
+        prior.payment_components+=row.payment_components
+        prior.printed_commission_total=format(Decimal(prior.printed_commission_total)+Decimal(row.printed_commission_total),'.2f')
+        prior.printed_fee_total=format(Decimal(prior.printed_fee_total)+Decimal(row.printed_fee_total),'.2f')
         prior.evidence+=row.evidence;prior.validation_results+=row.validation_results
         if row.decision=='REVIEW_REQUIRED':prior.decision='REVIEW_REQUIRED'
     return CompensationGrid(list(merged.values()),additional,bool(rows) and complete,
@@ -157,16 +162,17 @@ def apply_compensation_grid(result, pages):
     result.raw=raw
     result.schedule_a_broker_rows=grid.rows
     status=status.model_copy(deep=True) if status else ScheduleABrokerRosterReview()
-    status.other_disclosures=[d for d in status.other_disclosures if d.get('payment_category')!=_CATEGORY]+grid.additional
+    # Already allocated source components are retained in raw recovery evidence,
+    # not presented again as unresolved disclosures (which would double count).
+    status.other_disclosures=[d for d in status.other_disclosures if d.get('payment_category')!=_CATEGORY]
     status.reasons=[]
     status.state,status.mode='NEEDS_REVIEW','PRESERVE'
-    if grid.additional:
-        status.reasons=['Additional compensation is separately disclosed. Confirm its commission/fee treatment; it has not been sent as fees or purpose text.']
     result.schedule_a_broker_roster=status
     # These are source-column sums, not proof of a complete independently read roster.
     for prefix,key,label in (('3b.','commission_total','3b. Amount of Commissions'),('3c.','fee_total','3c. Amount of Fees')):
         total=format(sum(Decimal(getattr(r,key)) for r in grid.rows),'.2f')
-        source='Sum of explicitly labelled '+('sales commission' if prefix=='3b.' else 'paid fees')+' column. Additional compensation is separate.\n'
+        source=('Sum of explicitly labelled sales commission cells.\n' if prefix=='3b.'
+            else 'Client-approved Fees sum of printed fees and confirmed additional compensation cells; original printed categories retained.\n')
         source+='\n'.join(e.source_text for r in grid.rows for e in r.evidence)
         result.fields=[f for f in result.fields if not f.field_name.startswith(prefix)]
         result.fields.append(NormalizedExtractionField(field_name=label,value=total,candidate_values=[total],

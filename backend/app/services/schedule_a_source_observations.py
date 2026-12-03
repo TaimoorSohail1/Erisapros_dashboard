@@ -102,7 +102,8 @@ def collect_schedule_a_source_observations(page_texts):
         grid = read_compensation_grid([(page,text)])
         if grid and grid.rows:
             for row in grid.rows:
-                for value,category,purpose in ((row.commission_total,'commission','COMMISSIONS'),(row.fee_total,'fee','FEES')):
+                for value,category,purpose in ((row.printed_commission_total if row.printed_commission_total is not None else row.commission_total,'commission','COMMISSIONS'),
+                        (row.printed_fee_total if row.printed_fee_total is not None else row.fee_total,'fee','FEES')):
                     result['broker_components'].append({'broker_name':row.name,'coverage':None,'literal':value,
                         'amount':value,'category':category,'purpose':purpose,'page':page,'source_text':row.commission_source_text})
             for extra in grid.additional:

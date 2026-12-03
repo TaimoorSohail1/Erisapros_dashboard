@@ -6015,7 +6015,14 @@ class FTWilliamsReviewFlowTests(unittest.TestCase):
                 compared = service._comparison_fields([identity, *fields], {}, vendor, worksheet_summaries=rows)
                 policy_dates = [row for row in compared if row.ftw_tag in {"InsPolicyFromDate", "InsPolicyToDate"}]
                 self.assertEqual(len(policy_dates), 2)
-                self.assertTrue(all(row.decision == expected and not row.update_included for row in policy_dates))
+                for row in policy_dates:
+                    # A source warning must still block a different date, but
+                    # retaining an identical current value is never a write or
+                    # a claim that ambiguous source evidence was approved.
+                    expected_date = (FTWFieldDecision.NO_CHANGE
+                        if row.current_value == row.extracted_value else expected)
+                    self.assertEqual(row.decision,expected_date)
+                    self.assertFalse(row.update_included)
 
     def test_schedule_match_stays_pending_when_identifier_match_is_ambiguous(self):
         service = FTWilliamsReviewService()

@@ -6,7 +6,7 @@ import re
 
 _HEADER = re.compile(
     r"(?:approx(?:imate)?\.?\s*(?:#|number|no\.?)?\s*(?:of\s+)?)?"
-    r"(?:persons?\s+covered|group\s+covered|(?:employee\s+)?lives(?:\s+covered)?|"
+    r"(?:persons?\s+covered|(?:number\s+of\s+)?people\s+covered(?:\s+as\s+of\s+(?:the\s+)?end\s+of(?:\s+(?:policy\s+|plan\s+)?year)?)?|group\s+covered|(?:employee\s+)?lives(?:\s+covered)?|"
     r"employee\s+count|subscribers?\s*/\s*members?)\s*:?", re.I)
 _COUNT = re.compile(r"(?:\d+|\d{1,3}(?:,\d{3})+)\Z")
 _WRAPPED_COVERED_HEADER = re.compile(r"\bpersons?\s+covered\s+at\s+(?:the\s+)?end\b", re.I)

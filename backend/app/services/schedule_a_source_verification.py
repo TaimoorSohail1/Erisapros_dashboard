@@ -53,11 +53,13 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
     missing = [f for f in fields if _recoverable(f)]
     from app.services.schedule_a_literal_evidence import recoverable_parser_field, recover_parser_field_quotes
     parser_fields = [f for f in fields if recoverable_parser_field(f)]
+    from app.services.schedule_a_population_recovery import population_candidate,population_updates
+    population_fields=[f for f in fields if population_candidate(f)]
     roster = filing.schedule_a_broker_roster
     needs_roster = bool(not getattr(roster, 'reviewer_confirmation', None)
         and not (broker_roster_is_complete(filing.schedule_a_broker_rows, roster)
                  and getattr(roster, 'source_sha256', None) == source_sha))
-    if not missing and not needs_roster and not parser_fields:
+    if not missing and not needs_roster and not parser_fields and not population_fields:
         return filing, fields
     # Evidence must be tied to these exact bytes, never merely the same filename.
     evidence = await repo.source_verification_evidence(filing.id, document['file_name'], source_sha)
@@ -70,6 +72,8 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
         from app.services.schedule_a_statement_evidence import statement_identity_fields
         pages = await asyncio.to_thread(extract_pdf_layout_text_pages, content)
         literal_updates = recover_parser_field_quotes(parser_fields, pages)
+        if int((evidence or {}).get('semantic_resolution',{}).get('group_count') or 0)<=1:
+            literal_updates += await asyncio.to_thread(population_updates,content,pages,population_fields)
         if literal_updates:
             saved = await repo.save_source_verification(filing, literal_updates, {})
             if not saved:
@@ -174,7 +178,7 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
                     for row in result.schedule_a_broker_rows for v in row.validation_results)
                 if not protected_rows:
                     result.schedule_a_broker_rows = [r.model_copy(deep=True) for r in independent]
-                set_corroborated_totals(result, independent, corroboration='two independent source readers and both printed section totals')
+                set_corroborated_totals(result, independent, corroboration='two independent complete recipient reads and their reconciled labelled payment cells')
                 repaired = not protected_rows
             else:
                 repaired = repair_source_rows(result, independent) or unbound_payment_mismatch or grid_repaired

@@ -374,12 +374,14 @@ export function FilingReviewPage() {
         : []
     ),
   ]);
-  const brokerActionRequiredCount = brokerRoster ? (brokerRoster.mode === "REPLACE" ? 0 : 1) : brokerActionRequiredIndexes.size;
+  const brokerActionRequiredCount = brokerRoster ? (brokerRoster.mode === "REPLACE" && brokerRoster.destination_ready !== false ? 0 : 1) : brokerActionRequiredIndexes.size;
   const hardValidationBlockerCount = fieldValidationBlockerRows.length + brokerValidationIssues.length;
   const actionRequiredCount = actionRequiredRows.length + brokerActionRequiredCount + (planYearConflictRequired ? 1 : 0);
   const actionRequiredLabels = [
     ...actionRequiredRows.map((row) => row.label),
-    ...[...brokerActionRequiredIndexes].map((index) => scheduleABrokerRows[index]?.name
+    ...(brokerRoster && brokerActionRequiredCount ? [brokerRoster.destination_ready === false
+      ? "Schedule A destination" : "Broker list verification"] : []),
+    ...(!brokerRoster ? [...brokerActionRequiredIndexes] : []).map((index) => scheduleABrokerRows[index]?.name
       ? `Broker: ${scheduleABrokerRows[index].name}`
       : `Broker row ${index + 1}`),
     ...(planYearConflictRequired ? ["Plan year selection"] : []),
@@ -1662,14 +1664,11 @@ function AutomationWorkflowNotice({
     </section>;
   }
   if (!status || status === "DISABLED") return null;
-  const resolvedFieldException = status === "ACTION_NEEDED"
-    && filing.automation_next_action === "RESOLVE_ISSUES"
-    && decisionLabels.length === 0;
   const waitingForManualSend = status === "SAFE_TO_SEND"
     && filing.automation_next_action === "MANUAL_SEND";
   const presentation = status === "COMPLETED"
     ? { label: "Completed", title: "FT Williams update verified", tone: "ready" }
-    : resolvedFieldException || waitingForManualSend
+    : waitingForManualSend
       ? {
           label: "Ready",
           title: "Ready to update FT Williams",
@@ -1681,10 +1680,8 @@ function AutomationWorkflowNotice({
         ? { label: "Failed", title: "Automation stopped safely", tone: "fail" }
         : { label: "Processing", title: "ERISAPros is handling this filing", tone: "info" };
   const reasons = filing.automation_reasons?.filter(Boolean) || [];
-  const showReasonList = !resolvedFieldException && (status === "ACTION_NEEDED" || status === "FAILED");
-  const compactReasons = status === "ACTION_NEEDED" && filing.automation_next_action === "RESOLVE_ISSUES"
-    ? decisionLabels
-    : decisionLabels.length ? decisionLabels : uniqueAutomationReasonLabels(reasons);
+  const showReasonList = status === "ACTION_NEEDED" || status === "FAILED";
+  const compactReasons = decisionLabels.length ? decisionLabels : uniqueAutomationReasonLabels(reasons);
   const decisionCount = compactReasons.length;
   return (
     <section className={`automation-workflow-notice ${presentation.tone}`} aria-live="polite">
@@ -1695,10 +1692,8 @@ function AutomationWorkflowNotice({
             ? `${decisionCount} decision${decisionCount === 1 ? " needs" : "s need"} your attention`
             : presentation.title}</strong>
           <p>
-            {resolvedFieldException || waitingForManualSend
-              ? filing.status === "APPROVED"
-                ? "All field decisions are complete. Review the changes below, then send them to FT Williams."
-                : "All field decisions are complete. Approve the filing to continue."
+            {waitingForManualSend
+              ? "All checks are complete. Review the changes below, then send them to FT Williams."
               : showReasonList
               ? "Automation paused safely. Review the pending decisions below to continue."
               : reasons[0] || "No manual action is required while the automated workflow is running."}

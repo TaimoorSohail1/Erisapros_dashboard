@@ -1473,6 +1473,10 @@ class FTWilliamsReviewService:
             index = payload.edited_index
             previous = filing.schedule_a_broker_rows[index]
             row = rows[index]
+            row.payment_components=deepcopy(previous.payment_components)
+            row.printed_commission_total=previous.printed_commission_total
+            row.printed_fee_total=previous.printed_fee_total
+            row.payment_rule_version=previous.payment_rule_version
             rows = [row if i == index else saved.model_copy(deep=True)
                     for i, saved in enumerate(filing.schedule_a_broker_rows)]
             row.evidence = deepcopy(previous.evidence)
@@ -5505,6 +5509,7 @@ class FTWilliamsReviewService:
     ) -> list[FTWilliamsComparisonField]:
         from app.services.single_value_policy import restore_single_value_proposal, scalar_issues
         from app.services.schedule_a_scalar_context import normalize_money_proposal
+        from app.services.carrier_spelling import source_verified_carrier_spelling, source_verified_carrier_shorthand
         for field in fields:
             restore_single_value_proposal(field)
             normalize_money_proposal(field)
@@ -5647,6 +5652,29 @@ class FTWilliamsReviewService:
                 validation_status = "VALID"
                 validation_message = None
                 validation_blocking = False
+            retained_matching_noop = False
+            noop_candidate = extracted_proposed_value.strip() or str(field.value or "").strip()
+            verified_carrier_shorthand = tag == "InsCarrierName" and source_verified_carrier_shorthand(field,fields,current_values)
+            if (field.form_type == FormType.SCHEDULE_A and update_tag
+                    and tag not in {"InsFailProvideInfoInd", "InsCarrierEIN", "InsContractNum"} and not skip_extracted_default
+                    and current_value.strip() and noop_candidate and not invalid_current_value
+                    and (not values_meaningfully_different(current_value, noop_candidate, tag=tag) or verified_carrier_shorthand)):
+                try:
+                    # Retaining an already stored value is not approval of its
+                    # extraction. Require a valid field format, keep source
+                    # errors untouched, and exclude this value from the write.
+                    self._validated_field_value(field.model_copy(update={"proposed_value":noop_candidate}))
+                except FTWPayloadValidationError:
+                    pass
+                else:
+                    retained_matching_noop = True
+                    retains_matching_current = True
+                    changed = False
+                    validation_status = "VALID"
+                    validation_message = "The existing FT Williams value is retained without a write; extracted source checks remain recorded."
+                    validation_blocking = False
+                    if verified_carrier_shorthand:
+                        proposed_value = current_value
             update_included = bool(
                 tag
                 and extracted_proposed_value.strip()
@@ -5664,6 +5692,8 @@ class FTWilliamsReviewService:
             elif retains_matching_current:
                 decision = FTWFieldDecision.NO_CHANGE
                 decision_reason = (
+                    "The existing FT Williams value already matches; no update or source approval is required."
+                    if retained_matching_noop else
                     "The worksheet and FT Williams agree on the dates for the printed policy period. No update is required."
                     if tag in corroborated_dates else "The extracted value matches FT Williams and no update is required."
                 )
@@ -5701,6 +5731,9 @@ class FTWilliamsReviewService:
             elif field.status == ExtractedFieldStatus.EDITED:
                 decision = FTWFieldDecision.WILL_UPDATE
                 decision_reason = "A reviewer confirmed the proposed FT Williams value."
+            elif tag == "InsCarrierName" and source_verified_carrier_spelling(field, fields, current_values):
+                decision = FTWFieldDecision.WILL_UPDATE
+                decision_reason = "A source-verified carrier spelling correction matches the same EIN and contract."
             else:
                 decision = FTWFieldDecision.CONFLICT
                 decision_reason = "The extracted and current FT Williams values are different."

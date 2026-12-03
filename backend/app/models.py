@@ -507,6 +507,15 @@ class ScheduleABrokerMoneyRow(BaseModel):
     purpose: str | None = None
 
 
+class ScheduleABrokerPaymentComponent(BaseModel):
+    # Stable identity of the physical source cell, not an amount-based dedup key.
+    component_id: str = Field(min_length=1)
+    source_label: str
+    amount: str
+    source_page: int
+    source_text: str
+
+
 class ScheduleABrokerRow(BaseModel):
     name: str = ""
     address_line_1: str | None = None
@@ -521,6 +530,10 @@ class ScheduleABrokerRow(BaseModel):
     fee_rows: list[ScheduleABrokerMoneyRow] = Field(default_factory=list)
     commission_total: str | None = None
     fee_total: str | None = None
+    printed_commission_total: str | None = None
+    printed_fee_total: str | None = None
+    payment_components: list[ScheduleABrokerPaymentComponent] = Field(default_factory=list)
+    payment_rule_version: str | None = None
     commission_source_text: str | None = None
     fee_source_text: str | None = None
     source_page: int | None = None
