@@ -23,6 +23,12 @@ _SPLIT_PERIOD_HEADING = re.compile(r"\bpolicy\s*/\s*contract\s+year\s*$", re.I)
 _SPLIT_COUNT_CELL = re.compile(r"contract\s+year[ \t]+[-\u2013\u2014]{1,2}[ \t]+(?P<count>[\d,]+)[ \t]*", re.I)
 _SPLIT_DATE_LABELS = re.compile(r"[ \t]*from[ \t]+thru[ \t]*", re.I)
 _SPLIT_DATES = re.compile(rf"[ \t]*(?P<start>{_NUMERIC_DATE})[ \t]+(?P<end>{_NUMERIC_DATE})[ \t]*")
+_BEGIN_END_LIVES = re.compile(r'\bNumber\s+of\s+covered\s+lives\s*:[ \t]*Beginning[ \t]*:[ \t]*'
+    r'(?P<begin>\d+(?:,\d{3})*)[ \t]+Ending[ \t]*:[ \t]*(?P<end>\d+(?:,\d{3})*)(?![\d.])',re.I)
+
+
+def beginning_ending_counts(text):
+    return {(m['begin'].replace(',',''),m['end'].replace(',','')) for m in _BEGIN_END_LIVES.finditer(text or '')}
 
 
 
@@ -42,6 +48,13 @@ def lives_column_selections(pages: list[tuple[int, str]]) -> list[LivesColumnSel
     for page, text in pages:
         lines = text.splitlines()
         for index, header in enumerate(lines):
+            inline=_BEGIN_END_LIVES.search(header)
+            if inline and re.search(r'INSURANCE\s+INFORMATION',text,re.I) and re.search(r'FORM\s+5500[^\w\n]*SCHEDULE\s+A\b',text,re.I):
+                contracts=tuple(sorted(set(re.findall(r'(?im)^\s*Policy\s+Number\s*:[ \t]*(\S+)[ \t]*$',text))))
+                value=inline['end'].replace(',','')
+                selections.append(LivesColumnSelection(value,page,index+1,
+                    f'Counts in covered-lives column: {value}\n'+header,(value,),contracts,len(contracts)!=1))
+                continue
             if wrapped := (_wrapped_coverage_selection(page, lines, index)
                     or _split_coverage_selection(page, lines, index)):
                 selections.append(wrapped)

@@ -66,3 +66,24 @@ Live deployment, original-source extraction closure and the complete selected
 50-client browser validation remain separate required gates. Group creation
 does not itself verify a carrier logo, a complete recipient list, payment
 totals or a missing FT Williams destination.
+
+Recipient-owned Payee Code/Name/Address blocks and named four-column payment
+grids have separate closed-source readers. Both retain every physical payment
+cell and printed category, reconcile recipient or category subtotals, and
+require an independent PDFium read of the source words. Unknown payments,
+incomplete recipients, mismatched totals and images within the payment section
+prevent automatic corroboration. A logo above the actual broker heading is
+allowed; a repeated lettered field label is not that heading.
+
+The approved payment policy maps explicit commission to Commission and
+confirmed contingent compensation and general-agent overrides to Fees. Equal
+payments in separate physical cells are retained separately. A compensation
+subtotal or a printed B-column summary is reconciliation evidence, not another
+payment.
+
+Where a source explicitly labels Beginning and Ending covered lives, the end
+of policy year field uses Ending. Previously matched beginning counts can be
+recovered only when two source readers agree on the ending role within one
+schedule. Reviewer edits, Keep Current and client-approved replacements remain
+protected. This source-role correction is independent of the maximum-count
+rule used for supported covered-population tables.

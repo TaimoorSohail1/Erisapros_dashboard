@@ -71,6 +71,12 @@ def closed_native_roster(content, pages, coverage):
         return _corroborate_numbered_words(content,appendix_rows,coverage,reader=addendum_roster)
     if re.search(r'Schedule\s+C\b', '\n'.join(text for _,text in pages), re.I):
         return [],None
+    from app.services.schedule_a_named_compensation_grid import corroborated_named_grid
+    named_rows,named_proof=corroborated_named_grid(content,pages,coverage)
+    if named_proof is not None:return named_rows,named_proof
+    from app.services.schedule_a_payee_blocks import corroborated_payee_blocks
+    payees,payee_proof=corroborated_payee_blocks(content,pages,coverage)
+    if payee_proof is not None:return payees,payee_proof
     from app.services.schedule_a_numbered_recipient import numbered_recipient
     numbered = numbered_recipient(pages)
     if numbered:

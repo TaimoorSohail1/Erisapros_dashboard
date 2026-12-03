@@ -306,30 +306,8 @@ def commission_payee_bullets(pages):
 
 
 def labelled_payee_compensation(pages):
-    """Read repeated Payee Code/Name/Address blocks and their labelled totals.
-
-    A Payee Code identifies the producer; it is not an organization-code cell.
-    Validate each block's commission + fees against its compensation total.
-    """
-    rows = []
-    for page, text in pages:
-        starts = list(re.finditer(r'Payee\s+Code\s*:\s*(\S+)\s+Total\s+Commission\s*:\s*\$([\d,]+\.\d{2})', text, re.I))
-        for index, start in enumerate(starts):
-            body = text[start.end():starts[index+1].start() if index+1 < len(starts) else len(text)]
-            name = re.search(r'Payee\s+Name\s*:\s*([^\n]+?)\s+Total\s+Administrative\s+and\s+Other\s+Fees\s*:\s*\$([\d,]+\.\d{2})', body, re.I)
-            street = re.search(r'Payee\s+Address\s*:\s*([^\n]+?)\s+Total\s+Amount\s+of\s+Compensation\s*:\s*\$([\d,]+\.\d{2})', body, re.I)
-            if not name or not street:
-                return []
-            if Decimal(_amount(start[2])) + Decimal(_amount(name[2])) != Decimal(_amount(street[2])):
-                return []
-            locality = next((line.strip(' |_') for line in body[street.end():].splitlines() if line.strip(' |_')), '')
-            address = [street[1].strip(' |_'), locality]
-            row = _row(name[1].strip(' |_'), address, _amount(start[2]), _amount(name[2]), page,
-                start[0]+'\n'+body[:street.end()]+'\n'+locality, provider='Labelled payee commission and fee blocks')
-            if not row or not all((row.address_line_1, row.city, row.state, row.zip_code)):
-                return []
-            rows.append(row)
-    return rows
+    from app.services.schedule_a_payee_blocks import closed_payee_rows
+    return closed_payee_rows(pages)
 
 
 def labelled_payee_totals_table(pages):

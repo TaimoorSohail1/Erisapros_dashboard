@@ -522,6 +522,15 @@ def _validate_persons_covered_semantics(
             return _result("persons_covered_semantics", True,
                 "Client-approved worksheet line 6(a)(2) replaces the printed carrier count. Original PDF evidence is retained but does not override that verified replacement.", field.value)
     extracted = str(field.value or "").replace(",", "").strip()
+    from app.services.schedule_a_lives_column import beginning_ending_counts
+    pairs=set().union(*(beginning_ending_counts(text) for text in
+        [field.source_text or '',*(e.source_text or '' for e in field.evidence)]))
+    if pairs:
+        endings={end for _,end in pairs}
+        valid=len(endings)==1 and extracted in endings
+        return _result('persons_covered_semantics',valid,
+            'Selected the explicitly labelled ending covered-lives count.' if valid
+            else 'Persons covered at policy year end must use the ending count; the beginning count or competing ending counts need source correction.',extracted)
     from app.services.schedule_a_printed_totals import (
         COVERED_EXPOSURES_PROVIDER, COVERED_MEMBERS_PROVIDER, COVERED_TOTAL_PROVIDER,
         covered_member_counts, covered_total, last_month_exposure_count,
