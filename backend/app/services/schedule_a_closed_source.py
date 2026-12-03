@@ -61,6 +61,14 @@ def closed_native_roster(content, pages, coverage):
     recipients,proof=corroborated_recipient_contract_tables(content,pages,coverage)
     if proof is not None:
         return recipients,proof
+    from app.services.schedule_a_compact_recipient_grid import corroborated_compact_grid
+    recipients,proof=corroborated_compact_grid(content,pages,coverage)
+    if proof is not None:
+        return recipients,proof
+    from app.services.schedule_a_compensation_addendum import addendum_roster
+    appendix_rows=addendum_roster(pages)
+    if appendix_rows:
+        return _corroborate_numbered_words(content,appendix_rows,coverage,reader=addendum_roster)
     if re.search(r'Schedule\s+C\b', '\n'.join(text for _,text in pages), re.I):
         return [],None
     from app.services.schedule_a_numbered_recipient import numbered_recipient
@@ -208,7 +216,7 @@ def proof_matches(proof, rows, coverage, source_sha256):
         and proof.coverage_sha256 == hashlib.sha256(json.dumps(coverage, sort_keys=True, separators=(',', ':')).encode()).hexdigest())
 
 
-def _corroborate_numbered_words(content, rows, coverage):
+def _corroborate_numbered_words(content, rows, coverage, *, reader=None):
     """Independently decode every physical word of the complete source packet.
 
     The layout reader assigns labels/roles; PDFium must agree on each word's
@@ -222,7 +230,7 @@ def _corroborate_numbered_words(content, rows, coverage):
     normalize = lambda text: re.sub(r'\s+', '', str(text or '')).casefold()
     try:
         with _PDFIUM_LOCK, pdfplumber.open(BytesIO(content)) as geometry:
-            independent = numbered_recipient([(index + 1, source_page(physical).extract_text(
+            independent = (reader or numbered_recipient)([(index + 1, source_page(physical).extract_text(
                 layout=True, x_density=2, y_density=3) or '') for index, physical in enumerate(geometry.pages)])
             if (len(independent) != len(rows)
                     or sorted((_key(r), r.organization_code) for r in independent)

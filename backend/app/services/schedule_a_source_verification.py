@@ -178,7 +178,7 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
                     for row in result.schedule_a_broker_rows for v in row.validation_results)
                 if not protected_rows:
                     result.schedule_a_broker_rows = [r.model_copy(deep=True) for r in independent]
-                set_corroborated_totals(result, independent, corroboration='two independent source readers and both printed section totals')
+                set_corroborated_totals(result, independent, corroboration='two independent complete recipient reads and their reconciled labelled payment cells')
                 repaired = not protected_rows
             else:
                 repaired = repair_source_rows(result, independent) or unbound_payment_mismatch or grid_repaired

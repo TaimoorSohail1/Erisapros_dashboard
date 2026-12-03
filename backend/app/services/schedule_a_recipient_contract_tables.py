@@ -35,7 +35,7 @@ def _cell(row,label,value,key):
         amount=value,source_page=row.source_page,source_text=row.commission_source_text or row.fee_source_text or ''))
 
 
-def _finish(rows,commission,fees):
+def _finish(rows,commission,fees,*,printed_totals=True):
     if not rows or commission is None or fees is None:return []
     if (sum((_decimal(r.commission_total) for r in rows),Decimal(0))!=commission
             or sum((_decimal(r.fee_total) for r in rows),Decimal(0))!=fees):return []
@@ -55,7 +55,8 @@ def _finish(rows,commission,fees):
         known.evidence=[e for r in same_name for e in r.evidence]
         merged.append(known)
     rows=apply_payment_policy(merged)
-    mark_section_totals(rows,str(commission),str(fees),[])
+    if printed_totals:
+        mark_section_totals(rows,str(commission),str(fees),[])
     return rows
 
 
