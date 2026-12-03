@@ -1,12 +1,29 @@
 """Optional broker addresses, with explicit acknowledgement of partial data."""
 import hashlib
 import json
+import re
 
 from app.models import ExtractionValidationResult
 
 ADDRESS_FIELDS = ('address_line_1', 'address_line_2', 'city', 'state', 'zip_code')
 ADDRESS_REVIEW = 'broker_partial_address'
 ADDRESS_CONFIRMATION = 'reviewer_partial_address_confirmation'
+
+
+def split_flat_source_address(value):
+    """Split only a unique literal US street/city boundary; never guess one."""
+    text=re.sub(r'\s+',' ',str(value or '')).strip()
+    postal=re.fullmatch(r'(.+?)[ ,]+([A-Z]{2})\s+(\d{5}(?:-\d{4})?)',text,re.I)
+    if not postal:return None
+    body,state,zip_code=postal.groups()
+    if not re.match(r'^(?:\d+|ONE|TWO|THREE|P\.?\s*O\.?\s+BOX)\b',body,re.I):return None
+    endings=r'\b(?:STREET|ST|AVENUE|AVE|ROAD|RD|PARKWAY|PKWY|DRIVE|DR|BOULEVARD|BLVD|LANE|LN|WAY|COURT|CT|TRAIL|TRL|PLACE|PL|TPKE|TRPK)\b|\bP\.?\s*O\.?\s+BOX\s+\d+[A-Z]?\b'
+    candidates=[]
+    for ending in re.finditer(endings,body,re.I):
+        remainder=body[ending.end():]
+        match=re.fullmatch(r'[ ,]+(?:(?P<unit>(?:SUITE|STE|UNIT|APT|FLOOR|FL|#)\s*[A-Z0-9-]+)[ ,]+)?(?P<city>[A-Z][A-Z .\'-]+)',remainder,re.I)
+        if match:candidates.append((body[:ending.end()].strip(),match['unit'],match['city'].strip(),state.upper(),zip_code))
+    return candidates[0] if len(candidates)==1 else None
 
 
 def address_state(row):

@@ -2279,25 +2279,26 @@ AD&D 592 | Base Commissions
         rows = extract_columnar_broker_compensation_rows(pages)
         by_name = {row.name: row for row in rows}
 
-        # Preserve the complete source recipient grid, including its zero row;
-        # additional compensation is no longer silently folded into paid fees.
+        # Preserve the complete source grid, including zero recipients and
+        # printed fee cells, while applying the explicit client fee rule.
         self.assertEqual(len(rows), 5)
         self.assertIn("ALLIANT INSURANCE SERVICES, INC.", by_name)
         self.assertEqual(by_name["NFP CORPORATE SERVICES (NY) LLC"].commission_total, "2725.73")
         self.assertEqual(by_name["NFP CORPORATE SERVICES (NY) LLC"].fee_total, "0.00")
         self.assertEqual(by_name["NFP CORPORATE SERVICES (NY) LLC"].zip_code, "11803")
         self.assertEqual(by_name["USI INSURANCE SERVICES LLC"].commission_total, "45.45")
-        self.assertEqual(by_name["USI INSURANCE SERVICES LLC"].fee_total, "0.00")
-        self.assertEqual(by_name["USI INSURANCE SERVICES LLC"].decision, "REVIEW_REQUIRED")
+        self.assertEqual(by_name["USI INSURANCE SERVICES LLC"].fee_total, "52.98")
+        self.assertEqual(by_name["USI INSURANCE SERVICES LLC"].printed_fee_total, "0.00")
+        self.assertNotEqual(by_name["USI INSURANCE SERVICES LLC"].decision, "REVIEW_REQUIRED")
         self.assertEqual(by_name["USI INSURANCE SERVICES LLC"].address_line_1, "600 THIRD AVENUE")
         self.assertEqual(by_name["USI INSURANCE SERVICES LLC"].address_line_2, "3RD FLOOR")
         self.assertEqual(by_name["MANAGEMENT COMPENSATION GROUP/NFP"].city, "ATLANTA")
-        self.assertEqual(by_name["MANAGEMENT COMPENSATION GROUP/NFP"].fee_total, "0.00")
-        self.assertEqual(by_name["NFP INSURANCE SERVICES, INC"].fee_total, "0.00")
+        self.assertEqual(by_name["MANAGEMENT COMPENSATION GROUP/NFP"].fee_total, "145.16")
+        self.assertEqual(by_name["NFP INSURANCE SERVICES, INC"].fee_total, "510.90")
 
         fields = {field.field_name: field.value for field in schedule_a_broker_compensation_fields(rows)}
         self.assertEqual(fields["3b. Amount of Commissions"], "2,771.18")
-        self.assertEqual(fields["3c. Amount of Fees"], "0")
+        self.assertEqual(fields["3c. Amount of Fees"], "709.04")
 
     def test_columnar_broker_disclosure_fails_closed_when_a_paid_row_has_no_name(self):
         rows = extract_columnar_broker_compensation_rows(

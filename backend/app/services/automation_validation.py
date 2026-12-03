@@ -14,7 +14,8 @@ class ValidationWriteBlocked(ValueError):
 
 
 def source_binding(filing):
-    documents = filing.package_documents or [{"document_type": str(filing.document_type), "s3_key": filing.s3_key}]
+    documents = filing.package_documents or [{"document_type": str(filing.document_type), "s3_key": filing.s3_key,
+        "s3_bucket":filing.s3_bucket,"storage_path":filing.storage_path,"file_name":filing.file_name}]
     identity = [{k: d.get(k) for k in ("document_type", "file_name", "source_sha256", "s3_bucket", "s3_key", "storage_path")}
                 for d in documents]
     return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
@@ -85,9 +86,14 @@ class AutomationValidationService:
                 filing = await self.repo.get_filing(fid)
                 if not filing or filing.status in {FilingStatus.DELETED, FilingStatus.SUPERSEDED}:
                     raise ValueError(f"Selected filing {fid} is unavailable.")
-                if not await self.repo.try_acquire_automation_lease(fid, lease_id, 600):
+                if not await self.repo.try_acquire_automation_lease(fid, lease_id, 3600):
                     raise ValueError(f"Selected filing {fid} has an active automation operation. Wait for its outcome before validating.")
                 acquired.append(fid)
+                # Mongo lease acquisition advances updated_at. Capture the CAS
+                # preimage from the primary AFTER that write, not a stale read.
+                filing = await self.repo.get_validation_filing(fid)
+                if not filing or filing.status in {FilingStatus.DELETED, FilingStatus.SUPERSEDED}:
+                    raise ValueError(f"Selected filing {fid} changed while reservation started.")
                 jobs = await self.repo.list_ftw_local_agent_jobs_for_filing(fid)
                 if any(job.status == FTWLocalAgentJobStatus.CLAIMED for job in jobs):
                     raise ValueError(f"Selected filing {fid} has a claimed browser operation. Wait for its outcome before validating.")
@@ -116,8 +122,7 @@ class AutomationValidationService:
             for filing in filings:
                 if source_binding(filing) != existing.source_bindings.get(str(filing.id)):
                     raise ValueError("Source package changed while validation scope was being reserved.")
-                bound = await self.repo.save_broker_review(filing.id, filing.updated_at,
-                    {"automation_validation_run_id": run_id})
+                bound = await self.repo.bind_validation_filing(filing, run_id, lease_id)
                 if not bound:
                     raise ValueError("A selected filing changed while validation was being reserved; its send hold remains active.")
             await self.repo.add_audit(AuditLog(event="AUTOMATION_VALIDATION_STARTED",

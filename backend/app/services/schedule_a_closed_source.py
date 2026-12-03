@@ -51,10 +51,18 @@ def _label_cells(words, pattern):
 
 def closed_native_roster(content, pages, coverage):
     """Return a proof only for one complete closed grid, not open-ended tables."""
-    if not pages or re.search(r'Schedule\s+C\b', '\n'.join(text for _,text in pages), re.I):
+    if not pages:
         return [], None
+    from app.services.schedule_a_blank_pages import attest_blank_pages
+    attest_blank_pages(content,pages,coverage)
     if not coverage.get('pages') or not all(p.get('readable') for p in coverage['pages']):
         return [], None
+    from app.services.schedule_a_recipient_contract_tables import corroborated_recipient_contract_tables
+    recipients,proof=corroborated_recipient_contract_tables(content,pages,coverage)
+    if proof is not None:
+        return recipients,proof
+    if re.search(r'Schedule\s+C\b', '\n'.join(text for _,text in pages), re.I):
+        return [],None
     from app.services.schedule_a_numbered_recipient import numbered_recipient
     numbered = numbered_recipient(pages)
     if numbered:

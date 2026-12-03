@@ -43,12 +43,31 @@ class AutomationValidationTests(unittest.IsolatedAsyncioTestCase):
             await self.service.create_run(run.run_id,['different'],created_by='admin')
 
     async def test_partial_reservation_remains_suppressed_and_retryable(self):
-        with patch.object(self.repo, 'save_broker_review', new=AsyncMock(return_value=None)):
+        with patch.object(self.repo, 'bind_validation_filing', new=AsyncMock(return_value=None)):
             with self.assertRaises(ValueError):
                 await self.start()
         self.assertEqual((await self.repo.get_validation_run('validation-test')).state,'PREPARING')
         self.assertEqual(await self.repo.validation_hold_for_filing(self.filing.id),'validation-test')
         self.assertEqual((await self.start()).state,'ACTIVE')
+
+    async def test_reservation_uses_post_lease_primary_preimage_for_compare_and_swap(self):
+        acquire=self.repo.try_acquire_automation_lease
+        async def mongo_lease(*args):
+            result=await acquire(*args)
+            self.repo.filings[args[0]].updated_at=datetime.utcnow()
+            return result
+        stale=self.filing.model_copy(deep=True)
+        with patch.object(self.repo,'try_acquire_automation_lease',side_effect=mongo_lease), \
+                patch.object(self.repo,'get_filing',new=AsyncMock(return_value=stale)):
+            self.assertEqual((await self.start()).state,'ACTIVE')
+
+    async def test_binding_ignores_counter_timestamp_changes_but_rejects_source_change(self):
+        await self.repo.try_acquire_automation_lease(self.filing.id,'lease',3600)
+        captured=await self.repo.get_validation_filing(self.filing.id)
+        self.repo.filings[self.filing.id].updated_at=datetime.utcnow()
+        self.assertIsNotNone(await self.repo.bind_validation_filing(captured,'run','lease'))
+        self.repo.filings[self.filing.id].package_documents[0]['source_sha256']='c'*64
+        self.assertIsNone(await self.repo.bind_validation_filing(captured,'run','lease'))
 
     async def test_mongo_guard_authorization_reads_always_use_primary(self):
         from pymongo.read_preferences import ReadPreference

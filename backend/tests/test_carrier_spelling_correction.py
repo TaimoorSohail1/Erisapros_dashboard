@@ -1,0 +1,47 @@
+from app.models import ExtractedField, ExtractedFieldStatus, FormType, FTWFieldDecision
+from app.services.ftwilliams_review import FTWilliamsReviewService
+
+
+def fields():
+    result=[]
+    for key,value,label in [('1a_name_of_insurance_company','Metropolitan Life Insurance Company','1a. Name of Insurance Company'),
+        ('1b_insurance_carrier_ein','13-5581829','1b. Insurance Carrier EIN'),
+        ('1d_contract_policy_number','VSTD123','1d. Contract/Policy Number')]:
+        result.append(ExtractedField(id=key,filing_id='f',source_field_name=label,normalized_field_name=key,
+            mapped_rule_key='schedule_a_part_i_'+key,mapped_label=label,form_type=FormType.SCHEDULE_A,
+            value=value,proposed_value=value,page=1,source_text=f'{label}: {value}',status=ExtractedFieldStatus.MATCHED))
+    return result
+
+
+def compare(current, source=None):
+    return FTWilliamsReviewService()._comparison_fields(source or fields(),{},
+        {'InsCarrierName':'METROPOLITAN LIFE INSUREANCE COMPANY','InsCarrierEIN':'13-5581829','InsContractNum':'VSTD123',**current})[0]
+
+
+def test_verified_source_can_correct_one_spelling_error_in_the_same_identified_carrier():
+    row=compare({})
+    assert row.decision==FTWFieldDecision.WILL_UPDATE
+    assert row.update_included
+    assert 'spelling' in row.decision_reason.lower()
+
+
+def test_name_changes_and_unsupported_identity_still_need_review():
+    for current in [{'InsCarrierEIN':'13-5581828'}, {'InsContractNum':'DIFFERENT'},
+                    {'InsCarrierName':'Fidelity Security Life Insurance Company'}]:
+        assert compare(current).decision==FTWFieldDecision.CONFLICT
+    source=fields();source[0].source_text=None
+    assert compare({},source).decision==FTWFieldDecision.CONFLICT
+
+
+def test_source_verified_legal_qualifiers_do_not_require_overwriting_a_carrier_shorthand():
+    source=fields()
+    source[0].value=source[0].proposed_value='The Example Life Insurance Company of America'
+    source[0].source_text='Name of Insurance Company: '+source[0].value
+    row=compare({'InsCarrierName':'EXAMPLE'},source)
+    assert row.decision==FTWFieldDecision.NO_CHANGE
+    assert row.proposed_value=='EXAMPLE' and not row.update_included
+    assert compare({'InsCarrierName':'EXAMPLE OF NEW YORK'},source).decision==FTWFieldDecision.CONFLICT
+    source[0].status=ExtractedFieldStatus.EDITED
+    assert compare({'InsCarrierName':'EXAMPLE'},source).decision==FTWFieldDecision.WILL_UPDATE
+    source=fields();source[1].status=ExtractedFieldStatus.LOW_CONFIDENCE;source[1].proposed_value=''
+    assert compare({},source).decision==FTWFieldDecision.CONFLICT

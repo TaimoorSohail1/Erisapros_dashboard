@@ -96,6 +96,8 @@ def confirm_broker_review(rows, original_rows, status, request, *, actor, source
         row.decision = 'UNASSESSED'
         row.commission_rows, row.fee_rows = [], []
         row.commission_source_text = row.fee_source_text = None
+        row.payment_components=[]
+        row.printed_commission_total=row.printed_fee_total=row.payment_rule_version=None
         if source.startswith('SOURCE:'):
             try: index = int(source[7:]); original = original_rows[index] if index >= 0 else None
             except (ValueError, IndexError): original = None
@@ -103,6 +105,10 @@ def confirm_broker_review(rows, original_rows, status, request, *, actor, source
             used_indexes.add(index)
             row.evidence = deepcopy(original.evidence)
             row.source_page = original.source_page
+            row.payment_components=deepcopy(original.payment_components)
+            row.printed_commission_total=original.printed_commission_total
+            row.printed_fee_total=original.printed_fee_total
+            row.payment_rule_version=original.payment_rule_version
             # Full-list acknowledgement does not silently clear unrelated source errors.
             row.validation_results = [v.model_copy(deep=True) for v in original.validation_results
                 if v.status == 'ERROR' and not (v.validator=='recipient_identity_ambiguity' and index in identity_indexes) and v.validator not in {

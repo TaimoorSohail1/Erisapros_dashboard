@@ -142,6 +142,8 @@ def classify_schedule_a_fields(
         )
         for field in fields
         if field.form_type == FormType.SCHEDULE_A and field.mapped_rule_key
+        and not (field.status != ExtractedFieldStatus.EDITED and any(
+            v.validator=='cross_section_duplicate' and v.status=='ERROR' for v in field.validation_results))
     }
     signals = [*(classification_signals or []), *_classification_signals_from_fields(fields)]
     return classify_schedule_a_values(values, signals)

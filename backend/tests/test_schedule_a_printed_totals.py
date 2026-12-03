@@ -296,4 +296,5 @@ async def test_existing_alias_conflict_is_cleared_only_with_a_bound_trace_and_fr
         refreshed = await refresh_verified_totals(repo, filing, fields, current)
     rows = {row.ftw_tag: row for row in FTWilliamsReviewService()._comparison_fields(refreshed, {}, current)}
     assert rows["InsPrsnCoveredEoyCnt"].decision == ("WILL_UPDATE" if variant == "verified" else "BLOCKED")
-    assert rows["InsPolicyToDate"].decision == ("BLOCKED" if variant in {"wrong_hash", "new_job"} else "NO_CHANGE")
+    # Retaining the same current date does not approve an unbound source trace.
+    assert rows["InsPolicyToDate"].decision == "NO_CHANGE"
