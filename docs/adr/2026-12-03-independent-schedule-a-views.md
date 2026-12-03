@@ -127,3 +127,11 @@ Address comparison recognizes standard street suffix abbreviations only after
 a unique literal street/city/state/postal split. It retains house numbers,
 units, locality, postal extensions and names such as St Charles. Formatting
 equivalence keeps the current value and does not authorize a data change.
+
+Carrier comparison also excludes a complete, explicitly labelled "a member of
+the ... group" tagline after a legal company suffix. This is comparison-only:
+the extraction and payload canonicalization retain the original text. The
+remaining legal name must match under existing comparison rules. Truncated
+taglines, geographic qualifiers, different legal carriers and sponsor names
+remain significant. A matching name is excluded from updates; this rule does
+not approve missing source evidence or bypass any other filing prerequisite.

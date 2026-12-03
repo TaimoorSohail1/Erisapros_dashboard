@@ -460,6 +460,16 @@ def canonical_carrier_legal_name(value: str) -> str:
 def _normalize_carrier_name_compare(value: str) -> str:
     """Compare carrier legal names using the same alias cleanup as updates."""
     name = canonical_carrier_legal_name(value).casefold()
+    # A complete, explicitly labelled group-membership tagline is branding,
+    # not part of the preceding legal carrier name. Comparison only: preserve
+    # the original extraction and payload canonicalization. Truncated logos,
+    # geographic qualifiers and actual affiliate names must still differ.
+    name = re.sub(
+        r"(\b(?:company|corporation|incorporated|inc\.?))"
+        r"\s+a\s+member\s+of\s+(?:the\s+)?[a-z][a-z &'\-]*\s+group\.?\s*$",
+        r"\1",
+        name,
+    )
     words = [word for word in re.findall(r"[a-z0-9]+", name) if word != "and"]
     if words and words[0] == "the":
         words.pop(0)
