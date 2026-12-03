@@ -57,6 +57,10 @@ def closed_native_roster(content, pages, coverage):
     attest_blank_pages(content,pages,coverage)
     if not coverage.get('pages') or not all(p.get('readable') for p in coverage['pages']):
         return [], None
+    from app.services.schedule_a_guardian_tables import corroborated_guardian_tables
+    recipients,proof=corroborated_guardian_tables(content,pages,coverage)
+    if proof is not None:
+        return recipients,proof
     from app.services.schedule_a_recipient_contract_tables import corroborated_recipient_contract_tables
     recipients,proof=corroborated_recipient_contract_tables(content,pages,coverage)
     if proof is not None:

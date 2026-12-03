@@ -158,3 +158,19 @@ fields, query results and blockers still refresh. This includes historical
 NO_CHANGE completions that did not create a send receipt. Validation does not
 invent a receipt or rewrite the historical outcome from the new comparison.
 Ordinary refreshes outside a validation hold retain their existing behavior.
+
+Guardian's ruled recipient tables have an additional independent closure path.
+PDFplumber and PDFium must agree on every payment, subtotal, header and empty
+cell. Every benefit commission belongs to its named recipient and reconciles
+to its contract subtotal and the plan total. Fee and one-time reimbursement
+rows retain their own recipients; confirmed reimbursements use the approved
+Fees bucket while retaining the printed label. Their outbound aggregate is
+corroborated arithmetic, never described as a newly printed grand total.
+
+An explicitly present, physically empty recipient/amount/total table supports
+a derived zero. A missing table or an unnamed payment does not. An empty pair
+of Schedule C disclosure tables can coexist with a complete Schedule A proof;
+any populated disclosure remains outside this path. Unknown payments outside
+decoded tables, conflicting plan identities, payment images and independent
+cell disagreements preserve the hold. This does not waive missing editable
+destinations, reviewer choices or any other automation prerequisite.
