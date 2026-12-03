@@ -21,7 +21,8 @@ class OxfordReleaseSmoke(unittest.TestCase):
             plan_lookup=SimpleNamespace(company_employer_id="87-4619719", plan_number="501"))
         refreshed = SimpleNamespace(**vars(review), current_query_success=True, current_query_complete=True,
             current_year_exists=True, bring_forward_required=False, ftw_plan_url=None)
-        repo = SimpleNamespace(upsert_ftwilliams_review=AsyncMock(), update_ftw_local_agent_job=AsyncMock(), add_audit=AsyncMock())
+        repo = SimpleNamespace(validation_hold_for_filing=AsyncMock(return_value=None),
+            upsert_ftwilliams_review=AsyncMock(), update_ftw_local_agent_job=AsyncMock(), add_audit=AsyncMock())
         service = FTWLocalAgentService(repo=repo, review_service=SimpleNamespace(prepare_review=AsyncMock(return_value=refreshed)))
         service._hold_preflight = AsyncMock(return_value=False)
         answer = FTWilliamsQueryResponse(operation="query_schedule_a", configured=True, sent=True, request_xml="",
@@ -52,13 +53,14 @@ class OxfordReleaseSmoke(unittest.TestCase):
 
     def check_guard(self, code, prior=False):
         url = "https://ftwilliam.com/cgi-bin/index.cgi?#plan=11,22&Year=2025"
-        job = SimpleNamespace(id="job", target_url=url, expected_year="2025", expected_ein="87-4619719",
+        job = SimpleNamespace(id="job", filing_id="filing", target_url=url, expected_year="2025", expected_ein="87-4619719",
             expected_plan_number="501", expected_account="HighlandTech", operation_dispatched_at=None, result_state=None)
         review = SimpleNamespace(ftw_browser_customer_id="11", ftw_browser_plan_id="22", browser_mapping_confirmed=True,
             ftw_customer_id="11", ftw_plan_id="22", year="2025",
             query_state=FTWilliamsQueryState.SCHEDULE_A_MISSING,
             plan_lookup=SimpleNamespace(company_employer_id="87-4619719", plan_number="501"))
-        repo = SimpleNamespace(list_ftw_target_operation_history=AsyncMock(return_value=[SimpleNamespace(
+        repo = SimpleNamespace(validation_hold_for_filing=AsyncMock(return_value=None),
+            list_ftw_target_operation_history=AsyncMock(return_value=[SimpleNamespace(
             id="prior", target_url=url)] if prior else []))
         service = FTWLocalAgentService(repo=repo)
         service._hold_preflight = AsyncMock(return_value=False)

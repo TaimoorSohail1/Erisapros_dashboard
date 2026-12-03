@@ -239,6 +239,7 @@ export interface ScheduleAWorksheetSummary {
 }
 
 export interface Filing {
+  automation_validation_run_id?: string | null;
   id: string;
   file_name: string;
   content_type: string;

@@ -48,6 +48,8 @@ class PlaywrightFTWBringForwardAgent:
         self.settings = settings or get_settings()
 
     async def bring_forward(self, filing_id: str, review: FTWilliamsReview) -> FTWBringForwardResult:
+        from app.services.automation_validation import assert_filing_mutations_allowed
+        await assert_filing_mutations_allowed(filing_id)
         target_error = self._target_error(review)
         if target_error:
             return FTWBringForwardResult(False, "INVALID_TARGET", target_error)

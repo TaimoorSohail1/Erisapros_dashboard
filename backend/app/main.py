@@ -6,7 +6,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pymongo.errors import PyMongoError
-from app.api import field_rules, filings, ftwilliams, sharefile
+from app.api import automation_validation, field_rules, filings, ftwilliams, sharefile
 from app.auth import AuthenticationError, verify_cognito_id_token
 from app.config import get_settings
 from app.repositories import get_repository, reset_repository
@@ -134,10 +134,12 @@ app.include_router(filings.router)
 app.include_router(field_rules.router)
 app.include_router(ftwilliams.router)
 app.include_router(sharefile.router)
+app.include_router(automation_validation.router)
 app.include_router(filings.router, prefix="/api")
 app.include_router(field_rules.router, prefix="/api")
 app.include_router(ftwilliams.router, prefix="/api")
 app.include_router(sharefile.router, prefix="/api")
+app.include_router(automation_validation.router, prefix="/api")
 
 
 @app.get("/health")

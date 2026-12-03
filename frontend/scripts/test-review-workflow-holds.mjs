@@ -51,6 +51,13 @@ const notice = renderToStaticMarkup(React.createElement(api.AutomationWorkflowNo
 assert.match(notice, /2 decisions need your attention/);
 assert.match(notice, /Review decisions/);
 assert.doesNotMatch(notice, /2 fields/);
+const validationNotice = renderToStaticMarkup(React.createElement(api.AutomationWorkflowNotice, {
+  filing: { automation_status: "SAFE_TO_SEND", automation_next_action: "VALIDATION_ONLY", automation_validation_run_id: "test-run" },
+  decisionLabels: [], onReview: () => actions.push("review"), localAgentStatus: null,
+}));
+assert.match(validationNotice, /Validation only/);
+assert.match(validationNotice, /FT Williams updates are suppressed/);
+assert.doesNotMatch(validationNotice, /Ready to update FT Williams/);
 const panel = renderToStaticMarkup(React.createElement(api.PlanYearConflictPanel, {
   conflict: { worksheet_begin: "01/01/2025", ftw_form_begin: "10/01/2025" },
   busy: false, onResolve: (value) => actions.push(value),

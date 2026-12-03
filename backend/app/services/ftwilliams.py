@@ -565,6 +565,8 @@ class FTWilliamsService:
         }
 
     async def _post_xml(self, endpoint_url: str, request_xml: str) -> httpx.Response:
+        from app.services.automation_validation import assert_xml_mutations_allowed
+        await assert_xml_mutations_allowed(request_xml)
         context = _QA_WRITE_GUARD.get()
         guard = context[1] if context is not None and context[0] == id(self) else getattr(self,'qa_write_guard',None)
         if guard is not None:
@@ -581,6 +583,9 @@ class FTWilliamsService:
                 retry_client = httpx.AsyncClient(timeout=30)
                 client = retry_client
             try:
+                # The hold may have been installed while the first connection
+                # failed; every network attempt must re-read primary authority.
+                await assert_xml_mutations_allowed(request_xml)
                 if attempt > 0 and guard is not None:
                     # A connection failure may outlive the QA run's authority.
                     # Re-read permission at every retry, not just once before

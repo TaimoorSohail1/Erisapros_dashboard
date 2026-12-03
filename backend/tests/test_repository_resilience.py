@@ -228,6 +228,7 @@ class MongoRepositoryResilienceTests(unittest.TestCase):
         async def scenario():
             repository = MongoRepository.__new__(MongoRepository)
             collection_names = [
+                "automation_validation_runs",
                 "ftwilliams_schemas",
                 "sharefile_file_index",
                 "sharefile_suppressions",
@@ -258,6 +259,9 @@ class MongoRepositoryResilienceTests(unittest.TestCase):
 
         indexes = asyncio.run(scenario())
 
+        self.assertIn("validation_run_unique", indexes["automation_validation_runs"])
+        self.assertIn("validation_run_filings", indexes["automation_validation_runs"])
+        self.assertIn("validation_run_targets", indexes["automation_validation_runs"])
         self.assertIn("filing_status_created_idx", indexes["filings"])
         self.assertIn("filing_created_idx", indexes["filings"])
         self.assertIn("field_filing_label_idx", indexes["extracted_fields"])

@@ -33,10 +33,10 @@ assert.equal(ready(null, [{name:"Unverified broker"}]), false, "Legacy row match
 assert.equal(ready({mode:"REPLACE"}, [{name:"Verified broker"}]), true);
 // Exercise the actual final-send opener, including a broker-only update.
 const sendCode = source.slice(source.indexOf('  function requestFtwSend()'), source.indexOf('  async function viewFtwAuditPdf()'));
-function selectedBrokersAtOpen(brokerRoster) {
+function selectedBrokersAtOpen(brokerRoster, filing = {}) {
   let selected;
   runInNewContext(`${ts.transpileModule(sendCode, {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText}\nrequestFtwSend()`, {
-    brokerRoster, sendableUpdateRows: [], setSelectedSendFieldIds:()=>{}, setIncludeSendBrokerUpdates:value=>{selected=value;},
+    brokerRoster, filing, setToast:()=>{}, sendableUpdateRows: [], setSelectedSendFieldIds:()=>{}, setIncludeSendBrokerUpdates:value=>{selected=value;},
     setShowTechnicalDrawer:()=>{}, setShowFtwSendConfirm:()=>{},
   });
   return selected;
@@ -45,6 +45,8 @@ assert.equal(selectedBrokersAtOpen({mode:'REPLACE',destination_ready:true}),true
 assert.equal(selectedBrokersAtOpen({mode:'PRESERVE'}),false,'Unverified brokers cannot be preselected');
 assert.equal(selectedBrokersAtOpen({mode:'REPLACE',destination_ready:false}),false,'An unresolved target cannot be preselected');
 assert.equal(selectedBrokersAtOpen(null),false);
+assert.equal(selectedBrokersAtOpen({mode:'REPLACE',destination_ready:true}, {automation_validation_run_id:'selected-50'}),undefined,
+  'A validation-only filing cannot open the send confirmation or preselect any write');
 const receiptCode = source.slice(source.indexOf('function isVerifiedFTWilliamsUpdate('), source.indexOf('function FTWUpdateSuccessNotice('));
 const receiptVerified = runInNewContext(`${ts.transpileModule(receiptCode, {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText}\nisVerifiedFTWilliamsUpdate`);
 const oldReceipt={status:'UPDATE_SENT',update_verification_attempted:true,update_verification_success:true,update_attempted_count:7,update_remaining_count:0};

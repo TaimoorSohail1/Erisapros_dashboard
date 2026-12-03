@@ -3329,6 +3329,8 @@ class FTWilliamsReviewService:
 
         Accept the legacy refresh flag for caller compatibility.
         """
+        from app.services.automation_validation import assert_filing_mutations_allowed
+        await assert_filing_mutations_allowed(filing_id)
         if not send_to_ftw:
             return await self._approve_and_update_unlocked(
                 filing_id,
@@ -4033,6 +4035,8 @@ class FTWilliamsReviewService:
         return review
 
     async def _send_update_payload(self, review: FTWilliamsReview) -> list:
+        from app.services.automation_validation import assert_filing_mutations_allowed
+        await assert_filing_mutations_allowed(review.filing_id)
         from app.services.ftw_qa_guard import configure_qa_write_guard
         await configure_qa_write_guard(review,self.ftwilliams)
         responses = []

@@ -132,6 +132,24 @@ class FTWAutomationDecision(BaseModel):
     evaluated_at: datetime = Field(default_factory=datetime.utcnow)
 
 
+class AutomationValidationRun(BaseModel):
+    run_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,100}$")
+    filing_ids: list[str]
+    source_bindings: dict[str, str] = Field(default_factory=dict)
+    targets: list[dict[str, str]] = Field(default_factory=list)
+    state: Literal["PREPARING", "ACTIVE", "COMPLETE"] = "PREPARING"
+    suppress_writes: bool = True
+    created_by: str
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    rule_version: str = "schedule-a-global-automation-v2"
+    results: dict[str, dict] = Field(default_factory=dict)
+
+
+class AutomationValidationCreateRequest(BaseModel):
+    run_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,100}$")
+    filing_ids: list[str] = Field(min_length=1, max_length=2000)
+
+
 class FTWLocalAgentDeviceStatus(str, Enum):
     CONNECTED = "CONNECTED"
     OFFLINE = "OFFLINE"
@@ -618,6 +636,7 @@ class ExtractedField(BaseModel):
 
 class Filing(BaseModel):
     qa_run_binding: dict | None = None
+    automation_validation_run_id: str | None = None
     id: str | None = None
     file_name: str
     content_type: str

@@ -786,6 +786,7 @@ export function FilingReviewPage() {
 
   async function confirmAutomatedBringForward() {
     if (!id) return;
+    if (filing?.automation_validation_run_id) return;
     setShowBringForwardConfirm(false);
     setFtwBusy(true);
     setToast(null);
@@ -978,6 +979,7 @@ export function FilingReviewPage() {
 
   async function sendFtwUpdate() {
     if (!id || ftwSendInFlightRef.current) return;
+    if (filing?.automation_validation_run_id) return;
     ftwSendInFlightRef.current = true;
     setFtwBusy(true);
     setFtwSendBusy(true);
@@ -1053,6 +1055,10 @@ export function FilingReviewPage() {
   }
 
   function requestFtwSend() {
+    if (filing?.automation_validation_run_id) {
+      setToast({ tone: "error", title: "Validation only", message: "FT Williams updates are suppressed while this filing is being validated." });
+      return;
+    }
     setSelectedSendFieldIds(sendableUpdateRows.flatMap((row) => row.fieldId ? [row.fieldId] : []));
     setIncludeSendBrokerUpdates(Boolean(brokerRoster?.mode === "REPLACE" && brokerRoster.destination_ready !== false));
     setShowTechnicalDrawer(false);
@@ -1172,7 +1178,7 @@ export function FilingReviewPage() {
           {verifiedUpdateComplete ? (
             <span className="automation-no-action"><CheckCircle2 size={16} /> FT Williams verified</span>
           ) : (
-            <button className="button" type="button" disabled={reviewInteractionBusy} onClick={requestFtwSend}>
+            <button className="button" type="button" disabled={reviewInteractionBusy || Boolean(filing.automation_validation_run_id)} onClick={requestFtwSend}>
               {ftwSendBusy ? <InlineLoader label="Sending to FT Williams" /> : <><ShieldCheck size={16} /> Send to FT Williams</>}
             </button>
           )}
@@ -1645,6 +1651,16 @@ function AutomationWorkflowNotice({
   onReview: () => void;
 }) {
   const status = filing.automation_status;
+  if (filing.automation_validation_run_id) {
+    return <section className="automation-workflow-notice info" aria-live="polite">
+      <div className="automation-workflow-state"><span className="badge info">Validation only</span>
+        <div className="automation-workflow-copy"><strong>Checking automatic processing</strong>
+          <p>FT Williams updates are suppressed for this validation run. {decisionLabels.length ? `${decisionLabels.length} items still need attention.` : "No field decisions remain."}</p>
+        </div>
+      </div>
+      {decisionLabels.length > 0 && <button className="button" type="button" onClick={onReview}>Review remaining issues</button>}
+    </section>;
+  }
   if (!status || status === "DISABLED") return null;
   const resolvedFieldException = status === "ACTION_NEEDED"
     && filing.automation_next_action === "RESOLVE_ISSUES"
