@@ -417,6 +417,11 @@ def values_meaningfully_different(
                 return False
             return current_carrier != proposed_carrier
     if tag and "address" in tag.casefold():
+        # Preserve every punctuation-only equivalence from the existing rule,
+        # even when only one representation has a parseable postal separator.
+        dense = lambda value: re.sub(r'[^a-z0-9]', '', value.casefold())
+        if dense(current) == dense(proposed):
+            return False
         current_address = _normalize_address_compare(current)
         proposed_address = _normalize_address_compare(proposed)
         if current_address and proposed_address:
@@ -487,7 +492,8 @@ def _normalize_address_compare(value: str) -> str:
     """
 
     from app.services.broker_address_policy import split_flat_source_address
-    parts = split_flat_source_address(value)
+    separated_postal = re.sub(r'\b([A-Z]{2})\s+(\d{5})(\d{4})$', r'\1 \2-\3', value.strip(), flags=re.I)
+    parts = split_flat_source_address(separated_postal)
     if parts and len(re.findall(r'[A-Za-z0-9]+', parts[0])) >= 3:
         street, unit, city, state, postal = parts
         # Expand only a uniquely parsed street suffix. A city or street name

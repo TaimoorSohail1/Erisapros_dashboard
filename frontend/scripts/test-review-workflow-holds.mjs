@@ -11,7 +11,7 @@ import ts from "typescript";
 
 const source = await readFile(new URL("../src/pages/FilingReviewPage.tsx", import.meta.url), "utf8");
 const ast = ts.createSourceFile("review.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-const names = ["ScheduleAGroupOverview", "brokerRowValidationIssues", "AutomationWorkflowNotice", "PlanYearConflictPanel", "localAgentStatusLabel", "uniqueAutomationReasonLabels", "reviewBlockingFields", "groupForComparison", "reviewedStatusLabel", "isActionRequiredRow", "isDecisionTabRow", "ReviewDecisionTableRow"];
+const names = ["automationNeedsNoOperatorAction", "ScheduleAGroupOverview", "brokerRowValidationIssues", "AutomationWorkflowNotice", "PlanYearConflictPanel", "localAgentStatusLabel", "uniqueAutomationReasonLabels", "reviewBlockingFields", "groupForComparison", "reviewedStatusLabel", "isActionRequiredRow", "isDecisionTabRow", "ReviewDecisionTableRow"];
 const declarations = [];
 function collect(node) {
   if (ts.isFunctionDeclaration(node) && names.includes(node.name?.text)) declarations.push(node);
@@ -30,6 +30,21 @@ const context = {
   setFormFilter() {}, setContractTypeFilter() {},
 };
 const api = runInNewContext(`${runtime}\n({ ${names.join(",")} })`, context);
+for (const status of ["PROCESSING", "BRING_FORWARD_REQUIRED", "SAFE_TO_SEND"]) {
+  assert.equal(api.automationNeedsNoOperatorAction({automation_status: status,
+    automation_next_action: "VALIDATION_ONLY", automation_validation_run_id: "held-run"}, 0), false,
+  "A suppressed validation run must expose its comparison instead of claiming that sending is running.");
+}
+assert.equal(api.automationNeedsNoOperatorAction({automation_status: "PROCESSING"}, 1), false,
+  "Visible broker or workflow holds cannot be hidden behind a processing summary.");
+assert.equal(api.automationNeedsNoOperatorAction({automation_status: "BRING_FORWARD_REQUIRED",
+  automation_next_action: "CONFIRM_BRING_FORWARD"}), false);
+assert.equal(api.automationNeedsNoOperatorAction({automation_status: "BRING_FORWARD_REQUIRED",
+  automation_next_action: "AUTOMATE_BRING_FORWARD"}), true);
+assert.equal(api.automationNeedsNoOperatorAction({automation_status: "SAFE_TO_SEND",
+  automation_next_action: "AUTO_SEND"}), true);
+assert.equal(api.automationNeedsNoOperatorAction({automation_status: "COMPLETED",
+  automation_validation_run_id: "held-run"}), true, "An existing verified completion remains available.");
 const groupOverview = renderToStaticMarkup(React.createElement(api.ScheduleAGroupOverview, {
   filing: { file_name: "Separate policies.pdf", automation_validation_run_id: "held-run", schedule_a_groups: [
     { filing_id: "eligible", label: "Life", pages: [1, 2], ready: true, decision_required_count: 0, automation_status: "SAFE_TO_SEND", automation_reasons: [] },

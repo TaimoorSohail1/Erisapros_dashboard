@@ -1208,7 +1208,7 @@ export function FilingReviewPage() {
           <ProcessingPanel filing={filing} />
         ) : filing.status === "FAILED" && !fields.length ? (
           <ExtractionFailurePanel busy={retryBusy} onRetry={retryFailedExtraction} />
-        ) : automationNeedsNoOperatorAction(filing) && !showAdvancedReview ? (
+        ) : automationNeedsNoOperatorAction(filing, actionRequiredCount) && !showAdvancedReview ? (
           <AutomationSimpleSummary
             filing={filing}
             foundCount={foundCount}
@@ -1228,7 +1228,7 @@ export function FilingReviewPage() {
                 <span><small>FTW match</small><strong>{scheduleAMatchLabel}</strong></span>
               </div>
               <div className="compact-review-toolbar">
-              {automationNeedsNoOperatorAction(filing) ? (
+              {automationNeedsNoOperatorAction(filing, actionRequiredCount) ? (
                 <span className="automation-no-action"><ShieldCheck size={16} /> No action required</span>
               ) : automationRequiresOperatorAction(filing, actionRequiredCount) ? (
                 <AutomationExceptionActions
@@ -1622,9 +1622,12 @@ function ReviewToastMessage({ onClose, toast }: { onClose: () => void; toast: No
   );
 }
 
-function automationNeedsNoOperatorAction(filing: FilingDetail) {
+function automationNeedsNoOperatorAction(filing: FilingDetail, currentDecisionCount = 0) {
   const status = filing.automation_status || "DISABLED";
-  return ["PROCESSING", "BRING_FORWARD_REQUIRED", "COMPLETED"].includes(status)
+  if (status === "COMPLETED") return true;
+  if (filing.automation_validation_run_id || currentDecisionCount > 0) return false;
+  return status === "PROCESSING"
+    || (status === "BRING_FORWARD_REQUIRED" && filing.automation_next_action === "AUTOMATE_BRING_FORWARD")
     || (status === "SAFE_TO_SEND" && filing.automation_next_action === "AUTO_SEND");
 }
 

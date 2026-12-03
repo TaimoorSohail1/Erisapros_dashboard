@@ -30,3 +30,13 @@ def test_saint_city_names_and_non_address_fields_do_not_use_street_suffix_aliase
     assert values_meaningfully_different('10 ST CHARLES NY 10001', '10 STREET CHARLES NY 10001', tag='PlanSponsorAddress')
     assert values_meaningfully_different('10 Main St St Louis MO 63101', '10 Main Street Street Louis MO 63101', tag='PlanSponsorAddress')
     assert values_meaningfully_different('San Pedro Street', 'San Pedro St', tag='PlanSponsorName')
+
+
+@pytest.mark.parametrize('suffix', ['COURT', 'CT'])
+def test_zip_plus_four_without_hyphen_preserves_existing_and_suffix_equivalence(suffix):
+    assert not values_meaningfully_different(
+        '12764 EXAMPLE COURT, TEST TOWN VA 12345-6789',
+        f'12764 EXAMPLE {suffix} TEST TOWN VA 123456789', tag='PlanSponsorAddress')
+    assert values_meaningfully_different(
+        '12764 EXAMPLE COURT, TEST TOWN VA 12345-6789',
+        f'12764 EXAMPLE {suffix} TEST TOWN VA 123456788', tag='PlanSponsorAddress')

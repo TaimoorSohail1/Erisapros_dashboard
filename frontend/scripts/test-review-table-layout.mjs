@@ -18,7 +18,7 @@ assert.match(
 
 assert.match(
   source,
-  /automationNeedsNoOperatorAction\(filing\)[\s\S]*?No action required/,
+  /automationNeedsNoOperatorAction\(filing, actionRequiredCount\)[\s\S]*?No action required/,
   "Approve and send controls should disappear while automation owns a safe filing.",
 );
 assert.match(
