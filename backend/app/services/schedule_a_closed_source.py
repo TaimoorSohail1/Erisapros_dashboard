@@ -85,6 +85,9 @@ def closed_native_roster(content, pages, coverage):
     from app.services.schedule_a_payee_blocks import corroborated_payee_blocks
     payees,payee_proof=corroborated_payee_blocks(content,pages,coverage)
     if payee_proof is not None:return payees,payee_proof
+    from app.services.schedule_a_health_net_statement import corroborated_health_net_statement
+    service_rows,service_proof=corroborated_health_net_statement(content,pages,coverage)
+    if service_proof is not None:return service_rows,service_proof
     from app.services.schedule_a_numbered_recipient import numbered_recipient
     numbered = numbered_recipient(pages)
     if numbered:

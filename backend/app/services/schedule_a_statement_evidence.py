@@ -2,7 +2,7 @@
 from decimal import Decimal
 import re
 
-from app.models import NormalizedExtractionField, ScheduleABrokerMoneyRow, ScheduleABrokerRow, SourceEvidence
+from app.models import NormalizedExtractionField, ScheduleABrokerMoneyRow, ScheduleABrokerRow, ScheduleABrokerPaymentComponent, SourceEvidence
 
 _DOLLARS = r'(?:\(\$[\d,]+\.\d{2}\)|-?\$[\d,]+\.\d{2})'
 _PARTY = re.compile(
@@ -53,6 +53,8 @@ def statement_broker_rows(pages):
             bonuses = list(_BONUS.finditer(body))
             if len(bonuses)>1:
                 return []
+            if bonuses and body[bonuses[0].end():].strip():
+                return []
             bonus = Decimal(_money(bonuses[0]['amount'])) if bonuses else Decimal(0)
             body = body[:bonuses[0].start()] if bonuses else body
             rows,pending = [],[]
@@ -81,12 +83,18 @@ def statement_broker_rows(pages):
                 return []
             if bonus:
                 row = rows[0]
-                row.commission_total = format(Decimal(row.commission_total)+bonus,'f')
-                row.commission_rows.append(ScheduleABrokerMoneyRow(amount=format(bonus,'f'),purpose='Bonus'))
+                row.fee_total = format(bonus,'f')
+                row.fee_rows.append(ScheduleABrokerMoneyRow(amount=format(bonus,'f'),purpose='Bonuses and miscellaneous compensation'))
+                row.purpose = 'COMMISSIONS AND FEES' if Decimal(row.commission_total) else 'FEES'
                 row.evidence.append(SourceEvidence(provider='Native compensation bonus',page=page,source_text=bonuses[0][0]))
-            if sum((Decimal(row.commission_total) for row in rows),Decimal(0))!=Decimal(_money(total['amount'])):
+            if sum((Decimal(row.commission_total)+Decimal(row.fee_total) for row in rows),Decimal(0))!=Decimal(_money(total['amount'])):
                 return []
-            for row in rows:
+            for slot,row in enumerate(rows):
+                row.payment_components=[ScheduleABrokerPaymentComponent(component_id=f'page-{page}-recipient-{slot}-commission',
+                    source_label='Commission',amount=row.commission_total,source_page=page,source_text=row.commission_source_text)]
+                if bonuses and len(rows)==1:
+                    row.payment_components.append(ScheduleABrokerPaymentComponent(component_id=f'page-{page}-recipient-{slot}-bonus',
+                        source_label='Bonuses and miscellaneous compensation',amount=format(bonus,'f'),source_page=page,source_text=bonuses[0][0]))
                 row.evidence.append(SourceEvidence(provider='Native compensation section total',page=page,source_text=total[0]))
             result.extend(rows)
     return result

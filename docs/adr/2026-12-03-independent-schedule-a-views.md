@@ -287,3 +287,18 @@ labelled payment cells support the matching broker name and derived purpose.
 Different values/proposals, duplicate fields, other validation errors, other
 forms and reviewer/client choices remain held. This recovery does not choose
 a missing FT Williams destination or resolve a source/current value conflict.
+
+Health Net service-organization statements close separately from destination
+matching. Both complete native readers must decode all named recipient cells,
+the separately labelled bonus, the overall compensation total and any premium
+detail page. Each detail amount reconciles to the premium summary, but neither
+premium nor compensation summaries are additional broker payments. Duplicate
+suffix rows, extra amounts, missing sections, unread payment images and a
+nonzero shared bonus with multiple recipients cannot close the roster.
+
+A separately printed bonus/miscellaneous-compensation cell belongs in Fees,
+retaining its own component and source quote; it is not added to Commission.
+This category correction also applies to the generic bounded statement reader.
+Active-employee counts remain distinct from ending covered lives. Printed group
+suffixes do not create a master contract, and verified broker payments do not
+approve a missing destination or change reviewer choices or filing receipts.
