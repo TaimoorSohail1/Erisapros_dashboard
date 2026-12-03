@@ -255,3 +255,11 @@ policy or contract year labels without relying on a generic text-gap limit.
 An ending label does not suppress a competing printed population total or
 approve a beginning/prior-period value. Existing client-approved population
 rules retain their separate evidence and precedence.
+
+Worksheet summaries can list sibling carriers from other package documents.
+Their multiplicity warrants inspecting this PDF's own headers, but does not
+establish multiple physical schedules or force a verified single scan through
+group creation. Actual native header boundaries, unread pages adjacent to a
+recognized header, or explicit source-group errors determine that routing.
+This preserves an independently verified single-source broker roster while
+retaining the complete-page requirement for an actual mixed-source packet.

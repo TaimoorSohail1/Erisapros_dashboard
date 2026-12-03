@@ -119,10 +119,11 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
     needs_roster = bool(not getattr(roster, 'reviewer_confirmation', None)
         and not (broker_roster_is_complete(filing.schedule_a_broker_rows, roster)
                  and getattr(roster, 'source_sha256', None) == source_sha))
-    needs_group_check=bool(not filing.schedule_a_parent_filing_id and (
-        len(filing.schedule_a_worksheet_summaries)>1 or any(v.status=='ERROR' and v.validator in
+    source_group_errors=any(v.status=='ERROR' and v.validator in
             {'policy_group_isolation','multiple_schedule_a_records','multiple_schedule_a_policy_groups'}
-            for field in fields for v in field.validation_results)))
+            for field in fields for v in field.validation_results)
+    needs_group_check=bool(not filing.schedule_a_parent_filing_id and (
+        len(filing.schedule_a_worksheet_summaries)>1 or source_group_errors))
     if not missing and not needs_roster and not parser_fields and not population_fields and not needs_group_check and not period_fields:
         return filing, fields
     # Evidence must be tied to these exact bytes, never merely the same filename.
@@ -137,7 +138,10 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
         pages = await asyncio.to_thread(extract_pdf_layout_text_pages, content)
         if not filing.schedule_a_parent_filing_id:
             from app.services.schedule_a_source_groups import partition_schedule_a_pages,potential_mixed_packet
-            if needs_group_check or potential_mixed_packet(pages) or len(partition_schedule_a_pages(pages))>1:
+            # Worksheet siblings only justify checking the PDF. They do not
+            # establish multiple schedules inside its own physical pages.
+            scanned_group_check = source_group_errors and not any(text.strip() for _, text in pages)
+            if scanned_group_check or potential_mixed_packet(pages) or len(partition_schedule_a_pages(pages))>1:
                 from app.services.schedule_a_group_workflow import create_schedule_a_groups
                 groups=await create_schedule_a_groups(repo,filing.id,content=content,pages=pages)
                 if groups:return await repo.get_validation_filing(filing.id),fields

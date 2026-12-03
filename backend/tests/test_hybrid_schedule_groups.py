@@ -7,7 +7,7 @@ from unittest.mock import patch
 import pytest
 from pypdf import PdfReader, PdfWriter
 
-from app.models import ExtractedField, ExtractionValidationResult, Filing, FormType, NormalizedExtractionResult
+from app.models import ExtractedField, ExtractionValidationResult, Filing, FormType, NormalizedExtractionResult, ScheduleABrokerRosterReview, ScheduleAWorksheetSummary
 from app.repositories import MemoryRepository
 from app.services.schedule_a_group_workflow import create_schedule_a_groups
 from app.services.schedule_a_source_groups import corroborated_partition, partition_schedule_a_pages
@@ -201,3 +201,25 @@ def test_a_physically_empty_page_keeps_its_position_without_a_manufactured_ocr_h
     completed = complete_hybrid_pages(content, native, native, [])
     assert completed == (native, native)
     assert [group.pages for group in corroborated_partition(*completed)] == [(1,), (2, 3)]
+
+
+def test_worksheet_siblings_do_not_force_a_single_verified_scan_through_grouping():
+    from app.services.schedule_a_source_verification import verify_stored_schedule_a_source
+
+    async def run():
+        content = scan()
+        sha = hashlib.sha256(content).hexdigest()
+        repo = MemoryRepository()
+        parent = await repo.create_filing(Filing(
+            file_name="single.pdf", content_type="application/pdf", file_size=len(content), s3_key="original",
+            package_documents=[{"document_type": "SCHEDULE_A", "file_name": "single.pdf", "s3_key": "original", "source_sha256": sha}],
+            schedule_a_broker_roster=ScheduleABrokerRosterReview(mode="REPLACE", source_sha256=sha),
+            schedule_a_worksheet_summaries=[ScheduleAWorksheetSummary(source="Plan Worksheet"), ScheduleAWorksheetSummary(source="Plan Worksheet")],
+        ))
+        with patch("app.services.storage.StorageService.load_pdf", return_value=content), patch(
+            "app.services.schedule_a_source_verification.broker_roster_is_complete", return_value=True,
+        ), patch("app.services.schedule_a_group_workflow.create_schedule_a_groups") as grouping:
+            saved, _ = await verify_stored_schedule_a_source(repo, parent, [])
+        assert not grouping.called
+        assert saved.schedule_a_broker_roster.mode == "REPLACE"
+    asyncio.run(run())
