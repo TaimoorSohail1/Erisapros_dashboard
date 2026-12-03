@@ -37,6 +37,13 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
     if not filing.package_documents and str(filing.document_type) in {'SCHEDULE_A', 'DocumentType.SCHEDULE_A'}:
         documents = [{'document_type': 'SCHEDULE_A', 'file_name': filing.file_name,
             's3_key': filing.s3_key, 's3_bucket': filing.s3_bucket, 'storage_path': filing.storage_path}]
+    if len(documents) == 1 and str(documents[0].get('file_name', '')).lower().endswith('.docx'):
+        from app.services.schedule_a_word_source import verify_stored_word_source
+        try:
+            return await verify_stored_word_source(repo, filing, fields, documents[0])
+        except Exception as exc:
+            logger.warning('Stored Word verification unavailable for %s (%s)', filing.id, type(exc).__name__)
+            return filing, fields
     if len(documents) == 1 and str(documents[0].get('file_name','')).lower().endswith('.xlsx'):
         from app.services.schedule_a_workbook_source import verify_stored_workbook_source
         try:

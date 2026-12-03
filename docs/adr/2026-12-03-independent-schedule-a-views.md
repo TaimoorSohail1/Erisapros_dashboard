@@ -99,3 +99,16 @@ Independent source readers and payment-section image checks still apply.
 A full cover-letter date is excluded from the fallback tabular payment reader.
 For example, "August 5, 2026" is a date, while "August Benefits LLC" remains a
 valid recipient name. Dates cannot supply spurious commission or fee amounts.
+
+Word source verification uses complete native content parts rather than a
+flattened text fallback. Two separate XML parsers must agree on every paragraph,
+tab and line break. A single numbered contract, one complete recipient, both
+labelled category totals and all monetary cells must reconcile. The body is a
+logical Word source unit; this proof does not assert rendered pagination.
+
+Cover-letter discussion of a possible addendum is not a paid addendum. A real
+bonus, unmatched monetary token, competing form, blank fee cell, unresolved
+revision, field, hidden text or unread payment image prevents closure. Existing
+broker confirmation, reviewer fields, Keep Current, client-approved values and
+unsaved alternative proposals remain protected. A verified source roster never
+substitutes for FT Williams editability, destination or account authorization.
