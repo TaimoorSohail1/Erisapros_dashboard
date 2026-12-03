@@ -9,7 +9,7 @@ import logging
 import re
 from datetime import datetime
 
-from app.models import AuditLog, ExtractedFieldStatus, NormalizedExtractionField, NormalizedExtractionResult
+from app.models import AuditLog, DocumentType, ExtractedFieldStatus, FormType, NormalizedExtractionField, NormalizedExtractionResult
 from app.services.broker_address_policy import apply_address_policy
 from app.services.schedule_a_broker_roster import attest_source_broker_roster, broker_roster_is_complete, source_roster_review, _money
 from app.services.storage import StorageService
@@ -21,6 +21,11 @@ IDENTITY_KEYS = {
     'schedule_a_part_i_1c_naic_code': '1c. NAIC Code',
     'schedule_a_part_i_1d_contract_policy_number': '1d. Contract/Policy Number',
 }
+PERIOD_ROLES = {
+    'schedule_a_part_i_1f_policy_year_beginning_date': 0,
+    'schedule_a_part_i_1g_policy_year_ending_date': 1,
+}
+FROM_TO = re.compile(r'\bFrom\s+To\s+(\d{2}/\d{2}/\d{4})\s+(\d{2}/\d{2}/\d{4})\b', re.I)
 
 
 def _reviewer_owned(field):
@@ -34,6 +39,46 @@ def _reviewer_owned(field):
 def _recoverable(field):
     return (field.mapped_rule_key in IDENTITY_KEYS and field.status == ExtractedFieldStatus.MISSING
         and not field.value.strip() and not field.proposed_value.strip() and not _reviewer_owned(field))
+
+
+def _period_candidate(field):
+    return (field.mapped_rule_key in PERIOD_ROLES and field.form_type == FormType.SCHEDULE_A
+        and field.source_document_type == DocumentType.SCHEDULE_A
+        and field.status == ExtractedFieldStatus.LOW_CONFIDENCE and not field.proposed_value.strip()
+        and field.status_reason == 'Extraction requires review; automatic proposal withheld. Multiple source candidates disagree for this field.'
+        and field.page is not None and bool(FROM_TO.search(field.source_text or ''))
+        and not any(v.status == 'ERROR' for v in field.validation_results)
+        and not _reviewer_owned(field))
+
+
+def _recover_period_roles(fields, scanned, source_sha):
+    """Use complete source proof and printed roles, never the current FTW date."""
+    from app.services.schedule_a_closed_source import proof_matches
+
+    pages, rows, coverage, proof = scanned
+    period = coverage.get('source_policy_period')
+    if not period or len(period) != 2 or not proof_matches(proof, rows, coverage, source_sha):
+        return []
+    matches = [(page, match) for page, text in pages for match in FROM_TO.finditer(text)]
+    if len(matches) != 1 or list(matches[0][1].groups()) != period:
+        return []
+    page, match = matches[0]
+    updates = []
+    for field in fields:
+        if not _period_candidate(field) or sum(f.mapped_rule_key == field.mapped_rule_key for f in fields) != 1:
+            continue
+        quoted = list(FROM_TO.finditer(field.source_text or ''))
+        if (len(quoted) != 1 or list(quoted[0].groups()) != period or field.page != page
+                or field.value not in period):
+            continue
+        value = period[PERIOD_ROLES[field.mapped_rule_key]]
+        updates.append((field, field.model_copy(update={
+            'value': value, 'proposed_value': value, 'status': ExtractedFieldStatus.MATCHED,
+            'confidence': .99, 'page': page, 'source_text': match.group(),
+            'status_reason': 'Recovered the labelled From/To date role from two complete hash-bound source reads for this policy.',
+            'updated_at': datetime.utcnow(),
+        }, deep=True)))
+    return updates
 
 
 async def verify_stored_schedule_a_source(repo, filing, fields):
@@ -69,6 +114,7 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
     parser_fields = [f for f in fields if recoverable_parser_field(f)]
     from app.services.schedule_a_population_recovery import population_candidate,population_updates
     population_fields=[f for f in fields if population_candidate(f)]
+    period_fields = [f for f in fields if _period_candidate(f)]
     roster = filing.schedule_a_broker_roster
     needs_roster = bool(not getattr(roster, 'reviewer_confirmation', None)
         and not (broker_roster_is_complete(filing.schedule_a_broker_rows, roster)
@@ -77,7 +123,7 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
         len(filing.schedule_a_worksheet_summaries)>1 or any(v.status=='ERROR' and v.validator in
             {'policy_group_isolation','multiple_schedule_a_records','multiple_schedule_a_policy_groups'}
             for field in fields for v in field.validation_results)))
-    if not missing and not needs_roster and not parser_fields and not population_fields and not needs_group_check:
+    if not missing and not needs_roster and not parser_fields and not population_fields and not needs_group_check and not period_fields:
         return filing, fields
     # Evidence must be tied to these exact bytes, never merely the same filename.
     evidence = await repo.source_verification_evidence(filing.id, document['file_name'], source_sha)
@@ -110,7 +156,7 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
                 details={'source_sha256':source_sha, 'recovered_rule_keys':[old.mapped_rule_key for old,new in literal_updates],
                     'literal_quote_count':sum(bool(new.source_text) for old,new in literal_updates),
                     'missing_quote_count':sum(not new.source_text for old,new in literal_updates)}))
-        if not missing and not needs_roster:
+        if not missing and not needs_roster and not period_fields:
             return filing, fields
         if (not getattr(filing.schedule_a_broker_roster,'reviewer_confirmation',None)
                 and not any(v.validator.startswith('reviewer_') and v.status=='PASS' for r in filing.schedule_a_broker_rows for v in r.validation_results)
@@ -127,7 +173,8 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
                 saved=await repo.save_source_verification(filing,[],{'schedule_a_broker_rows':scoped,'schedule_a_broker_roster':scoped_result.schedule_a_broker_roster})
                 return (saved or filing),fields
         coverage, native_proof, independent, unbound_payment_mismatch = {}, None, None, False
-        if (needs_roster and not any(text.strip() for _, text in pages)
+        period_updates = []
+        if ((needs_roster or period_fields) and not any(text.strip() for _, text in pages)
                 and not any(v.validator.startswith('reviewer_') and v.status == 'PASS'
                     for row in filing.schedule_a_broker_rows for v in row.validation_results)):
             from app.services.schedule_a_payee_blocks import corroborated_scanned_payee_blocks
@@ -162,6 +209,7 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
                 ein_matches=not scanned[2].get('source_carrier_ein') or eins=={normalize(scanned[2]['source_carrier_ein'])}
                 if contracts == {normalize(scanned[2]['source_contract'])} and ein_matches:
                     _, independent, coverage, native_proof = scanned
+                    period_updates = _recover_period_roles(fields, scanned, source_sha)
         from app.services.schedule_a_three_column_payments import corroborated_grid, apply_compensation_grid
         three_column_proof = await asyncio.to_thread(corroborated_grid, content, pages, (evidence or {}).get('local_ocr_source_reads')) if needs_roster else None
         if not evidence:
@@ -185,7 +233,7 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
         recovered = {f.field_name: f for f in statement_identity_fields(pages)}
         widgets, _ = await asyncio.to_thread(extract_schedule_a_acroform, content)
         recovered.update({f.field_name: f for f in widgets if f.field_name in IDENTITY_KEYS.values()})
-        updates = []
+        updates = period_updates
         for field in missing:
             native = recovered.get(IDENTITY_KEYS[field.mapped_rule_key])
             if native:

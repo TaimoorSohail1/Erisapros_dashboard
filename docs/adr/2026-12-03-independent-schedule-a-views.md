@@ -219,3 +219,13 @@ valid current amounts remain unchanged. This does not confirm a rating type or
 alter the stored source checks. Explicit source zeros, genuine validation errors,
 reviewer/client-approved values, invalid current amounts and actual rating
 conflicts remain protected. Insurance Schedule A Question 11 is unchanged.
+
+A held policy date that selected the opposite From/To role can be recovered
+from a complete source proof for the same literal contract and carrier EIN.
+Both source reads must agree on the sole printed period and all payment cells;
+the field's existing quote and physical page must identify that exact pair.
+Only the known automatic candidate-conflict hold with no alternative proposal
+or validation error is eligible. Duplicate fields and reviewer/client choices
+are preserved. Recovery also works after the broker roster is already verified,
+without changing that roster. Current FT Williams dates do not participate in
+source recovery; a remaining current/source difference still requires review.
