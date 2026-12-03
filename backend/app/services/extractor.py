@@ -3559,6 +3559,7 @@ def local_schedule_a_pdf_result(
     provider: str = "Local PDF parser",
     *,
     rules=None,
+    retained_ocr_source_reads: list[dict] | None = None,
 ) -> NormalizedExtractionResult:
     nyl_workbook = extract_nyl_paid_premium_workbook(file_bytes, file_name)
     if nyl_workbook:
@@ -3580,7 +3581,20 @@ def local_schedule_a_pdf_result(
         not has_substantive_native_text(page_texts)
         or (hidden_template_layer and not acroform_fields)
     ):
-        ocr_page_texts = extract_image_only_pdf_ocr_pages(file_bytes, source_reads=ocr_source_reads)
+        digest=hashlib.sha256(file_bytes).hexdigest()
+        retained=[r for r in (retained_ocr_source_reads or []) if r.get('source_sha256')==digest
+            and type(r.get('page')) is int and 0<r['page']<=len(page_texts)
+            and r.get('psm') in {4,6} and isinstance(r.get('text'),str) and r['text'].strip()]
+        # All selected pages must belong to the same complete retained read.
+        # Partial or stale OCR never substitutes for a fresh source read.
+        for mode in (4,6):
+            by_page={r['page']:r for r in retained if r['psm']==mode}
+            if set(by_page)==set(range(1,len(page_texts)+1)):
+                ocr_page_texts=[(p,by_page[p]['text']) for p in sorted(by_page)]
+                ocr_source_reads=retained
+                break
+        if not ocr_page_texts:
+            ocr_page_texts = extract_image_only_pdf_ocr_pages(file_bytes, source_reads=ocr_source_reads)
         if has_completed_schedule_a_overlay(ocr_page_texts):
             page_texts = ocr_page_texts
             layout_page_texts = ocr_page_texts
@@ -3658,6 +3672,15 @@ def local_schedule_a_pdf_result(
             parsed_fields = [field for field in parsed_fields if field.field_name not in authoritative_names]
             parsed_fields.extend(acroform_fields)
     parsed_fields = select_best_schedule_a_fields(parsed_fields)
+    if ocr_source_reads:
+        # A different OCR mode may retain a printed identifier prefix that
+        # another mode drops. Never turn that disagreement into permission to
+        # truncate a NAIC identifier to five digits.
+        naic_candidates={match.group(1) for read in ocr_source_reads for match in re.finditer(
+            r'(?im)\bNAIC\s*(?:CODE)?\s*:[ \t]*([0-9][0-9-]{4,})',read.get('text',''))}
+        for field in parsed_fields:
+            if field.field_name.startswith('1c.') and naic_candidates:
+                field.candidate_values=list(dict.fromkeys([field.value,*field.candidate_values,*sorted(naic_candidates)]))
     local_result = NormalizedExtractionResult(
         provider=provider if is_pdf else "Local document parser",
         fields=(

@@ -30,6 +30,10 @@ class StorageService:
         return {"id": filing_id, "key": f"local-demo/{key}", "bucket": None, "uploaded": False, "local_path": local_path}
 
     def load_pdf(self, key: str, bucket: str | None = None, local_path: str | None = None) -> bytes:
+        from app.services.schedule_a_source_groups import VIEW_PREFIX,decode_source_view,materialize_source_view
+        if key.startswith(VIEW_PREFIX):
+            view=decode_source_view(key)
+            return materialize_source_view(self.load_pdf(view['key'],bucket,local_path),view)
         settings = get_settings()
         if bucket and settings.aws_region:
             client = boto3.client("s3", region_name=settings.aws_region)

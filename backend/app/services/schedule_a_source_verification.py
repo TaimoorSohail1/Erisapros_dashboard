@@ -59,7 +59,11 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
     needs_roster = bool(not getattr(roster, 'reviewer_confirmation', None)
         and not (broker_roster_is_complete(filing.schedule_a_broker_rows, roster)
                  and getattr(roster, 'source_sha256', None) == source_sha))
-    if not missing and not needs_roster and not parser_fields and not population_fields:
+    needs_group_check=bool(not filing.schedule_a_parent_filing_id and (
+        len(filing.schedule_a_worksheet_summaries)>1 or any(v.status=='ERROR' and v.validator in
+            {'policy_group_isolation','multiple_schedule_a_records','multiple_schedule_a_policy_groups'}
+            for field in fields for v in field.validation_results)))
+    if not missing and not needs_roster and not parser_fields and not population_fields and not needs_group_check:
         return filing, fields
     # Evidence must be tied to these exact bytes, never merely the same filename.
     evidence = await repo.source_verification_evidence(filing.id, document['file_name'], source_sha)
@@ -71,6 +75,12 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
         from app.services.extractor import extract_pdf_layout_text_pages, extract_schedule_a_broker_rows_from_document, extract_schedule_a_acroform
         from app.services.schedule_a_statement_evidence import statement_identity_fields
         pages = await asyncio.to_thread(extract_pdf_layout_text_pages, content)
+        if not filing.schedule_a_parent_filing_id:
+            from app.services.schedule_a_source_groups import partition_schedule_a_pages
+            if len(partition_schedule_a_pages(pages))>1:
+                from app.services.schedule_a_group_workflow import create_schedule_a_groups
+                groups=await create_schedule_a_groups(repo,filing.id,content=content,pages=pages)
+                if groups:return await repo.get_validation_filing(filing.id),fields
         literal_updates = recover_parser_field_quotes(parser_fields, pages)
         if int((evidence or {}).get('semantic_resolution',{}).get('group_count') or 0)<=1:
             literal_updates += await asyncio.to_thread(population_updates,content,pages,population_fields)

@@ -238,10 +238,21 @@ class FTWilliamsReviewService:
             if not filing or filing.id != filing_id:
                 raise ValueError("Filing not found")
 
+        from app.services.schedule_a_group_workflow import assert_group_current,prepare_group_reviews
+        await assert_group_current(filing,repo)
+        if filing.schedule_a_grouping_state=='PREPARING':
+            from app.services.schedule_a_group_workflow import create_schedule_a_groups
+            await create_schedule_a_groups(repo,filing_id)
+            filing=await repo.get_filing(filing_id) or filing
+        if filing.schedule_a_group_ids:
+            return await prepare_group_reviews(repo,filing,self,send_queries=send_queries)
+
         from app.services.stored_scalar_review import recheck_stored_scalars
         filing, fields = await recheck_stored_scalars(repo, filing, fields)
         from app.services.schedule_a_source_verification import verify_stored_schedule_a_source
         filing, fields = await verify_stored_schedule_a_source(repo, filing, fields)
+        if filing.schedule_a_group_ids:
+            return await prepare_group_reviews(repo,filing,self,send_queries=send_queries)
         existing_review = self._discard_unsubmitted_auto_new_target_after_source_change(
             existing_review, fields,
         )
@@ -357,6 +368,7 @@ class FTWilliamsReviewService:
                     current_query_payload_base,
                     existing_review,
                     reuse_current_snapshot=reuse_current_snapshot,
+                    source_group_benefit=filing.schedule_a_source_group.benefit if filing.schedule_a_source_group else None,
                 )
                 query_request_xmls.extend(query_result["query_request_xmls"])
                 query_response_xmls.extend(query_result["query_response_xmls"])
@@ -564,7 +576,11 @@ class FTWilliamsReviewService:
             )
         )
         existing_identity = self._identity_from_review(existing_review) if existing_review else {}
-        if not schedule_destination_missing and existing_review and existing_review.ftw_seq_no:
+        fresh_group_unmatched=bool(filing.schedule_a_source_group and send_queries
+            and current_query_complete is True and not current_query_failed and matched_schedule_a is None
+            and existing_review and not existing_review.update_attempted_count and not active_failure
+            and existing_review.status not in {FTWilliamsReviewStatus.UPDATE_SENT,FTWilliamsReviewStatus.UPDATE_FAILED,FTWilliamsReviewStatus.UPDATE_UNKNOWN})
+        if not schedule_destination_missing and not fresh_group_unmatched and existing_review and existing_review.ftw_seq_no:
             existing_identity["ftw_seq_no"] = existing_review.ftw_seq_no
         identity = review_identity_base | existing_identity | self._identity_from_status(matched_schedule_a)
         broker_binding = self._broker_review_binding_identity(identity, create_new_schedule_a,
@@ -687,6 +703,8 @@ class FTWilliamsReviewService:
             plan_lookup=plan_lookup,
         )
 
+        from app.services.schedule_a_group_workflow import source_group_matching_fields
+        matching_fields=source_group_matching_fields(fields,filing.schedule_a_source_group.benefit if filing.schedule_a_source_group else None)
         review = FTWilliamsReview(
             filing_id=filing_id,
             status=(
@@ -720,7 +738,7 @@ class FTWilliamsReviewService:
             plan_year_resolution_begin=(existing_review.plan_year_resolution_begin if plan_year_resolution and existing_review else None),
             plan_year_resolution_end=(existing_review.plan_year_resolution_end if plan_year_resolution and existing_review else None),
             schedule_a_match=(
-                self._schedule_match_payload_preserving_decision(matched_schedule_a, fields, existing_review)
+                self._schedule_match_payload_preserving_decision(matched_schedule_a, matching_fields, existing_review)
                 if matched_schedule_a
                 else automatic_schedule_a_match
                 if automatic_schedule_a_match
@@ -2945,6 +2963,7 @@ class FTWilliamsReviewService:
         existing_review: FTWilliamsReview | None,
         *,
         reuse_current_snapshot: bool = False,
+        source_group_benefit: str | None = None,
     ) -> dict:
         target_year = str(query_payload_base.get("year") or "").strip()
         result = await self._run_current_queries_for_year(
@@ -2952,6 +2971,7 @@ class FTWilliamsReviewService:
             query_payload_base,
             existing_review,
             reuse_current_snapshot=reuse_current_snapshot,
+            source_group_benefit=source_group_benefit,
         )
         expects_form_5500 = any(field.form_type == FormType.FORM_5500 for field in fields)
         expects_schedule_a = any(field.form_type == FormType.SCHEDULE_A for field in fields)
@@ -3008,7 +3028,10 @@ class FTWilliamsReviewService:
         existing_review: FTWilliamsReview | None,
         *,
         reuse_current_snapshot: bool = False,
+        source_group_benefit: str | None = None,
     ) -> dict:
+        from app.services.schedule_a_group_workflow import source_group_matching_fields
+        matching_fields=source_group_matching_fields(fields,source_group_benefit)
         snapshot = await self._current_data_snapshot(
             query_payload_base,
             reuse=reuse_current_snapshot,
@@ -3028,7 +3051,7 @@ class FTWilliamsReviewService:
         existing_create_new = bool((existing_match or {}).get("create_new"))
         tied_schedule_a = False
         if schedule_statuses:
-            schedule_a_candidates = self._schedule_candidate_payloads(schedule_statuses, fields)
+            schedule_a_candidates = self._schedule_candidate_payloads(schedule_statuses, matching_fields)
             schedule_a_records = self._schedule_record_payloads(schedule_statuses)
             manual_sequence = (
                 str((existing_match or {}).get("ftw_seq_no") or "").strip()
@@ -3101,7 +3124,7 @@ class FTWilliamsReviewService:
                     None,
                 )
             elif not existing_create_new:
-                top_matches = self._top_schedule_a_matches(fields, schedule_statuses)
+                top_matches = self._top_schedule_a_matches(matching_fields, schedule_statuses)
                 tied_schedule_a = len(top_matches) > 1
                 if len(top_matches) == 1:
                     matched_schedule_a = top_matches[0]
@@ -7118,7 +7141,11 @@ class FTWilliamsReviewService:
             and identity_pairs[2][1]
             and identity_pairs[2][0] != identity_pairs[2][1]
         )
-        return contract_conflict or ein_conflict or naic_conflict
+        benefit_tags={'HealthInd','DentalInd','VisionInd','LifeInsurInd','LongTermDisabInd','TempDisabInd'}
+        source_benefits={tag for tag in benefit_tags if self._indicator_is_true(extracted_by_tag.get(tag))}
+        current_benefits={tag for tag in benefit_tags if self._indicator_is_true(query_results.get(tag))}
+        benefit_conflict=bool(source_benefits and current_benefits and source_benefits.isdisjoint(current_benefits))
+        return contract_conflict or ein_conflict or naic_conflict or benefit_conflict
 
     def _merge_schedule_statuses(
         self,

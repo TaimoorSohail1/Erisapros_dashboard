@@ -277,6 +277,7 @@ class Repository:
     async def bind_validation_filing(self, filing: Filing, run_id: str, lease_id: str) -> Filing | None: ...
     async def ensure_indexes(self) -> None: ...
     async def create_filing(self, filing: Filing) -> Filing: ...
+    async def create_source_group_filing(self, filing: Filing) -> Filing: ...
     async def list_filings(self) -> list[Filing]: ...
     async def list_filing_package_summaries(self) -> list[Filing]: ...
     async def list_dashboard_filings(self) -> list[Filing]: ...
@@ -573,6 +574,19 @@ class MongoRepository(Repository):
             setattr(filing, key, value)
         return filing
 
+    async def create_source_group_filing(self, filing: Filing) -> Filing:
+        from app.services.schedule_a_group_workflow import group_filing_id
+        child_id=group_filing_id(filing)
+        document=to_mongo(filing)
+        document['_id']=ObjectId(child_id)
+        try:
+            stored=await self.db.filings.find_one_and_update(
+                {'_id':ObjectId(child_id),'schedule_a_parent_filing_id':filing.schedule_a_parent_filing_id},
+                {'$setOnInsert':document},upsert=True,return_document=ReturnDocument.AFTER)
+        except DuplicateKeyError as exc:
+            raise ValueError('Source group identity is already used by a different filing.') from exc
+        return from_mongo(stored,Filing)
+
     async def list_field_rule_versions(self, key: str | None = None) -> list[FieldRule]:
         query = {"key": key} if key else {}
         docs = await self.db.field_rule_versions.find(query).sort([("key", 1), ("version", -1), ("created_at", -1)]).to_list(2000)
@@ -584,7 +598,7 @@ class MongoRepository(Repository):
         return rule
 
     async def list_filings(self) -> list[Filing]:
-        docs = await self.db.filings.find().sort("created_at", -1).to_list(100)
+        docs = await self.db.filings.find({'schedule_a_parent_filing_id':None}).sort("created_at", -1).to_list(100)
         return [from_mongo(doc, Filing) for doc in docs]
 
     async def list_filing_package_summaries(self) -> list[Filing]:
@@ -612,7 +626,7 @@ class MongoRepository(Repository):
             "updated_at": 1,
         }
         docs = await self.db.filings.find(
-            {"status": {"$nin": ["DELETED", "SUPERSEDED"]}},
+            {"status": {"$nin": ["DELETED", "SUPERSEDED"]},'schedule_a_parent_filing_id':None},
             projection,
         ).sort("created_at", -1).to_list(100)
         return [from_mongo(doc, Filing) for doc in docs]
@@ -675,6 +689,7 @@ class MongoRepository(Repository):
             "verified_receipt_id": 1,
             "automation_run_id": 1,
             "automation_validation_run_id": 1,
+            "schedule_a_group_ids": 1,
             "automation_bring_forward_target_key": 1,
             "automation_bring_forward_submitted_at": 1,
             "automation_bring_forward_verified_at": 1,
@@ -692,7 +707,7 @@ class MongoRepository(Repository):
             read_preference=ReadPreference.PRIMARY
         )
         cursor = dashboard_filings.find(
-            {"status": {"$nin": ["SUPERSEDED", "DELETED"]}},
+            {"status": {"$nin": ["SUPERSEDED", "DELETED"]},'schedule_a_parent_filing_id':None},
             projection,
         ).sort("created_at", -1).batch_size(1_000)
         docs = await cursor.to_list(length=None)
@@ -737,10 +752,19 @@ class MongoRepository(Repository):
         if not ObjectId.is_valid(filing_id):
             return None
         doc = await self.db.filings.with_options(read_preference=ReadPreference.PRIMARY).find_one(
-            {"_id": ObjectId(filing_id)}, {"automation_validation_run_id": 1},
+            {"_id": ObjectId(filing_id)}, {"automation_validation_run_id": 1,'schedule_a_parent_filing_id':1},
         )
         # A lost run record must not turn a bound filing into a write-authorized one.
-        return (doc or {}).get("automation_validation_run_id")
+        if (doc or {}).get('automation_validation_run_id'):return doc['automation_validation_run_id']
+        parent_id=(doc or {}).get('schedule_a_parent_filing_id')
+        if parent_id and parent_id!=filing_id and ObjectId.is_valid(parent_id):
+            run=await self.db.automation_validation_runs.with_options(read_preference=ReadPreference.PRIMARY).find_one(
+                {'filing_ids':parent_id,'suppress_writes':True},{'run_id':1})
+            if run:return run['run_id']
+            parent=await self.db.filings.with_options(read_preference=ReadPreference.PRIMARY).find_one(
+                {'_id':ObjectId(parent_id)},{'automation_validation_run_id':1})
+            return (parent or {}).get('automation_validation_run_id')
+        return None
 
     async def validation_hold_for_targets(self, targets: list[dict[str, str]]) -> str | None:
         query = {"suppress_writes": True}
@@ -1977,8 +2001,20 @@ class MemoryRepository(Repository):
         self.filings[filing.id] = filing
         return filing
 
+    async def create_source_group_filing(self, filing: Filing) -> Filing:
+        from app.services.schedule_a_group_workflow import group_filing_id
+        child_id=group_filing_id(filing)
+        if child_id in self.filings:
+            stored=self.filings[child_id]
+            if stored.schedule_a_parent_filing_id!=filing.schedule_a_parent_filing_id:
+                raise ValueError('Source group identity is already used by a different filing.')
+            return stored.model_copy(deep=True)
+        stored=filing.model_copy(update={'id':child_id},deep=True)
+        self.filings[child_id]=stored
+        return stored.model_copy(deep=True)
+
     async def list_filings(self) -> list[Filing]:
-        return sorted(self.filings.values(), key=lambda item: item.created_at, reverse=True)
+        return sorted((f for f in self.filings.values() if not f.schedule_a_parent_filing_id), key=lambda item: item.created_at, reverse=True)
 
     async def list_filing_package_summaries(self) -> list[Filing]:
         return [
@@ -2016,10 +2052,12 @@ class MemoryRepository(Repository):
         return run.model_copy(deep=True)
 
     async def validation_hold_for_filing(self, filing_id: str) -> str | None:
+        filing=self.filings.get(filing_id)
+        parent_id=filing.schedule_a_parent_filing_id if filing else None
         for run in self.automation_validation_runs.values():
-            if run.suppress_writes and filing_id in run.filing_ids:
+            if run.suppress_writes and (filing_id in run.filing_ids or parent_id in run.filing_ids):
                 return run.run_id
-        return getattr(self.filings.get(filing_id), "automation_validation_run_id", None)
+        return getattr(filing,'automation_validation_run_id',None) or getattr(self.filings.get(parent_id),'automation_validation_run_id',None)
 
     async def validation_hold_for_targets(self, targets: list[dict[str, str]]) -> str | None:
         for run in self.automation_validation_runs.values():
