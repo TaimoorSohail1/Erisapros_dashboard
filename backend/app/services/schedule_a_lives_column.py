@@ -134,7 +134,12 @@ def _wrapped_coverage_selection(
 ) -> LivesColumnSelection | None:
     """Read the count on a labelled coverage row preceding the From/To dates."""
     covered = _WRAPPED_COVERED_HEADER.search(lines[index])
-    if covered is None or index + 2 >= len(lines):
+    typed_header = re.search(r'\(e\)\s*Approximate\s+number\s+of\s+persons', lines[index], re.I)
+    if (covered is None and typed_header is None) or index + 2 >= len(lines):
+        return None
+    if typed := _typed_coverage_selection(page, lines, index):
+        return typed
+    if covered is None:
         return None
     headers = lines[max(index - 1, 0):index + 2]
     if not any(_POLICY_YEAR_HEADER.search(header) for header in headers):
@@ -154,6 +159,41 @@ def _wrapped_coverage_selection(
     count = match["count"].replace(",", "")
     evidence = "\n".join([f"Counts in covered-lives column: {count}", *headers, row])
     return LivesColumnSelection(count, page, row_index + 1, evidence, (count,), ())
+
+
+def _typed_coverage_selection(page, lines, index):
+    """Use a fully labelled six-cell row when wrapped headers shift columns.
+
+    EIN, NAIC, contract, count and the two dates must all have their printed
+    roles. No nearby number or unlabelled maximum supplies the count.
+    """
+    row_pattern=re.compile(r'^\s*(?P<ein>\d{2}-\d{7})\s+(?P<naic>\d{5})\s+'
+        r'(?P<contract>[A-Z0-9][A-Z0-9/_-]*)\s+(?P<count>\d+(?:,\d{3})*)\s+'
+        rf'(?P<start>{_NUMERIC_DATE})\s+(?P<end>{_NUMERIC_DATE})\s*$',re.I)
+    rows=[]
+    for row_index in range(index+1,min(len(lines),index+7)):
+        line=lines[row_index]
+        if re.match(r'^\s*[2-9][.)]?\s+Insurance\b',line,re.I):break
+        if match:=row_pattern.fullmatch(line):rows.append((row_index,match))
+    if not rows:return None
+    first_row=rows[0][0]
+    header=' '.join(lines[max(0,index-3):first_row])
+    if not all(re.search(pattern,header,re.I) for pattern in (
+            r'\(b\)\s*EIN\b',r'\(c\)\s*NAIC',r'\(d\)\s*Contract\s+or',
+            r'\(e\)\s*Approximate\s+number\s+of\s+persons',
+            r'covered\s+at\s+(?:the\s+)?end\s+of\s+policy\s+or\s+contract',
+            r'policy\s+or\s+contract\s+year',r'\(f\)\s*From',r'\(g\)\s*To')):
+        return None
+    for _,match in rows:
+        try:
+            if datetime.strptime(match['start'],'%m/%d/%Y')>datetime.strptime(match['end'],'%m/%d/%Y'):return None
+        except ValueError:return None
+    counts=tuple(match['count'].replace(',','') for _,match in rows)
+    contracts=tuple(sorted({match['contract'].casefold() for _,match in rows}))
+    quote='\n'.join(lines[max(0,index-3):rows[-1][0]+1])
+    return LivesColumnSelection(counts[0],page,first_row+1,
+        'Counts in covered-lives column: '+', '.join(counts)+'\n'+quote,
+        counts,contracts,len(rows)!=1 or len(contracts)!=1)
 
 
 def _split_coverage_selection(page: int, lines: list[str], index: int) -> LivesColumnSelection | None:

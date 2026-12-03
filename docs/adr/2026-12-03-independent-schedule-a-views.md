@@ -302,3 +302,19 @@ This category correction also applies to the generic bounded statement reader.
 Active-employee counts remain distinct from ending covered lives. Printed group
 suffixes do not create a master contract, and verified broker payments do not
 approve a missing destination or change reviewer choices or filing receipts.
+
+Legacy population warnings may exist only in status_reason, without structured
+validation entries. Only the exact known automatic warning is eligible for this
+recovery; unknown reasons, other forms, edits, Keep Current and client-approved
+values remain protected. The current original bytes must match their source
+hash before recovery, and two native readers must agree on the population role.
+
+A literal ending-population label can refresh the unchanged extracted value.
+Unread images on that source page, competing totals or a different extracted
+number prevent this literal recovery. A wrapped coverage grid can instead use
+its complete typed row: EIN, five-digit NAIC, contract, persons covered and two
+valid ordered dates, with all six printed role labels present. Separate policy
+rows remain ambiguous; character offsets in wrapped headings are not required
+to match the data row's text offsets. Contract/count signatures must agree in
+both readers. Other validation errors survive, and this does not choose an FTW
+destination or resolve a genuine source/current difference.

@@ -160,7 +160,7 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
                 if groups:return await repo.get_validation_filing(filing.id),fields
         literal_updates = recover_parser_field_quotes(parser_fields, pages)
         if int((evidence or {}).get('semantic_resolution',{}).get('group_count') or 0)<=1:
-            literal_updates += await asyncio.to_thread(population_updates,content,pages,population_fields)
+            literal_updates += await asyncio.to_thread(population_updates,content,pages,fields)
         if literal_updates:
             saved = await repo.save_source_verification(filing, literal_updates, {})
             if not saved:
