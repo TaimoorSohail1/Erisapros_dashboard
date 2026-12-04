@@ -1,0 +1,64 @@
+from io import BytesIO
+import pytest
+from test_parallel_packet import Canvas,table,text
+from app.services.schedule_a_policy_count_cells import policy_count_values,native_policy_count
+from app.services.extractor import extract_pdf_layout_text_pages
+
+
+def cells():
+    return [['EIN','NAIC Code','Contract or\nidentification #','Approximate number of persons covered at end of policy or contract year','Policy or contract year',None],
+        [None,None,None,None,'From','To'],['13-5581829','65978','5777506','527','04/01/2025','03/31/2026']]
+
+
+def document(duplicate=False):
+    out=BytesIO();canvas=Canvas(out)
+    for _ in range(2 if duplicate else 1):
+        text(canvas,'Schedule A Insurance Information Part I Coverage Name of insurance carrier: Example Life Insurance Company')
+        table(canvas,cells(),[70,50,90,140,75,75],[55,15,20],400,
+            [*((((i,0),(i,1)) for i in range(4))),((4,0),(5,0))])
+        canvas.showPage()
+    canvas.save();return out.getvalue()
+
+
+def test_exact_numbered_grid_supplies_the_source_count():
+    assert policy_count_values(cells())==('13-5581829','65978','5777506','527','04/01/2025','03/31/2026')
+
+
+@pytest.mark.parametrize('fault',['wrong_role','bad_ein','bad_naic','unreadable_count','fractional_count','invalid_date','reversed_period','extra_row'])
+def test_incomplete_or_conflicting_coverage_grid_stays_held(fault):
+    data=cells()
+    if fault=='wrong_role':data[0][3]='Employees'
+    if fault=='bad_ein':data[2][0]='unknown'
+    if fault=='bad_naic':data[2][1]='123456'
+    if fault=='unreadable_count':data[2][3]='unknown'
+    if fault=='fractional_count':data[2][3]='527.5'
+    if fault=='invalid_date':data[2][5]='02/30/2026'
+    if fault=='reversed_period':data[2][5]='03/31/2024'
+    if fault=='extra_row':data.append(data[2])
+    assert policy_count_values(data) is None
+
+
+def test_physical_cell_reader_retains_policy_ownership_and_only_recovers_count():
+    content=document();fields=native_policy_count(content,extract_pdf_layout_text_pages(content))
+    assert len(fields)==1 and fields[0].value=='527'
+    assert fields[0].page==1 and '5777506' in fields[0].source_text
+    duplicate=document(True)
+    assert native_policy_count(duplicate,extract_pdf_layout_text_pages(duplicate))==[]
+
+
+def test_disagreeing_independent_cell_read_remains_unapproved(monkeypatch):
+    monkeypatch.setattr('app.services.schedule_a_sunlife_period._agree_cells',lambda *args:False)
+    content=document()
+    assert native_policy_count(content,extract_pdf_layout_text_pages(content))==[]
+
+
+def test_combined_old_source_holds_can_be_replaced_only_after_complete_role_proof():
+    from app.models import ExtractedField,ExtractedFieldStatus,FormType,DocumentType
+    from app.services.schedule_a_benefit_identity import benefit_identity_updates
+    content=document();pages=extract_pdf_layout_text_pages(content)
+    field=ExtractedField(filing_id='test',source_field_name='Persons',normalized_field_name='persons',mapped_rule_key='schedule_a_part_i_1e_persons_covered_end_of_policy_year',form_type=FormType.SCHEDULE_A,source_document_type=DocumentType.SCHEDULE_A,value='527',proposed_value='',status=ExtractedFieldStatus.LOW_CONFIDENCE,
+        status_reason='Extraction requires review; automatic proposal withheld. Multiple source candidates disagree for this field.; Enrollment tiers or an explicit covered-lives total do not support this persons-covered value.')
+    updates=benefit_identity_updates(content,pages,[field])
+    assert len(updates)==1 and updates[0][1].status==ExtractedFieldStatus.MATCHED
+    field.status_reason+='; A separate worksheet conflict requires confirmation.'
+    assert benefit_identity_updates(content,pages,[field])==[]

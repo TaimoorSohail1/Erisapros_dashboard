@@ -27,6 +27,19 @@ REPLACED={'candidate_conflict','source_evidence','source_value_conflict',
     'persons_covered_semantics','persons_covered','lives_covered_column_ambiguous'}
 
 
+def _legacy_role_hold(field):
+    prefix='Extraction requires review; automatic proposal withheld. '
+    reason=str(field.status_reason or '')
+    if not reason.startswith(prefix):return False
+    allowed={LEGACY_REASON[len(prefix):],LEGACY_MISSING_QUOTE[len(prefix):],
+        'The available source text disagrees with the extracted value.'}
+    if field.mapped_rule_key=='schedule_a_part_i_1e_persons_covered_end_of_policy_year':
+        allowed.update({LEGACY_COLUMN_HOLD[len(prefix):],
+            'Enrollment tiers or an explicit covered-lives total do not support this persons-covered value.'})
+    reasons={part.strip() for part in reason[len(prefix):].split(';')}
+    return bool(reasons) and reasons<=allowed
+
+
 def _labelled_identity(pages):
     if [n for n,_ in pages]!=[1,2]:return None
     main,financial=pages[0][1],pages[1][1]
@@ -68,6 +81,9 @@ def _labelled_identity(pages):
 
 
 def corroborated_benefit_identity(content,pages):
+    from app.services.schedule_a_policy_count_cells import native_policy_count
+    count=native_policy_count(content,pages)
+    if count:return count
     from app.services.schedule_a_aflac_population import aflac_population
     aflac=aflac_population(content,pages)
     if aflac:return aflac
@@ -117,7 +133,7 @@ def benefit_identity_candidate(field):
         and (field.status==ExtractedFieldStatus.MATCHED
             or (field.status==ExtractedFieldStatus.MISSING and not field.value.strip())
             or (field.status==ExtractedFieldStatus.LOW_CONFIDENCE and (
-                field.status_reason in {LEGACY_REASON,LEGACY_MISSING_QUOTE,LEGACY_COLUMN_HOLD}
+                _legacy_role_hold(field)
                 or (field.mapped_rule_key=='schedule_a_part_i_1e_persons_covered_end_of_policy_year' and population_candidate(field))
                 or (not field.validation_results and re.fullmatch(r'Confidence \d+% is below the \d+% review threshold\.',field.status_reason or ''))
                 or any(v.status=='ERROR' and v.validator in {'candidate_conflict','source_value_conflict','contract_identifier','persons_covered_semantics','lives_covered_column_ambiguous'} for v in field.validation_results)))))
