@@ -472,3 +472,10 @@ their existing guards through an optical retry. Missing OCR tools or an
 incomplete capture retains the hold. The shared stored-source transaction
 continues to preserve reviewer edits, Question 11, package documents and FTW
 receipts.
+
+Optical lines group by overlapping vertical ink rather than a fixed distance
+between word bottoms; short punctuation and descending letters still belong
+to the same printed line. Cover ink accounting uses the union of actual full
+and separately captured region word boxes after their text and positions
+corroborate. A clipped full-page word box cannot require inventing a larger box
+or treating its correctly read crop as unknown ink.

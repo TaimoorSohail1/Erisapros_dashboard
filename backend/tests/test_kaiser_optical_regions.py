@@ -42,7 +42,7 @@ def capture():
         for variant, box in _cover_boxes(full).items():
             words = [w for w in full['words'] if box[0] <= w['box'][0] and w['box'][2] <= box[2]
                      and box[1] <= w['box'][1] and w['box'][3] <= box[3]]
-            text = '\n'.join(line for line, _ in _lines(words, 18))
+            text = '\n'.join(line for line, _ in _lines(words))
             records.append({'page': 1, 'psm': mode, 'variant': variant, 'page_pixels': [4000, 6000],
                             'box': box, 'text': text, 'words': copy.deepcopy(words)})
     reads = [{'page': r['page'], 'psm': r['psm'], 'text': r['text'], 'source_sha256': digest}
@@ -71,6 +71,35 @@ def test_region_retry_keeps_all_slots_money_and_bonus_detail():
     assert coverage['source_premium'] == '1000.00'
     assert coverage['nonpayment_pages'][0]['role'] == 'issuer_cover_bound_to_sponsor_period_and_date'
     assert proof.source_sha256 == hashlib.sha256(content).hexdigest()
+
+
+def test_short_punctuation_and_descenders_share_their_physical_line():
+    words = [
+        {'text': 'Heading', 'box': [10, 100, 60, 155]},
+        {'text': '-', 'box': [70, 124, 76, 130]},
+        {'text': 'value', 'box': [90, 99, 140, 144]},
+        {'text': 'below', 'box': [10, 154, 60, 199]},
+    ]
+    assert [text for text, _ in _lines(words)] == ['Heading - value', 'below']
+
+
+def test_corroborated_crop_accounts_for_a_glyph_clipped_by_the_full_word_box():
+    content, bundle, reads = capture()
+    crop_word = get(bundle, 1, 4, 'cover_public_body')['words'][0]
+    full_word = next(w for w in get(bundle, 1, 4, 'full')['words']
+                     if w == crop_word)
+    full_word['box'][0] += 20
+
+    def raster(data, page, size):
+        image = Image.new('RGB', tuple(size), 'white')
+        if page == 1:
+            left, top, _, _ = crop_word['box']
+            ImageDraw.Draw(image).rectangle((left + 1, top + 1, left + 5, top + 5), fill='black')
+        return image
+
+    with patch('app.services.schedule_a_kaiser_statement._read_kaiser_regions', return_value=bundle), \
+         patch('app.services.schedule_a_kaiser_optical._raster', side_effect=raster):
+        assert corroborated_kaiser_statement(content, reads) is not None
 
 
 @pytest.mark.parametrize('problem', [

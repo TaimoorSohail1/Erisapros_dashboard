@@ -30,10 +30,22 @@ def _public_words(text):
     return re.sub(r'[^a-z0-9]', '', text.casefold())
 
 
-def _lines(words, tolerance):
+def _lines(words):
+    """Use shared vertical ink, including short punctuation and descenders."""
     groups = []
-    for word in sorted(words, key=lambda w: (w['box'][3], w['box'][0])):
-        group = next((g for g in groups[-3:] if abs(g[0]['box'][3] - word['box'][3]) <= tolerance), None)
+    def height(word):
+        return word['box'][3] - word['box'][1]
+
+    def same_line(group, word):
+        anchor = max(group, key=height)
+        top, bottom = word['box'][1], word['box'][3]
+        other_top, other_bottom = anchor['box'][1], anchor['box'][3]
+        overlap = min(bottom, other_bottom) - max(top, other_top)
+        return (overlap >= .5 * min(height(word), height(anchor))
+                and abs(top + bottom - other_top - other_bottom) <= max(height(word), height(anchor)))
+
+    for word in sorted(words, key=lambda w: (w['box'][1] + w['box'][3], w['box'][0])):
+        group = next((g for g in reversed(groups[-3:]) if same_line(g, word)), None)
         if group is None:
             group = []
             groups.append(group)
@@ -91,7 +103,7 @@ def _record(bundle, page, mode, variant):
                 or not left <= box[0] < box[2] <= right or not top <= box[1] < box[3] <= bottom):
             raise ValueError('Invalid original-pixel word position')
     if variant in {'cover_header', 'cover_public_body'}:
-        positioned = '\n'.join(line for line, _ in _lines(record['words'], height * .003))
+        positioned = '\n'.join(line for line, _ in _lines(record['words']))
         if _public_words(record['text']) != _public_words(positioned):
             raise ValueError('Region text and positioned words disagree')
     return record
@@ -204,10 +216,10 @@ def _cover(content, bundle, mode, metadata, certification):
     _region_words(words, header)
     _region_words(words, body, financial=True)
     header_words = [w for w in words if header['box'][1] <= (w['box'][1] + w['box'][3]) / 2 <= header['box'][3]]
-    header_full_text = ' '.join(line for line, _ in _lines(header_words, height * .003))
+    header_full_text = ' '.join(line for line, _ in _lines(header_words))
     if _public_words(header_full_text) != _public_words(header['text']):
         raise ValueError('The full and cropped cover header disagree')
-    prefix = _lines([w for w in words if w['box'][3] < header['box'][1]], height * .003)
+    prefix = _lines([w for w in words if w['box'][3] < header['box'][1]])
     routes = [(line, box) for line, box in prefix if ROUTE.fullmatch(line)]
     if len(routes) > 1:
         raise ValueError('Competing postal routing lines')
@@ -232,7 +244,10 @@ def _cover(content, bundle, mode, metadata, certification):
             if re.search(r'\b(?:paid|fees?|bonus|commission|compensation|amount|premium)\b|\d{2}', ' '.join(postal_words), re.I):
                 raise ValueError('Unassigned financial content in the postal band')
             allowed.append(_barcode(image, band))
-        _ink_accounted(image, words, allowed)
+        # Tesseract can identify a full-page word while its box clips a glyph.
+        # The separately read, text-checked regions supply actual positions for
+        # that same source ink; do not grow a guessed box around the full read.
+        _ink_accounted(image, words + header['words'] + body['words'], allowed)
     finally:
         image.close()
     return {'page': 1, 'role': 'issuer_cover_bound_to_sponsor_period_and_date', 'public_body_word_hash': PUBLIC_BODY_WORDS,
@@ -304,7 +319,7 @@ def _cover_boxes(record):
     """Find captions in the whole page; no expected client value supplies a box."""
     width, height = record['page_pixels']
     words = [w for w in record['words'] if .07 * width <= w['box'][0] and w['box'][2] <= .93 * width]
-    lines = _lines(words, height * .003)
+    lines = _lines(words)
     enclosed, = [box for line, box in lines if line.startswith('Enclosed is your information')]
     reporting, = [box for line, box in lines if re.search(r'\bReporting Period:', line) and box[1] < enclosed[1]]
     salutation, = [box for line, box in lines if re.fullmatch(r'Dear .+:', line) and reporting[1] < box[1] < enclosed[1]]
