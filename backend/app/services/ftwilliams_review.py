@@ -109,6 +109,7 @@ from app.services.xml_builder import (
     schedule_a_broker_replacement_expectation,
     schedule_a_replacement_data_gaps,
     update_values_for_form,
+    sponsor_locality_component_repair,
 )
 
 
@@ -5580,6 +5581,7 @@ class FTWilliamsReviewService:
         worksheet_summaries: list | None = None,
     ) -> list[FTWilliamsComparisonField]:
         from app.services.single_value_policy import restore_single_value_proposal, scalar_issues
+        from app.services.schedule_a_source_verification import _reviewer_owned
         from app.services.schedule_a_scalar_context import normalize_money_proposal
         from app.services.carrier_spelling import source_verified_carrier_spelling, source_verified_carrier_shorthand, source_verified_carrier_reporter
         for field in fields:
@@ -5767,6 +5769,14 @@ class FTWilliamsReviewService:
                 and not validation_blocking
                 and changed
             )
+            sponsor_locality_repair = bool(
+                field.form_type == FormType.FORM_5500
+                and field.mapped_rule_key == "form_5500_part_i_1f_plan_sponsor_address"
+                and field.source_document_type == DocumentType.PLAN_WORKSHEET
+                and field.status == ExtractedFieldStatus.MATCHED
+                and not _reviewer_owned(field)
+                and sponsor_locality_component_repair(extracted_proposed_value, current_values)
+            )
             if validation_blocking:
                 decision = FTWFieldDecision.BLOCKED
                 decision_reason = validation_message or "The value cannot be sent safely to FT Williams."
@@ -5814,6 +5824,9 @@ class FTWilliamsReviewService:
             elif not update_included:
                 decision = FTWFieldDecision.BLOCKED
                 decision_reason = validation_message or update_exclusion_reason or "The field is not safe to update."
+            elif sponsor_locality_repair:
+                decision = FTWFieldDecision.WILL_UPDATE
+                decision_reason = "The complete source address matches; repeated locality in the stored street components will be corrected without changing the address."
             elif not current_value.strip() or invalid_current_value:
                 decision = FTWFieldDecision.WILL_UPDATE
                 decision_reason = (
