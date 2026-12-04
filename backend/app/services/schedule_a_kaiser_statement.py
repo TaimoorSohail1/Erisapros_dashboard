@@ -85,7 +85,9 @@ def _prefix(text):
     consume(r'Insurance companies are required to provide the following information pursuant to section 103 \(a\)\(2\) of the Employee Income Securities Act of 1974 \(ERISA\) to assist you in completing the Schedule A of your Form 5500\.')
     consume(r'Part [Il1|]: Information Concerning Insurance Coverage, Fees, and Commissions')
     consume(r'Name of Insurance Carrier:\s*(' + CARRIER + ')', 'carrier')
-    consume(r"Plan Sponsor['\u2019]s Name:\s*([A-Z0-9][A-Z0-9 ,.&'()/+-]{1,159}?)(?=\s+(?:Approximate number|Information Concerning|Contract Year))", 'sponsor')
+    # A damaged apostrophe in this fixed caption is not a damaged source value.
+    # Replacement characters remain invalid in sponsor/recipient values.
+    consume(r"Plan Sponsor['\u2019\ufffd]s Name:\s*([A-Z0-9][A-Z0-9 ,.&'()/+-]{1,159}?)(?=\s+(?:Approximate number|Information Concerning|Contract Year))", 'sponsor')
     consume(r'Approximate number of persons covered at end of policy contract year:\s*((?:\d{1,3}(?:,\d{3})+|\d+))(?!\d)', 'persons')
     consume(r'Contract Year from\s+(\d{2}/\d{4}\s*-\s*\d{2}/\d{4})', 'period')
     consume(r'Information Concerning Insurance Contract Coverage')
@@ -108,7 +110,7 @@ def _suffix(text):
     annuity = r'Part [Il1|]{2}: Investment and Annuity Contract Information'
     opening = r'(?:' + declaration + r'\s+' + annuity + r'|' + annuity + r'\s+' + declaration + r')'
     pattern = (opening + r'\s+Part [Il1|]{3}: Welfare Benefit Contract Information\s+'
-        r'Premium applied by ' + CARRIER + r" during your plan(?:['\u2019]s)? contract year:\s*" + CASH +
+        r'Premium applied by ' + CARRIER + r" during your plan(?:['\u2019\ufffd]s)? contract year:\s*" + CASH +
         r'\s+Part IV: Provision of Information\s+' + CARRIER +
         r' hereby certifies that the foregoing statement furnished pursuant to 29 US Code of Federal Regulations 2520\.103\(c\) is complete and accurate\.'
         r'\s+[^$]{1,180}?\s+Vice President, Commercial Membership Administration\s+' + CARRIER +
@@ -140,7 +142,10 @@ def _decode(pages):
         metadata['certification_date']=_one(MONTH,text[payment_end:])[0]
         validate_cover(cover,metadata)
     if nonpayment:metadata['nonpayment_pages']=nonpayment
-    expected = [_value(metadata['commission']), _value(metadata['fees']), _suffix(text[payment_end:])]
+    premium = _suffix(text[payment_end:])
+    # The two complete reads must agree on this later monetary cell too.
+    metadata['premium'] = format(premium, '.2f')
+    expected = [_value(metadata['commission']), _value(metadata['fees']), premium]
     rows, cells = [], []
     for index, heading in enumerate(headings):
         end = headings[index + 1].start() if index < len(headings)-1 else payment_end
@@ -151,6 +156,8 @@ def _decode(pages):
         if not identity or match is None:
             raise ValueError('Incomplete recipient-owned payment cells')
         name = identity[0]
+        if any('\ufffd' in value for value in identity):
+            raise ValueError('Unclear recipient name or address')
         if any(_key(match[key].strip(' :')) != _key(name) for key in ('commission_name', 'fee_name')):
             raise ValueError('Different recipient labels')
         commission, fees, bonus, nonmon = [_value(match[key]) for key in ('commission', 'fees', 'bonus', 'nonmon')]
@@ -189,7 +196,15 @@ def _decode(pages):
     return metadata, rows, cells, len(expected)
 
 
-def corroborated_kaiser_statement(content, source_reads=None):
+def _statement_signature(metadata, rows, cells):
+    from app.services.schedule_a_broker_roster import _key as row_key
+    return (tuple((key, _key(str(value))) for key, value in sorted(metadata.items())),
+        sorted([row_key(row) for row in rows], key=repr),
+        [(c['slot'], _key(c['recipient']), c['page'], [_key(v) for v in c['address']],
+          c['commission'], c['fees'], c['bonus_included_in_fees'], _key(c['bonus_purpose']), c['nonmonetary']) for c in cells])
+
+
+def _corroborated_standard_kaiser_statement(content, source_reads=None):
     """Both complete reads must agree before any source role can be recovered."""
     from pypdf import PdfReader
     from app.services.extractor import _broker_page_coverage, extract_pdf_layout_text_pages
@@ -233,10 +248,7 @@ def corroborated_kaiser_statement(content, source_reads=None):
         except (ValueError, TypeError, StopIteration):
             return None
         metadata, rows, cells, inventory = answer
-        signature = (tuple((key, _key(str(value))) for key, value in sorted(metadata.items())),
-            sorted([row_key(row) for row in rows], key=repr),
-            [(c['slot'], _key(c['recipient']), c['page'], [_key(v) for v in c['address']],
-              c['commission'], c['fees'], c['bonus_included_in_fees'], _key(c['bonus_purpose']), c['nonmonetary']) for c in cells])
+        signature = _statement_signature(metadata, rows, cells)
         answers.append((packet, answer, signature))
     if answers[0][2] != answers[1][2]:
         return None
@@ -244,11 +256,44 @@ def corroborated_kaiser_statement(content, source_reads=None):
     coverage = {'source_sha256': digest, 'page_count': count, 'pages': _broker_page_coverage(packet),
         'source_read_modes': modes, 'source_contract': metadata['contract'], 'source_carrier_ein': metadata['ein'],
         'source_policy_period': metadata['dates'], 'source_period_label': metadata['period'],
+        'source_premium': metadata['premium'],
         'recipient_cells': cells, 'physical_money_cells': inventory, 'source_layout': 'Kaiser seven-slot statement'}
     if metadata.get('nonpayment_pages'):coverage['nonpayment_pages']=metadata['nonpayment_pages']
     if native_images:coverage['non_payment_images']=native_images
     coverage_hash = hashlib.sha256(json.dumps(coverage, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     return packet, rows, coverage, ClosedSourceProof(digest, _fingerprint(rows), coverage_hash)
+
+
+def _read_kaiser_regions(content):
+    from app.services.schedule_a_kaiser_optical import read_kaiser_regions
+    return read_kaiser_regions(content)
+
+
+def corroborated_kaiser_statement(content, source_reads=None):
+    answer = _corroborated_standard_kaiser_statement(content, source_reads)
+    if answer is not None:
+        return answer
+    digest = hashlib.sha256(content).hexdigest()
+    text = _flat('\n'.join(r.get('text', '') for r in source_reads or [] if isinstance(r, dict)
+                     and r.get('source_sha256') == digest and isinstance(r.get('text'), str)))
+    if not all(caption.casefold() in text.casefold() for caption in (
+            'Kaiser Foundation Health Plan', 'Enclosed is your information', 'Reporting Period:',
+            'INSURANCE INFORMATION', 'Name and address of the agent')):
+        return None
+    from pypdf import PdfReader
+    pdf = PdfReader(BytesIO(content))
+    # A regional retry cannot bypass an unread image or word discrepancy in a
+    # native packet. This path is for complete optical source pages only.
+    if any(p.get('/Annots') or (p.extract_text() or '').strip() for p in pdf.pages):
+        return None
+    bundle = _read_kaiser_regions(content)
+    if bundle is None:
+        return None
+    from app.services.schedule_a_kaiser_optical import validate_kaiser_regions
+    try:
+        return validate_kaiser_regions(content, bundle)
+    except (ValueError, TypeError, KeyError, IndexError, StopIteration):
+        return None
 
 
 def kaiser_needs_second_read(content, source_reads):

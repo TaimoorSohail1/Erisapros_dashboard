@@ -426,7 +426,12 @@ derive category sums without claiming a separate aggregate was printed.
 
 Blank-page verification is shared by page coverage and native word comparison:
 both PDF drawing operators and independent geometry must contain no source
-marks. An empty text result from a drawn or scanned page is insufficient. Word
+content. Truly empty pages, whitespace text, and exactly white background fills
+or outlines can qualify. Painted or whitespace pages must additionally render
+completely white in the independent PDFium engine. Nonwhite marks, including
+marks later covered by white paint, images, annotations and nonwhitespace text
+remain held. The PDFium lock is reentrant because a native word comparison can
+invoke this pixel check. An empty text result alone is insufficient. Word
 comparison uses the inside of each original line band; expanding vertically can
 read glyph fragments from adjacent tightly spaced lines. Disagreeing words still
 fail verification; no expected-value fallback or fuzzy match is used.
@@ -441,3 +446,29 @@ None/zero slots are excluded only after the actual named paid recipients and
 the complete source inventory corroborate. One image strictly between the
 completed certification and its named signer is classified as an issuer
 signature; payment images, misplaced images and annotations prevent closure.
+
+Scanned fixed captions can contain an unread apostrophe in "Plan Sponsor's
+Name" or "during your plan's contract year". Only that character position in
+those complete captions is accepted as punctuation. Source values are not
+repaired this way: a replacement character in a recipient name or address
+requires review. The independent statement signatures also include the later
+premium amount, so two otherwise matching payment lists cannot attest that all
+physical monetary cells agree when their premium reads differ.
+
+Scanned Kaiser packets can use separately rendered whole-page and horizontal
+core reads in both Tesseract modes. The horizontal region preserves the full
+page height, so recipient headings and certification rows cannot be clipped.
+Every numbered slot and monetary cell must agree with the whole-page inventory.
+Cover header and public-body regions retain actual TSV word positions in the
+original pixels. The sponsor, reporting period and certification date must
+agree across both modes and the statement. Only the fixed public boilerplate
+uses punctuation normalization; client values are never guessed or repaired.
+
+All cover ink inside the horizontal region must belong to read words or a
+geometrically verified postal barcode. Unknown margin words, extra money,
+unassigned cover numbers or payment terms, missing physical words and unread
+blank-notice ink prevent closure. Native text or annotations cannot bypass
+their existing guards through an optical retry. Missing OCR tools or an
+incomplete capture retains the hold. The shared stored-source transaction
+continues to preserve reviewer edits, Question 11, package documents and FTW
+receipts.

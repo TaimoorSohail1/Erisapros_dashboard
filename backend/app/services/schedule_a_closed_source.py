@@ -14,7 +14,7 @@ import threading
 from app.services.schedule_a_broker_roster import _fingerprint, _key, _money
 from app.services.schedule_a_native_brokers import _row, labelled_single_recipient, header_named_fee_rows
 
-_PDFIUM_LOCK = threading.Lock()  # PDFium's C API is not safe across threads.
+_PDFIUM_LOCK = threading.RLock()  # Blank-page checks can render inside a word comparison.
 
 
 @dataclass(frozen=True)

@@ -83,6 +83,35 @@ def test_native_kaiser_source_closes_the_same_cells_with_two_native_readers():
     assert answer[2]['physical_money_cells'] == 31
 
 
+def test_disagreeing_later_premium_cannot_attest_all_kaiser_money_cells():
+    from app.services.schedule_a_kaiser_statement import corroborated_kaiser_statement
+    content = scan()
+    paired = reads(content)
+    for read in paired:
+        if read['page'] == 3 and read['psm'] == 6:
+            read['text'] = read['text'].replace('$1000.00', '$1001.00')
+    assert corroborated_kaiser_statement(content, paired) is None
+
+
+def test_replacement_character_in_recipient_name_requires_review():
+    from app.services.schedule_a_kaiser_statement import corroborated_kaiser_statement
+    content = scan()
+    paired = reads(content)
+    for read in paired:
+        read['text'] = read['text'].replace('EXAMPLE BROKER LLC', 'EXAMPLE BROKER LL\ufffd')
+    assert corroborated_kaiser_statement(content, paired) is None
+
+
+def test_replacement_character_in_known_possessive_caption_is_not_a_value_conflict():
+    from app.services.schedule_a_kaiser_statement import corroborated_kaiser_statement
+    content = scan()
+    paired = reads(content)
+    for read in paired:
+        read['text'] = read['text'].replace("Plan Sponsor's Name:", 'Plan Sponsor\ufffds Name:')
+        read['text'] = read['text'].replace("during your plan's contract year:", 'during your plan\ufffds contract year:')
+    assert corroborated_kaiser_statement(content, paired) is not None
+
+
 def test_native_words_cannot_certify_an_unread_payment_image():
     from test_guardian_portal_payments import pdf
     from app.services.schedule_a_kaiser_statement import corroborated_kaiser_statement
