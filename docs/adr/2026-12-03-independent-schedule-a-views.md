@@ -382,3 +382,23 @@ source/current conflict. New extraction and stored verification use the same
 role proof. Known automatic candidate errors can be superseded, while unrelated
 errors, human edits, Keep Current, client-approved values and original provider
 trace remain preserved.
+
+A ruled payee/benefit worksheet can carry a named recipient and its labelled
+address across a physical page break. The header assigns seven distinct roles:
+recipient, benefit, covered count, premium, commission, fee/purpose and
+organization code. Each recipient subtotal, category grand total and premium
+subtotal must reconcile. Repeated benefit premiums agree across recipients and
+are counted once against the source gross premium, while every physical money
+cell remains accounted for. Service-fee and bonus components stay in Fees;
+blank detail cells do not become invented zero-payment components.
+
+Both native whole-word reads and PDFium's independent decoding of every ruled
+cell must agree. A described `3 - Ins Agent or Broker` is the organization code;
+the separate repeated long number remains source context and never replaces it.
+Only bounded header artwork above the initial source sections is nonpayment
+image content. Unknown purposes, extra recipients, conflicting identifiers,
+unallocated money, missing subtotals and images within payment content prevent
+closure. The explicitly labelled Addr1 and CSZ values remain literal; the
+existing optional-address policy governs them without inventing a street or
+adding a new street-number requirement. Human choices and existing receipts
+remain protected by the common stored-source transaction.
