@@ -20,9 +20,11 @@ LABELS={
 LEGACY_REASON='Extraction requires review; automatic proposal withheld. Multiple source candidates disagree for this field.'
 LEGACY_MISSING_QUOTE=('Extraction requires review; automatic proposal withheld. '
     'Automatic extraction requires a source page and source text that supports the extracted value.')
+LEGACY_COLUMN_HOLD=('Extraction requires review; automatic proposal withheld. '
+    'Covered-lives column positions, contracts or row counts are ambiguous; review its count.')
 REPLACED={'candidate_conflict','source_evidence','source_value_conflict',
     'carrier_name','carrier_ein','naic','contract_identifier','complete_native_policy_identity',
-    'persons_covered_semantics','persons_covered'}
+    'persons_covered_semantics','persons_covered','lives_covered_column_ambiguous'}
 
 
 def _labelled_identity(pages):
@@ -66,6 +68,9 @@ def _labelled_identity(pages):
 
 
 def corroborated_benefit_identity(content,pages):
+    from app.services.schedule_a_nva_population import nva_population
+    population=nva_population(content,pages)
+    if population:return population
     from app.services.schedule_a_sunlife_period import sunlife_policy_period
     period=sunlife_policy_period(content,pages)
     if period:return period
@@ -109,10 +114,10 @@ def benefit_identity_candidate(field):
         and (field.status==ExtractedFieldStatus.MATCHED
             or (field.status==ExtractedFieldStatus.MISSING and not field.value.strip())
             or (field.status==ExtractedFieldStatus.LOW_CONFIDENCE and (
-                field.status_reason in {LEGACY_REASON,LEGACY_MISSING_QUOTE}
+                field.status_reason in {LEGACY_REASON,LEGACY_MISSING_QUOTE,LEGACY_COLUMN_HOLD}
                 or (field.mapped_rule_key=='schedule_a_part_i_1e_persons_covered_end_of_policy_year' and population_candidate(field))
                 or (not field.validation_results and re.fullmatch(r'Confidence \d+% is below the \d+% review threshold\.',field.status_reason or ''))
-                or any(v.status=='ERROR' and v.validator in {'candidate_conflict','source_value_conflict','contract_identifier','persons_covered_semantics'} for v in field.validation_results)))))
+                or any(v.status=='ERROR' and v.validator in {'candidate_conflict','source_value_conflict','contract_identifier','persons_covered_semantics','lives_covered_column_ambiguous'} for v in field.validation_results)))))
 
 
 def _checks(native):
