@@ -31,6 +31,16 @@ def test_two_reads_select_labelled_carrier_and_full_master_contract():
         '1b. Insurance Carrier EIN':'12-3456789','1c. NAIC Code':'12345','1d. Contract/Policy Number':'POLICY-42'}
     assert all(f.page and f.source_text and f.evidence for f in fields)
 
+
+def test_identity_roles_survive_ampersand_benefits_and_formatted_population_counts():
+    from app.services.schedule_a_benefit_identity import corroborated_benefit_identity
+    main = MAIN.replace('ACC', 'AD&D').replace('57   63', '2,533   63')
+    financial = FINANCIAL.replace('ACC', 'AD&D')
+    content, pages = source(main, financial)
+    values = {f.field_name: f.value for f in corroborated_benefit_identity(content, pages)}
+    assert values['1a. Name of Insurance Company'] == 'EXAMPLE INSURANCE COMPANY'
+    assert values['1d. Contract/Policy Number'] == 'POLICY-42'
+
 @pytest.mark.parametrize('problem',['contract','employer','ein','naic','carrier','footer','competing_carrier','period','extra_page','native_disagreement'])
 def test_ambiguous_or_disagreeing_identity_stays_held(problem):
     from app.services.schedule_a_benefit_identity import corroborated_benefit_identity

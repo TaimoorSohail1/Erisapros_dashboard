@@ -20,7 +20,7 @@ AMOUNT=r'-?\d[\d,]*\.\d{2}'
 SUMMARY=r'-?\d+(?:[ \t]*,[ \t]*\d{3})*\.\d{1,2}'
 DECIMAL=re.compile(r'(?<![\w.,])-?\d[\d,]*\.\d+(?![\d.])')
 DATE=r'\d{1,2}/\d{1,2}/\d{4}'
-ROW=re.compile(r'^\s*(?P<contract>[A-Z0-9/-]+)\s{2,}(?P<name>.*?)\s{2,}'
+ROW=re.compile(r'^\s*(?P<contract>[A-Z0-9&/-]+)\s{2,}(?P<name>.*?)\s{2,}'
     r'(?P<commission>'+AMOUNT+r')\s+(?P<fees>'+AMOUNT+r')\s{2,}'
     r'(?P<purpose>.*?)\s{2,}(?P<code>0?\d)\s*$',re.I)
 
@@ -46,7 +46,7 @@ def _coverage(text):
     matches=[]
     for line in text.splitlines():
         if not re.search(DATE,line):continue
-        found=re.fullmatch(r'\s*([A-Z0-9/-]+)\s+([A-Z0-9/-]+)\s+(?:\d+\s+){2,4}('+DATE+r')\s+('+DATE+r')\s*',line,re.I)
+        found=re.fullmatch(r'\s*([A-Z0-9&/-]+)\s+([A-Z0-9&/-]+)\s+(?:(?:\d+|\d{1,3}(?:,\d{3})+)\s+){2,4}('+DATE+r')\s+('+DATE+r')\s*',line,re.I)
         if found is None:return None
         try:
             if datetime.strptime(found[3],'%m/%d/%Y')>datetime.strptime(found[4],'%m/%d/%Y'):return None
@@ -138,9 +138,12 @@ def _read_rows(pages,allow_mismatch):
     detail=financial[detail_start.end():detail_end.start()];premium=[]
     for line in detail.splitlines():
         if not line.strip():continue
-        found=re.fullmatch(r'\s*([A-Z0-9/-]+)\s+(.*?)\s{2,}('+AMOUNT+r')\s+See\s+Premium\s+Rate\s+Notification\s*',line,re.I)
+        found=re.fullmatch(r'\s*([A-Z0-9&/-]+)\s+(.*?)\s{2,}('+AMOUNT+r')\s+See\s+Premium\s+Rate\s+Notification\s*',line,re.I)
         if found:
-            if found[1].upper() not in coverage or not re.fullmatch(r'(?:Accident|Critical\s+Illness|Hospital\s+Confinement)\s+Voluntary\s+(?:Employee|Dependent)',found[2].strip(),re.I):return []
+            if found[1].upper() not in coverage or not re.fullmatch(
+                    r'(?:(?:Accident|Critical\s+Illness|Hospital\s+Confinement)\s+Voluntary\s+(?:Employee|Dependent)'
+                    r'|Supplemental\s+AD&D|Life\s+(?:Basic\s+Employee|Supplemental\s+(?:Employee|Dependent)))',
+                    found[2].strip(),re.I):return []
             premium.append(found[3])
         elif not _known_words(line,'or identification type of benefit list gross premium for each contract rate subscription charge'):return []
     total=_one(r'\(a\)\s*Total\s+premiums\s+or\s+subscription\s+charges\s+paid\s+to\s+carrier\.{2,}\s*('+SUMMARY+r')(?![\d.])',financial)

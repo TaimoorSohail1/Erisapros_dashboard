@@ -5767,6 +5767,12 @@ class FTWilliamsReviewService:
             if validation_blocking:
                 decision = FTWFieldDecision.BLOCKED
                 decision_reason = validation_message or "The value cannot be sent safely to FT Williams."
+            elif validation_status == "UNSUPPORTED":
+                # Retain the extraction for inspection, but there is no outbound
+                # field to approve. Real validation failures above remain holds.
+                changed = False
+                decision = FTWFieldDecision.NO_CHANGE
+                decision_reason = "This informational field is excluded from FT Williams updates and requires no approval."
             elif not contract_type_allowed:
                 decision = FTWFieldDecision.NO_CHANGE
                 decision_reason = "The field does not apply to the selected Schedule A contract type."
@@ -5802,7 +5808,7 @@ class FTWilliamsReviewService:
             elif not changed:
                 decision = FTWFieldDecision.NO_CHANGE
                 decision_reason = "The extracted and current FT Williams values match."
-            elif validation_status == "UNSUPPORTED" or not update_included:
+            elif not update_included:
                 decision = FTWFieldDecision.BLOCKED
                 decision_reason = validation_message or update_exclusion_reason or "The field is not safe to update."
             elif not current_value.strip() or invalid_current_value:

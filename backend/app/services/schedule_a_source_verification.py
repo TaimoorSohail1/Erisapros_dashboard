@@ -370,12 +370,11 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
                     continue
                 field = next((f for f in fields if f.form_type and str(f.form_type) in {'SCHEDULE_A', 'FormType.SCHEDULE_A'}
                     and (f.mapped_label or f.source_field_name) == native.field_name), None)
-                if (field and not _reviewer_owned(field)
-                        and (field.value != native.value or field.proposed_value != native.value)):
-                    updates.append((field, field.model_copy(update={'value':native.value, 'proposed_value':native.value,
-                        'status':ExtractedFieldStatus.MATCHED, 'confidence':native.confidence, 'page':native.page,
-                        'source_text':native.source_text, 'status_reason':'Category sum recovered from labelled physical rows and independent source corroboration.',
-                        'updated_at':datetime.utcnow()}, deep=True)))
+                if field:
+                    from app.services.schedule_a_broker_source_repair import verified_payment_total_update
+                    after = verified_payment_total_update(field, native)
+                    if after and field.model_dump(exclude={'updated_at'}) != after.model_dump(exclude={'updated_at'}):
+                        updates.append((field, after))
             # Withdraw summaries made under an older, weaker automatic proof
             # when the current source cannot corroborate the complete amounts.
             # User corrections and explicit Keep Current choices are protected.

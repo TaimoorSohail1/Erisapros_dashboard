@@ -46,10 +46,13 @@ class LivesColumnSelection:
 def lives_column_selections(pages: list[tuple[int, str]]) -> list[LivesColumnSelection]:
     selections = []
     for page, text in pages:
-        lines = text.splitlines()
+        lines = _joined_benefit_headers(text.splitlines())
         if total := _labelled_ending_total(page, text):
             selections.append(total)
         for index, header in enumerate(lines):
+            if benefit := _benefit_lives_selection(page, lines, index):
+                selections.append(benefit)
+                continue
             inline=_BEGIN_END_LIVES.search(header)
             if inline and re.search(r'INSURANCE\s+INFORMATION',text,re.I) and re.search(r'FORM\s+5500[^\w\n]*SCHEDULE\s+A\b',text,re.I):
                 contracts=tuple(sorted(set(re.findall(r'(?im)^\s*Policy\s+Number\s*:[ \t]*(\S+)[ \t]*$',text))))
@@ -129,6 +132,80 @@ def lives_column_selections(pages: list[tuple[int, str]]) -> list[LivesColumnSel
                 selections.append(LivesColumnSelection(highest, page, selected_row, evidence,
                     tuple(counts), tuple(sorted(contracts)), incomplete or len(contracts) > 1))
     return selections
+
+
+def _joined_benefit_headers(lines: list[str]) -> list[str]:
+    """Join a rightmost lives heading printed above three labelled columns.
+
+    PDF layout readers can order the taller lives heading before the other
+    cells. Only this explicit, aligned four-column schema is joined. Data and
+    column positions are untouched, so incomplete rows still fail closed.
+    """
+    result = list(lines)
+    for index in range(len(lines) - 2):
+        heading = lines[index]
+        if not _HEADER.fullmatch(heading.strip()):
+            continue
+        cells = list(re.finditer(r"\S.*?(?=\s{2,}|$)", lines[index + 1]))
+        if [re.sub(r'\s+', ' ', cell.group()).casefold() for cell in cells] != [
+                'policy number', 'type of benefit', 'premium applied']:
+            continue
+        start = len(heading) - len(heading.lstrip())
+        if start < cells[-1].end() + 2:
+            continue
+        continuation = lines[index + 2]
+        if (continuation.strip().casefold() != 'covered'
+                or abs(len(continuation) - len(continuation.lstrip()) - start) > 2):
+            continue
+        result[index] = ''
+        result[index + 1] = lines[index + 1].rstrip().ljust(start) + heading.strip() + ' Covered'
+        result[index + 2] = ''
+    return result
+
+
+def _benefit_lives_selection(page, lines, index):
+    cells = list(re.finditer(r"\S.*?(?=\s{2,}|$)", lines[index]))
+    if (len(cells) != 4 or [cell.group().casefold() for cell in cells[:3]] != [
+            'policy number', 'type of benefit', 'premium applied']
+            or not _HEADER.fullmatch(cells[3].group().strip())):
+        return None
+    # A centred heading can overlap the right-aligned premium amount in a text
+    # layout. Read the complete typed row rather than slicing that amount.
+    row_pattern = re.compile(r'^\s*(?P<contract>[A-Z0-9][A-Z0-9/-]*)\s{2,}'
+        r'(?P<benefit>[A-Z][A-Z0-9/-]*)\s{2,}'
+        r'\$\s*(?:\d+|\d{1,3}(?:,\d{3})+)\.\d{2}\s{2,}'
+        r'(?P<count>\d+(?:,\d{3})*)\s*$', re.I)
+    counts, contracts, rows, incomplete = [], set(), [], False
+    for offset, line in enumerate(lines[index + 1:], index + 1):
+        if not line.strip():
+            if counts or incomplete:
+                following = next((row for row in lines[offset + 1:] if row.strip()), '')
+                if row_pattern.fullmatch(following) or '$' in following:
+                    incomplete = True
+                break
+            continue
+        if line.strip().casefold() == 'covered': continue
+        if re.match(r'^\s*Total\s{2,}\$[\d,.]+\s*$', line, re.I): break
+        match = row_pattern.fullmatch(line)
+        if match and match.start('count') >= cells[3].start():
+            counts.append(match['count'].replace(',', ''))
+            contracts.add(match['contract'].casefold())
+            rows.append(line)
+        elif re.search(r'\s{2,}', line.strip()):
+            incomplete = True
+            rows.append(line)
+        else:
+            if '$' in line:
+                incomplete = True
+                rows.append(line)
+            break
+    if not counts and not incomplete: return None
+    highest = max(counts, key=int) if counts else ''
+    quote = ('Highest lives-covered count selected: ' + highest + '\n'
+        + 'Counts in covered-lives column: ' + ', '.join(counts) + '\n'
+        + lines[index] + '\n' + '\n'.join(rows))
+    return LivesColumnSelection(highest, page, index + 1, quote, tuple(counts),
+        tuple(sorted(contracts)), incomplete or len(contracts) != 1)
 
 
 def _labelled_ending_total(page, text):

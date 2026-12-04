@@ -150,3 +150,36 @@ def test_independent_coverage_contract_disagreement_stays_held():
     content=pdf([(1,GRID)])
     with patch('app.services.schedule_a_population_recovery.independent_population_pages',return_value=[(1,GRID.replace('ABC778899','OTHER999'))]):
         assert population_updates(content,[(1,GRID)],[f])==[]
+
+
+WRAPPED_BENEFIT_HEADER = "\n".join([
+    ' '*57+'Approximate # of Lives',
+    '     Policy Number  Type of Benefit   Premium Applied',
+    ' '*57+'Covered',
+    '     ABC778899      LTD-ABIL                     $378,597.23                1786',
+    '     ABC778899      WD-NST                       $398,115.22                1726',
+])
+
+
+def test_lives_header_wrapped_above_the_other_columns_retains_its_numeric_role():
+    from app.services.schedule_a_lives_column import lives_column_selections
+    choices = lives_column_selections([(2, WRAPPED_BENEFIT_HEADER)])
+    assert len(choices) == 1
+    assert choices[0].value == '1786' and choices[0].counts == ('1786', '1726')
+    assert choices[0].contracts == ('abc778899',) and not choices[0].ambiguous
+
+
+@pytest.mark.parametrize('problem', ['second_policy', 'unreadable_count', 'adjacent_money', 'unlabelled_columns', 'unaligned_row', 'blank_before_row'])
+def test_wrapped_above_header_does_not_resolve_uncertain_rows(problem):
+    from app.services.schedule_a_lives_column import lives_column_selections
+    text = WRAPPED_BENEFIT_HEADER
+    if problem == 'second_policy': text = text.replace('ABC778899      WD-NST', 'OTHER999       WD-NST')
+    if problem == 'unreadable_count': text = text.replace('1726', 'N/A')
+    if problem == 'adjacent_money': text = text.replace('1726', '$1726')
+    if problem == 'unlabelled_columns': text = text.replace('Type of Benefit', 'Unknown Field')
+    if problem == 'unaligned_row':
+        import re
+        rows = text.splitlines(); rows[-1] = re.sub(r' {2,}', ' ', rows[-1]); text = '\n'.join(rows)
+    if problem == 'blank_before_row': text = text.replace('     ABC778899      WD-NST', '\n     ABC778899      WD-NST')
+    choices = lives_column_selections([(2, text)])
+    assert not choices or all(choice.ambiguous for choice in choices)

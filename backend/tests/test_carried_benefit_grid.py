@@ -69,6 +69,16 @@ def test_literal_continuations_stay_with_their_named_recipient_and_category():
     assert rows[0].organization_code=='3' and not rows[0].organization_code_defaulted
 
 
+def test_full_life_and_add_report_retains_continuation_payments():
+    main = MAIN.replace('ACC', 'AD&D').replace('CI ', 'LIFE ').replace('57   63', '2,533   63')
+    financial = FINANCIAL.replace('ACC', 'AD&D').replace('CI ', 'LIFE ')
+    financial = financial.replace('Accident Voluntary Employee', 'Supplemental AD&D').replace(
+        'Critical Illness Voluntary Employee', 'Life Basic Employee')
+    rows = carried_benefit_rows([(1, main), (2, financial)])
+    assert [(r.name, r.commission_total, r.fee_total) for r in rows] == [
+        ('First Broker LLC', '90.00', '10.00'), ('Second Broker LLC', '50.00', '0.00')]
+
+
 @pytest.mark.parametrize('problem',['commission_total','fee_total','unowned','unknown_purpose','missing_code',
     'unknown_contract','different_period','other_policy','other_employer','other_ein','other_naic',
     'premium_total','extra_integer','extra_decimal','extra_page','unpaid_amount','missing_address','extra_recipient'])
