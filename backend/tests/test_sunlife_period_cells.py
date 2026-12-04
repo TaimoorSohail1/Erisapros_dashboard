@@ -77,7 +77,8 @@ def test_matching_current_dates_do_not_remove_a_real_worksheet_difference():
 
 
 @pytest.mark.asyncio
-async def test_stored_repair_preserves_source_and_reviewer_dates_without_approving_brokers():
+@pytest.mark.parametrize('legacy_missing_quote',[False,True])
+async def test_stored_repair_preserves_source_and_reviewer_dates_without_approving_brokers(legacy_missing_quote):
     import hashlib
     from unittest.mock import patch,AsyncMock
     from app.models import Filing,ExtractedField,FormType,DocumentType,ExtractedFieldStatus
@@ -92,6 +93,9 @@ async def test_stored_repair_preserves_source_and_reviewer_dates_without_approvi
         ('schedule_a_part_i_1f_policy_year_beginning_date','1f. Policy Year Beginning Date','01/01/2025',ExtractedFieldStatus.MATCHED),
         ('schedule_a_part_i_1g_policy_year_ending_date','1g. Policy Year Ending Date','03/15/2026',ExtractedFieldStatus.EDITED)]])
     protected=fields[1].model_dump(mode='json')
+    if legacy_missing_quote:
+        from app.services.schedule_a_benefit_identity import LEGACY_MISSING_QUOTE
+        fields[0].status=ExtractedFieldStatus.LOW_CONFIDENCE;fields[0].status_reason=LEGACY_MISSING_QUOTE
     with patch('app.services.storage.StorageService.load_pdf',return_value=content),patch('app.services.ftwilliams.FTWilliamsService.send_xml',new=AsyncMock(side_effect=AssertionError('No vendor transport'))) as send:
         saved,after=await verify_stored_schedule_a_source(repo,filing,fields)
     send.assert_not_awaited()

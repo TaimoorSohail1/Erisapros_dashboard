@@ -13,12 +13,16 @@ LABELS={
     'schedule_a_part_i_1b_insurance_carrier_ein':'1b. Insurance Carrier EIN',
     'schedule_a_part_i_1c_naic_code':'1c. NAIC Code',
     'schedule_a_part_i_1d_contract_policy_number':'1d. Contract/Policy Number',
+    'schedule_a_part_i_1e_persons_covered_end_of_policy_year':'1e. Persons Covered (End of Policy Year)',
     'schedule_a_part_i_1f_policy_year_beginning_date':'1f. Policy Year Beginning Date',
     'schedule_a_part_i_1g_policy_year_ending_date':'1g. Policy Year Ending Date',
 }
 LEGACY_REASON='Extraction requires review; automatic proposal withheld. Multiple source candidates disagree for this field.'
+LEGACY_MISSING_QUOTE=('Extraction requires review; automatic proposal withheld. '
+    'Automatic extraction requires a source page and source text that supports the extracted value.')
 REPLACED={'candidate_conflict','source_evidence','source_value_conflict',
-    'carrier_name','carrier_ein','naic','contract_identifier','complete_native_policy_identity'}
+    'carrier_name','carrier_ein','naic','contract_identifier','complete_native_policy_identity',
+    'persons_covered_semantics','persons_covered'}
 
 
 def _labelled_identity(pages):
@@ -65,6 +69,9 @@ def corroborated_benefit_identity(content,pages):
     from app.services.schedule_a_sunlife_period import sunlife_policy_period
     period=sunlife_policy_period(content,pages)
     if period:return period
+    from app.services.schedule_a_parallel_identity import parallel_packet_identity
+    parallel=parallel_packet_identity(content,pages)
+    if parallel:return parallel
     packet=re.sub(r'\s+',' ', ' '.join(text for _,text in pages))
     if re.search(r'Hartford',packet,re.I) and re.search(r'Annual Statement of Premiums and Producer Compensation',packet,re.I):
         from app.services.schedule_a_hartford_policy_cells import read_hartford_policy_cells
@@ -101,14 +108,18 @@ def benefit_identity_candidate(field):
         and (field.status==ExtractedFieldStatus.MATCHED
             or (field.status==ExtractedFieldStatus.MISSING and not field.value.strip())
             or (field.status==ExtractedFieldStatus.LOW_CONFIDENCE and (
-                field.status_reason==LEGACY_REASON
+                field.status_reason in {LEGACY_REASON,LEGACY_MISSING_QUOTE}
                 or (not field.validation_results and re.fullmatch(r'Confidence \d+% is below the \d+% review threshold\.',field.status_reason or ''))
-                or any(v.status=='ERROR' and v.validator in {'candidate_conflict','source_value_conflict','contract_identifier'} for v in field.validation_results)))))
+                or any(v.status=='ERROR' and v.validator in {'candidate_conflict','source_value_conflict','contract_identifier','persons_covered_semantics'} for v in field.validation_results)))))
 
 
 def _checks(native):
     from app.services.schedule_a_extraction_pipeline import _validate_field,_validate_source_evidence,_validate_candidate_consistency
-    return [*_validate_field(native),_validate_source_evidence(native),_validate_candidate_consistency(native)]
+    checks=[*_validate_field(native),_validate_source_evidence(native),_validate_candidate_consistency(native)]
+    if native.field_name.startswith('1e.'):
+        from app.services.schedule_a_extraction_pipeline import _validate_persons_covered_semantics
+        checks.append(_validate_persons_covered_semantics(native))
+    return checks
 
 
 def benefit_identity_updates(content,pages,fields):

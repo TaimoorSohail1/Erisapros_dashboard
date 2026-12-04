@@ -54,7 +54,7 @@ def table(c,values,widths,heights,y,spans=()):
             for number,line in enumerate(lines):c.drawString(xs[col]+3,ys[row]-8-number*7,line)
 
 
-def packet(*,wrong_total=False,extra_payment=False,unknown_purpose=False,negative_fee=False,wrong_footer=False,missing_payment=False):
+def packet(*,wrong_total=False,extra_payment=False,unknown_purpose=False,negative_fee=False,wrong_footer=False,missing_payment=False,safeguard=False):
     out=BytesIO();c=Canvas(out)
     public=PUBLIC_WORDS['cover1'][0]
     header=('Metropolitan Life Insurance Company 501 U.S. Highway 22, 2nd Floor - West Bridgewater, NJ 08807 '
@@ -64,7 +64,7 @@ def packet(*,wrong_total=False,extra_payment=False,unknown_purpose=False,negativ
     contact=(' EXAMPLE CONTACT, (123) 456-7890 or 800-ASK-4-MET and MetLife will assist you in obtaining this information. '
         'MetLife appreciates your business. 2 of 2')
     text(c,PUBLIC_WORDS['cover2'][0]+contact);c.showPage()
-    front=PUBLIC_WORDS['front'][0].replace('CDWS_CONTRACT','cdwsVSTD123').replace('YEAR','2025')
+    front=PUBLIC_WORDS['front'][2 if safeguard else 0].replace('CDWS_CONTRACT','cdwsVSTD123').replace('YEAR','2025')
     front=front.replace('DATE','03/01/2025',1).replace('DATE','02/28/2026',1)
     text(c,front)
     plan=[['A Name of plan','B Three digit\nplan number',''],

@@ -205,6 +205,9 @@ def corroborated_parallel_packet(content,pages,coverage):
             metadata=_front(tables[2],texts[2]);_covers(texts,metadata['contract'])
             outside=_metadata_words(_outside_words(physical[2],tables[2]),metadata['contract'],metadata['year'],None)
             _require(_public_matches('front',outside),'Unassigned Part I content')
+            carrier=re.findall(r'\(a\) Name of insurance carrier (.+?) Totals \* For Paperwork',outside)
+            _require(len(carrier)==1 and 2<=len(carrier[0])<=70,'Unclear labelled insurer name')
+            metadata['carrier']=carrier[0]
             for index in range(2,len(pages)):
                 page=independent[index];textpage=page.get_textpage();height=page.get_height()
                 try:
@@ -238,6 +241,7 @@ def corroborated_parallel_packet(content,pages,coverage):
         rows=apply_payment_policy(rows)
         mark_closed_roster(rows,'Every physical recipient, payment column and subtotal agrees across two native engines; the complete packet contains only typed source cells and recognized public wording. All recipient and printed category totals reconcile before the client payment mapping.')
         coverage.update(source_contract=metadata['contract'],source_carrier_ein=metadata['ein'],
+            source_carrier_name=metadata['carrier'],source_naic=metadata['naic'],source_persons_covered=metadata['persons'],
             source_policy_period=metadata['dates'],source_layout='Complete parallel commission/fee packet',
             physical_recipient_tables=len(blocks),physical_payment_cells=sum(len(r.payment_components) for r in rows))
         return rows,ClosedSourceProof(hashlib.sha256(content).hexdigest(),_fingerprint(rows),
