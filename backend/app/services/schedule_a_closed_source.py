@@ -60,6 +60,9 @@ def closed_native_roster(content, pages, coverage):
     from app.services.schedule_a_annual_report import corroborated_annual_report
     annual=corroborated_annual_report(content,pages,coverage)
     if annual is not None:return annual[1],annual[3]
+    from app.services.schedule_a_hartford_native_packet import corroborated_hartford_native_packet
+    hartford_rows,hartford_proof=corroborated_hartford_native_packet(content,pages,coverage)
+    if hartford_proof is not None:return hartford_rows,hartford_proof
     from app.services.schedule_a_role_labelled_letter import corroborated_insurance_letter
     letter=corroborated_insurance_letter(content,pages,coverage)
     if letter is not None:return letter[1],letter[3]
