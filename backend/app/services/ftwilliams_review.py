@@ -5130,7 +5130,7 @@ class FTWilliamsReviewService:
         *,
         had_active_failure: bool,
     ) -> bool:
-        """Resolve a retry when a fresh read proves the prior accepted write is already present."""
+        """Resolve a retry only when fresh data proves no update remains."""
         has_outbound_payload = bool(
             (review.update_xml_5500 and "DOL5500Data" in review.update_xml_5500)
             or (review.update_xml_schedule_a and "DOLScheduleAData" in review.update_xml_schedule_a)
@@ -5140,6 +5140,20 @@ class FTWilliamsReviewService:
         if ((review.schedule_a_broker_roster and review.schedule_a_broker_roster.mode != "REPLACE")
                 or (review.schedule_a_broker_rows and not review.schedule_a_broker_match_complete)):
             return False
+        if had_active_failure and review.update_attempted_count == 0:
+            # A preflight failure never wrote anything. Another authorized
+            # sibling or user may since have saved the desired values. Close
+            # that case as a verified no-op, without inventing a send receipt.
+            return bool(
+                review.current_query_complete is True and review.current_year_exists
+                and review.ftw_editable is True and not review.bring_forward_required
+                and review.update_remaining_count == 0 and not review.update_verification_mismatches
+                and not review.broker_updates_pending
+                and not any(field.validation_blocking or field.decision in {
+                    FTWFieldDecision.BLOCKED, FTWFieldDecision.CONFLICT,
+                } or (field.changed and field.update_included) for field in review.fields)
+                and not self._review_has_broker_updates(review)
+            )
         if had_active_failure:
             return bool(
                 review.update_attempted_count > 0
@@ -5161,7 +5175,7 @@ class FTWilliamsReviewService:
         reason: str,
         manual_selection: bool = False,
     ) -> FTWilliamsReview:
-        """Close an accepted update failure without issuing a duplicate FT Williams write."""
+        """Close a freshly verified no-op without issuing an FT Williams write."""
         review.status = FTWilliamsReviewStatus.UPDATE_SENT
         review.error_message = None
         review.client_error = None
@@ -5206,6 +5220,8 @@ class FTWilliamsReviewService:
                 message=(
                     "A fresh FT Williams read confirmed the previously accepted values; "
                     "no duplicate update was sent."
+                    if review.update_attempted_count else
+                    "Fresh FT Williams data already matches the selected values; no update was sent."
                 ),
                 details={
                     "updated_field_count": review.update_confirmed_count,
