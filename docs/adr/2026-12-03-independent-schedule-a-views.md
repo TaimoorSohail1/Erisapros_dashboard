@@ -497,3 +497,15 @@ dependency and cannot classify an image in payment content as header artwork.
 An amount before the grid must belong to an explicitly labelled gross-premium
 cell; another recipient or unassigned amount cannot be silently treated as
 premium. Unexpected amounts after the grid or on another page also stay held.
+
+An independent bounded native word read can include descenders from adjacent
+printed lines even when both engines decode the actual word correctly. A
+second geometric check uses PDFium font boxes to assign every nonwhitespace
+character to exactly one full-page word. Tight glyph boxes must independently
+explain the complete bounded output, including every neighboring fragment.
+Both checks retain all punctuation and monetary signs; neither strips a prefix
+based on an expected word. Unassigned characters, duplicate ownership, unknown
+positions and actual text differences fail. This alternate check verifies the
+entire physical page, including reviewer notes, and establishes no image or
+broker-list completeness by itself. Other source-role, payment, total, image,
+annotation and destination requirements remain in force.

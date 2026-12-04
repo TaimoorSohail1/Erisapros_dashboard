@@ -299,6 +299,7 @@ def native_source_words_agree(content,page_count):
                             if not physically_blank_page(native.pages[index],physical):return False
                             continue
                         saw_words=True
+                        bounded_agrees = True
                         for word in words:
                             # Embedded-font line boxes can touch. Expanding the
                             # vertical box reads fragments from the next line;
@@ -307,6 +308,11 @@ def native_source_words_agree(content,page_count):
                             independent = textpage.get_text_bounded(word['x0'] - .1, height - word['bottom'] + inset,
                                 word['x1'] + .1, height - word['top'] - inset)
                             if normalize(independent) != normalize(word['text']):
+                                bounded_agrees = False
+                                break
+                        if not bounded_agrees:
+                            from app.services.schedule_a_native_word_geometry import character_geometry_agrees
+                            if not character_geometry_agrees(physical, textpage, height):
                                 return False
                     finally:
                         textpage.close()
