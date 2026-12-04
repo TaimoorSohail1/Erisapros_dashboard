@@ -3,7 +3,7 @@ from decimal import Decimal
 from collections import Counter
 import re
 
-from app.models import NormalizedExtractionField, ScheduleABrokerRow, SourceEvidence
+from app.models import ExtractionValidationResult, NormalizedExtractionField, ScheduleABrokerRow, SourceEvidence
 from app.services.schedule_a_broker_roster import _money, _key
 from app.services.schedule_a_native_brokers import provider_supports_labelled_payments, recipient_sets_corroborate, SECTION_TOTALS, PAYMENT_COLUMNS, CLOSED_ROSTER
 
@@ -82,6 +82,44 @@ def repair_source_rows(result, independent_rows):
         'reason': 'Full provider recipient identities agree with the independently read physical source; component and category mapping recovered. Complete-list verification remains required.'}
     result.raw = raw
     return before != [r.model_dump(mode='json') for r in result.schedule_a_broker_rows]
+
+
+PAYMENT_TOTAL_DEPENDENT_VALIDATORS = {
+    'source_evidence', 'source_value_conflict', 'candidate_conflict',
+    'broker_commission_components', 'broker_fee_components', 'broker_total_reconciliation',
+    'verified_payment_total',
+}
+
+
+def verified_payment_total_update(field, native):
+    """Refresh only checks superseded by independently verified recipient sums.
+
+    Callers establish source identity, all payment cells and their totals before
+    invoking this helper. Unrelated source errors and reviewer choices survive.
+    """
+    from datetime import datetime
+    from app.models import ExtractedFieldStatus, FormType
+    from app.services.schedule_a_source_verification import _reviewer_owned
+    from app.services.schedule_a_extraction_pipeline import _validate_field
+    if (field.form_type != FormType.SCHEDULE_A
+            or field.mapped_rule_key not in {'schedule_a_part_i_3b_amount_of_commissions', 'schedule_a_part_i_3c_amount_of_fees'}
+            or _reviewer_owned(field) or field.proposed_value not in {'', field.value}):
+        return None
+    checks = _validate_field(native)
+    if any(v.status == 'ERROR' for v in checks): return None
+    validations = [v for v in field.validation_results if v.validator not in PAYMENT_TOTAL_DEPENDENT_VALIDATORS
+        and v.validator not in {check.validator for check in checks}]
+    validations.extend(checks)
+    validations.append(ExtractionValidationResult(validator='verified_payment_total', status='PASS',
+        reason='The complete independently corroborated recipient payment cells establish this category sum.',
+        normalized_value=native.value))
+    blocked = any(v.status == 'ERROR' for v in validations)
+    return field.model_copy(update={'value':native.value, 'proposed_value':'' if blocked else native.value,
+        'status':ExtractedFieldStatus.LOW_CONFIDENCE if blocked else ExtractedFieldStatus.MATCHED,
+        'confidence':native.confidence, 'page':native.page, 'source_text':native.source_text,
+        'validation_results':validations,
+        'status_reason':field.status_reason if blocked else 'Category sum recovered from labelled physical rows and independent source corroboration.',
+        'updated_at':datetime.utcnow()}, deep=True)
 
 
 def set_corroborated_totals(result, rows, *, corroboration):

@@ -509,3 +509,26 @@ positions and actual text differences fail. This alternate check verifies the
 entire physical page, including reviewer notes, and establishes no image or
 broker-list completeness by itself. Other source-role, payment, total, image,
 annotation and destination requirements remain in force.
+
+### Rechecking legacy machine holds against current source roles
+
+An explicitly labelled policy/benefit/premium/lives table may wrap its lives
+heading above the other three headings. Join only that aligned schema and
+read whole typed rows when a centred heading overlaps right-aligned currency.
+Both original readers must still agree on the complete counts and one policy.
+Unreadable, unaligned or additional policy rows remain ambiguous.
+
+Life/AD&D report coverage codes can contain an ampersand and printed population
+counts can contain thousands separators. These characters do not change the
+separately labelled master-policy role. Complete premium detail, continuation
+ownership, printed category totals and independent word checks still apply.
+
+After complete recipient cells independently establish a category sum, replace
+old component/reconciliation checks derived from the superseded recipient list.
+Revalidate the recovered amount and retain all unrelated errors. Never mark a
+field matched while leaving a superseded payment error attached. Distinct
+proposals, reviewer edits and Keep Current choices remain protected.
+
+A nonblocking field without an FT Williams update contract is informational.
+Keep it visible and excluded from sending without manufacturing an approval
+decision. Actual validation errors and destination prerequisites still apply.

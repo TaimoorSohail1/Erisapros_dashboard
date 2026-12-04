@@ -17,7 +17,7 @@ import xml.etree.ElementTree as ET
 from xml.dom import minidom
 import zipfile
 
-from app.models import AuditLog, ExtractedFieldStatus, NormalizedExtractionResult
+from app.models import AuditLog, ExtractedFieldStatus, NormalizedExtractionField, NormalizedExtractionResult
 from app.services.schedule_a_broker_roster import (
     _fingerprint, attest_source_broker_roster, source_roster_review,
 )
@@ -315,6 +315,14 @@ def _field_updates(fields, source):
                        for v in field.validation_results)):
             continue
         value, quote = role_values[field.mapped_rule_key]
+        if field.mapped_rule_key in {'schedule_a_part_i_3b_amount_of_commissions', 'schedule_a_part_i_3c_amount_of_fees'}:
+            from app.services.schedule_a_broker_source_repair import verified_payment_total_update
+            native = NormalizedExtractionField(field_name=field.mapped_label or field.source_field_name,
+                value=value, page=1, source_text=quote, confidence=.99)
+            after = verified_payment_total_update(field, native)
+            if after and field.model_dump(exclude={'updated_at'}) != after.model_dump(exclude={'updated_at'}):
+                updates.append((field, after))
+            continue
         replaced = {'source_evidence', 'source_value_conflict', 'candidate_conflict',
                     'persons_covered_semantics', 'word_source_role'}
         validations = [v for v in field.validation_results if v.validator not in replaced]
