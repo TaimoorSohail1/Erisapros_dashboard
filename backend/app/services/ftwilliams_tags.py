@@ -364,6 +364,13 @@ def values_meaningfully_different(
 ) -> bool:
     current = str(current_value or "").strip()
     proposed = str(proposed_value or "").strip()
+    if tag and re.fullmatch(r'FeesPdText(?:\d+|XX)',tag):
+        # Singular/plural payment labels do not change the recipient's purpose.
+        # Keep this scoped to purpose fields, without merging payment categories
+        # or changing an amount, recipient name or source value.
+        def purpose(value):
+            return re.sub(r'\b(commissions|fees)\b',lambda match:match[1][:-1],normalize_compare_value(value))
+        return purpose(current)!=purpose(proposed)
     if tag in {"PlanName", "SDName", "PlanSponsorName"}:
         # Client rule: only commas/periods are insignificant in plan identity.
         # Do not extend carrier aliases or '&'/'and' matching to sponsor names.

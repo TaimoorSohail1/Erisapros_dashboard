@@ -97,7 +97,9 @@ def closed_workbook_roster(content):
                 other=xml_cells[cell]
                 if isinstance(value,bool):return None
                 if isinstance(value,(int,float,Decimal)):
-                    if Decimal(str(value))!=Decimal(other):return None
+                    import math
+                    if Decimal(str(value))!=Decimal(other) and not (
+                            isinstance(value,float) and math.isfinite(value) and value==float(other)):return None
                 elif str(value)!=other:return None
             text='\n'.join(f'{cell}: {value}' for cell,value in values.items())
             pages.append((page,text))
@@ -126,7 +128,10 @@ def closed_workbook_roster(content):
                 grids.append((str(labels['1d']),[row]))
             else:
                 summary=_summary_roster(sheet,page,text)
-                if summary is False:return None
+                if summary is False:
+                    from app.services.schedule_a_workbook_commissions import commission_appendix
+                    summary=commission_appendix(sheet,page,text,content)
+                    if summary is None:return None
                 if summary is not None:grids.append(summary)
                 elif re.search(r'\b(?:brokers?|commissions?|fees?|bonus(?:es)?|compensations?|payments?)\b',text,re.I):return None
         if len(grids)!=1:return None
