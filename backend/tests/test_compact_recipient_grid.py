@@ -34,6 +34,11 @@ def test_extra_payment_without_currency_sign_cannot_be_ignored():
     assert not text_grid_rows([(1,SOURCE),(2,'Payment to another recipient: 500.00')])
 
 
+def test_an_unassigned_amount_before_the_grid_cannot_be_treated_as_premium():
+    for extra in ('Other broker commission: $9.00', 'Unassigned amount 9.00'):
+        assert not text_grid_rows([(1, extra + '\n' + SOURCE)])
+
+
 def test_derived_sums_do_not_claim_printed_section_totals():
     rows=text_grid_rows([(1,SOURCE)])
     assert rows
@@ -51,6 +56,8 @@ def test_independent_column_positions_must_agree_with_text_categories():
         ('PLAINVIEW',40,150),('NY',85,150),('11803',100,150),('9001',128,150)]]
     class Page:
         chars=[]
+        annots=[]
+        images=[]
         def __init__(self,words):self.words=words
         def dedupe_chars(self):return self
         def extract_words(self,**kwargs):return self.words
@@ -60,6 +67,7 @@ def test_independent_column_positions_must_agree_with_text_categories():
         def __exit__(self,*args):pass
     for swapped in (False,True):
         amounts=[word(t,x,120) for t,x in zip(('$120.00','$1,156.00') if swapped else ('$1,156.00','$120.00'),(350,470))]
-        with patch('pdfplumber.open',return_value=Document(header+names+amounts+address)):
+        with patch('pdfplumber.open',return_value=Document(header+names+amounts+address)), \
+             patch('app.services.schedule_a_closed_source.native_source_words_agree',return_value=True):
             rows,proof=corroborated_compact_grid(b'fixture',[(1,SOURCE),(2,'')],{'page_count':2,'pages':[]})
         assert (proof is not None) is not swapped

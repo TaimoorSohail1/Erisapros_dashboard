@@ -479,3 +479,21 @@ to the same printed line. Cover ink accounting uses the union of actual full
 and separately captured region word boxes after their text and positions
 corroborate. A clipped full-page word box cannot require inventing a larger box
 or treating its correctly read crop as unknown ink.
+
+Compact broker/commission/fee grids first use their existing coordinate read.
+When tightly tracked letters split a heading or name, both two-point and
+three-point word spacing must independently agree with every native recipient,
+address and payment cell. No recipient spelling is repaired. The independent
+PDFium read must still agree on every original word, including blank-page
+verification. An annotation or unread image prevents closure.
+
+Known public Ameritas issuer logos and the generic public account sign-in QR
+code are recognized by decoded pixel content, with location restricted above
+the first source policy caption. The original QR encodings were independently
+decoded to the same generic public portal URL; no client-specific image or
+document hash establishes a recipient. Unknown, repeated, misplaced or changed
+images remain held. This image classification has no production QR-decoder
+dependency and cannot classify an image in payment content as header artwork.
+An amount before the grid must belong to an explicitly labelled gross-premium
+cell; another recipient or unassigned amount cannot be silently treated as
+premium. Unexpected amounts after the grid or on another page also stay held.

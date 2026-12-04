@@ -19,6 +19,16 @@ HEADER=re.compile(r'Broker\s+Name\s+and\s+Address\s{2,}Commissions?\s{2,}Fees\b'
 CASH=re.compile(r'\$\s*(-?\d[\d,]*\.\d{2})(?!\d)')
 DECIMAL_CELL=re.compile(r'(?<![\d.])-?\d[\d,]*\.\d{2}(?![\d.])')
 
+# Public Ameritas issuer logos and the generic ameritas.com/sign-in QR code.
+# These are decoded image pixels, never client, document or payment hashes.
+# Both QR encodings were independently decoded to the same public portal URL.
+PUBLIC_HEADER_IMAGES = {
+    (495, 207, 'a9066d90fec4bfa9eb1fe5b98f8a853c2fbd9e1a2836f82556b5eec5e191fe11'): 'issuer_logo',
+    (702, 207, 'abb9bf2ea0bb1ac93043ee7f1cf512dbc8d9ce84a82e023046efbbea5ea4b449'): 'issuer_logo',
+    (140, 140, '525adf56a8398387b570dfcbf294dd4f28834f89170be9b62ecbc353b6878459'): 'public_account_access_qr',
+    (140, 140, 'a86cfdb745d749eb24f41732ceaa967819b755b6c3a64d36b6e772dd4a0a04d9'): 'public_account_access_qr',
+}
+
 
 def _address_line(value):
     return bool(re.match(r'^(?:P\.?\s*O\.?\s+BOX\b|\d+\b|SUITE\b|STE\b|UNIT\b|BLDG\b|BUILDING\b|FLOOR\b|#)',value,re.I)
@@ -58,6 +68,14 @@ def text_grid_rows(pages):
     if len(headers)!=1 or re.search(r'Name\s+and\s+Address\s+of\s+(?:Recipient|Agent)|(?im:^\s*Schedule\s+C\s*$)',combined,re.I):return []
     if re.search(r'(?:Bonus\s+Amount|Additional\s+Compensation)\s*:?\s*\$?\s*\d',combined,re.I):return []
     page,text,header=headers[0]
+    for line in text[:header.start()].splitlines():
+        if '$' not in line and not DECIMAL_CELL.search(line):continue
+        premium=re.search(r'Gross\s+Premium\s+Paid\s*:\s*'+CASH.pattern+r'\s*$',line,re.I)
+        cells=list(CASH.finditer(line))
+        if (premium is None or len(cells)!=1 or line.count('$')!=1
+                or len(DECIMAL_CELL.findall(line))!=1 or cells[0][1]!=premium[1]
+                or re.search(r'\b(?:commission|fees?|broker|compensation|bonus|paid|payment|amount)\b',line[:premium.start()],re.I)):
+            return []
     # This format closes on the same page; another page may be genuinely blank
     # but cannot hide an additional currency payment or recipient caption.
     if any(p!=page and ('$' in t or DECIMAL_CELL.search(t)) for p,t in pages):return []
@@ -79,12 +97,12 @@ def text_grid_rows(pages):
     return _merged(rows)
 
 
-def coordinate_grid_rows(document):
+def coordinate_grid_rows(document, *, x_tolerance=1):
     from app.services.schedule_a_closed_source import _lines
     from app.services.schedule_a_pdf_source import source_page
     grids=[]
     for page_index,page in enumerate(document.pages,1):
-        lines=_lines(source_page(page).dedupe_chars().extract_words(x_tolerance=1,y_tolerance=2))
+        lines=_lines(source_page(page).dedupe_chars().extract_words(x_tolerance=x_tolerance,y_tolerance=2))
         for index,words in enumerate(lines):
             text=' '.join(w['text'] for w in words)
             if not re.search(r'Broker\s+Name\s+and\s+Address\s+Commissions?\s+Fees\b',text,re.I):continue
@@ -113,14 +131,65 @@ def coordinate_grid_rows(document):
     return _merged(grids[0]) if len(grids)==1 else []
 
 
+def _header_images(content, document):
+    from pypdf import PdfReader
+    from app.services.schedule_a_closed_source import _lines
+    from app.services.schedule_a_pdf_source import source_page
+    roles=[];reader=None
+    for number,page in enumerate(document.pages,1):
+        if page.annots:
+            raise ValueError('Source annotations need review')
+        if not page.images:
+            continue
+        if number!=1:
+            raise ValueError('Unread image outside the issuer header')
+        lines=_lines(source_page(page).extract_words(x_tolerance=2,y_tolerance=2))
+        anchors=[min(w['top'] for w in line) for line in lines
+                 if re.search(r'\bPolicy\s*#\s*[A-Z0-9-]+', ' '.join(w['text'] for w in line), re.I)]
+        if len(anchors)!=1:
+            raise ValueError('Missing or competing policy header')
+        if reader is None:
+            reader=PdfReader(BytesIO(content))
+        for image in page.images:
+            x0,top,x1,bottom=[image[k] for k in ('x0','top','x1','bottom')]
+            if not (0<=x0<x1<=page.width and 0<=top<bottom<anchors[0]):
+                raise ValueError('Image overlaps source policy or payment content')
+            decoded=reader.pages[number-1].images['/'+image['name']].image.convert('RGB')
+            try:
+                digest=hashlib.sha256(decoded.tobytes()).hexdigest()
+                role=PUBLIC_HEADER_IMAGES.get((*decoded.size,digest))
+            finally:
+                decoded.close()
+            if not role or any(r['role']==role for r in roles):
+                raise ValueError('Unknown or repeated issuer-header image')
+            roles.append({'page':number,'role':role,'box':[x0,top,x1,bottom],'pixel_sha256':digest})
+    return roles
+
+
 def corroborated_compact_grid(content,pages,coverage):
     native=text_grid_rows(pages)
     if not native:return [],None
     import pdfplumber
-    with pdfplumber.open(BytesIO(content)) as document:
-        if len(document.pages)!=coverage.get('page_count'):return [],None
-        physical=coordinate_grid_rows(document)
-    if not physical or Counter(_key(r) for r in native)!=Counter(_key(r) for r in physical):return [],None
-    from app.services.schedule_a_closed_source import ClosedSourceProof
+    expected=Counter(_key(r) for r in native)
+    try:
+        with pdfplumber.open(BytesIO(content)) as document:
+            if len(document.pages)!=coverage.get('page_count'):return [],None
+            images=_header_images(content,document)
+            physical=coordinate_grid_rows(document)
+            modes=[1]
+            if not physical or Counter(_key(r) for r in physical)!=expected:
+                # Actual character gaps can split tightly tracked printed words.
+                # Two bounded spacings must independently recover every same
+                # name, address, category and amount; no letters are repaired.
+                modes=[2,3]
+                for tolerance in modes:
+                    physical=coordinate_grid_rows(document,x_tolerance=tolerance)
+                    if not physical or Counter(_key(r) for r in physical)!=expected:return [],None
+    except (OSError,ValueError,KeyError,IndexError,TypeError):
+        return [],None
+    from app.services.schedule_a_closed_source import ClosedSourceProof,native_source_words_agree
+    if not native_source_words_agree(content,len(pages)):return [],None
+    coverage['native_compact_coordinate_tolerances']=modes
+    if images:coverage['non_payment_images']=images
     return native,ClosedSourceProof(hashlib.sha256(content).hexdigest(),_fingerprint(native),
         hashlib.sha256(json.dumps(coverage,sort_keys=True,separators=(',',':')).encode()).hexdigest())
