@@ -30,9 +30,12 @@ REPLACED={'candidate_conflict','source_evidence','source_value_conflict',
 def _legacy_role_hold(field):
     prefix='Extraction requires review; automatic proposal withheld. '
     reason=str(field.status_reason or '')
+    carrier=field.mapped_rule_key=='schedule_a_part_i_1a_name_of_insurance_company'
+    if carrier and reason=='Sanity check: Value looks like table header or layout text captured by mistake, not a real name.':return True
     if not reason.startswith(prefix):return False
     allowed={LEGACY_REASON[len(prefix):],LEGACY_MISSING_QUOTE[len(prefix):],
         'The available source text disagrees with the extracted value.'}
+    if carrier:allowed.add('Value looks like narrative, a table row, or another non-carrier value.')
     if field.mapped_rule_key=='schedule_a_part_i_1e_persons_covered_end_of_policy_year':
         allowed.update({LEGACY_COLUMN_HOLD[len(prefix):],
             'Enrollment tiers or an explicit covered-lives total do not support this persons-covered value.'})
@@ -89,7 +92,7 @@ def _labelled_identity(pages):
     return policy,values,quotes
 
 
-def corroborated_benefit_identity(content,pages):
+def _corroborated_benefit_identity(content,pages):
     from app.services.schedule_a_aflac_population import aflac_population
     aflac=aflac_population(content,pages)
     if aflac:return aflac
@@ -133,6 +136,18 @@ def corroborated_benefit_identity(content,pages):
     return [NormalizedExtractionField(field_name=label,value=value,candidate_values=[value],confidence=.99,
         page=1,source_text=quote,evidence=[SourceEvidence(provider='Two native Schedule A identity-role reads',page=1,source_text=quote)])
         for label,value,quote in zip(LABELS.values(),selected[1],selected[2])]
+
+
+def corroborated_benefit_identity(content,pages):
+    from app.services.schedule_a_native_carrier import native_primary_carrier
+    primary=native_primary_carrier(content,pages)
+    fields=_corroborated_benefit_identity(content,pages)
+    if not primary:return fields
+    names={f.field_name for f in primary}
+    # A competing complete role reader is evidence of ambiguity, not a vote.
+    if any(f.field_name in names and f.value!=primary[0].value for f in fields):
+        return [f for f in fields if f.field_name not in names]
+    return primary+[f for f in fields if f.field_name not in names]
 
 
 def benefit_identity_candidate(field):
