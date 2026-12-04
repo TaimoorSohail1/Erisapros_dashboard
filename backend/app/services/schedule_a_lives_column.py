@@ -175,17 +175,18 @@ def _benefit_lives_selection(page, lines, index):
         r'(?P<benefit>[A-Z][A-Z0-9/-]*)\s{2,}'
         r'\$\s*(?:\d+|\d{1,3}(?:,\d{3})+)\.\d{2}\s{2,}'
         r'(?P<count>\d+(?:,\d{3})*)\s*$', re.I)
+    total_pattern = re.compile(r'^\s*Total\s+\$\s*(?:\d+|\d{1,3}(?:,\d{3})+)\.\d{2}\s*$', re.I)
     counts, contracts, rows, incomplete = [], set(), [], False
     for offset, line in enumerate(lines[index + 1:], index + 1):
         if not line.strip():
             if counts or incomplete:
                 following = next((row for row in lines[offset + 1:] if row.strip()), '')
-                if row_pattern.fullmatch(following) or '$' in following:
+                if row_pattern.fullmatch(following) or ('$' in following and not total_pattern.fullmatch(following)):
                     incomplete = True
                 break
             continue
         if line.strip().casefold() == 'covered': continue
-        if re.match(r'^\s*Total\s{2,}\$[\d,.]+\s*$', line, re.I): break
+        if total_pattern.fullmatch(line): break
         match = row_pattern.fullmatch(line)
         if match and match.start('count') >= cells[3].start():
             counts.append(match['count'].replace(',', ''))

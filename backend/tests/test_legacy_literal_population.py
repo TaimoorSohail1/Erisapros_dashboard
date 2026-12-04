@@ -169,6 +169,12 @@ def test_lives_header_wrapped_above_the_other_columns_retains_its_numeric_role()
     assert choices[0].contracts == ('abc778899',) and not choices[0].ambiguous
 
 
+def test_blank_before_a_labelled_premium_total_does_not_invent_an_unreadable_lives_row():
+    from app.services.schedule_a_lives_column import lives_column_selections
+    choices = lives_column_selections([(2, WRAPPED_BENEFIT_HEADER + '\n\n     Total     $776,712.45\n')])
+    assert len(choices) == 1 and choices[0].value == '1786' and not choices[0].ambiguous
+
+
 @pytest.mark.parametrize('problem', ['second_policy', 'unreadable_count', 'adjacent_money', 'unlabelled_columns', 'unaligned_row', 'blank_before_row'])
 def test_wrapped_above_header_does_not_resolve_uncertain_rows(problem):
     from app.services.schedule_a_lives_column import lives_column_selections
