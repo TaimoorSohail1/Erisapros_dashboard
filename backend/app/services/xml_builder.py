@@ -564,10 +564,22 @@ def update_values_for_form(
             and str(field.mapped_rule_key or "") == "form_5500_part_i_1f_plan_sponsor_address"
             and resolve_ftw_update_tag(field)
         ):
+            repair = sponsor_locality_component_repair(field.proposed_value, current_values or {})
+            if current_values is not None and not repair and not values_meaningfully_different(
+                resolve_ftw_current_value(field, current_values), field.proposed_value, tag="SDAddressLine1",
+            ):
+                # An unchanged combined address must never be split/repacked as
+                # a side effect of updating an unrelated Form 5500 field.
+                continue
             address_values = _form_5500_sponsor_address_values(
                 field.proposed_value,
                 current_values=current_values,
             )
+            if repair:
+                address_values = {
+                    tag: value for tag, value in repair.items()
+                    if str((current_values or {}).get(tag) or "").strip() != value
+                }
             values.update(address_values)
             continue
         tag = resolve_ftw_update_tag(field)
@@ -598,7 +610,50 @@ def update_values_for_form(
                 values["AdminNameSameAsPlanSponsInd"] = (
                     "0" if values_meaningfully_different(sponsor_name, proposed, tag="ADMINName") else "1"
                 )
-    return {tag: str(value or "") for tag, value in values.items() if str(value or "").strip()}
+    # An explicit empty second street line is emitted only by the exact,
+    # lossless repeated-locality repair above. Ordinary blank sources stay out.
+    return {tag: str(value or "") for tag, value in values.items()
+            if str(value or "").strip() or tag == "SDAddressLine2"}
+
+
+def sponsor_locality_component_repair(proposed_value: object, current: dict[str, str]) -> dict[str, str]:
+    """Return a lossless component correction only for an exactly repeated locality.
+
+    Source and vendor must have the same complete address after removing the
+    vendor's structured locality from its street lines. No street, unit, city,
+    state or postal difference is approved by this formatting correction.
+    """
+    proposed = re.sub(r"\s+", " ", str(proposed_value or "")).strip(" ,")
+    parsed = _split_form_5500_sponsor_address(proposed, current)
+    if not all(parsed.get(key) for key in ("street", "city", "state", "zip")):
+        return {}
+    plain = lambda value: re.sub(r"[\s,]+", " ", str(value or "")).strip().casefold()
+    if any(plain(parsed[key]) != plain(current.get(tag)) for key, tag in (
+        ("city", "SDCity"), ("state", "SDState"), ("zip", "SDZipCode"),
+    )):
+        return {}
+    if not re.fullmatch(r"[A-Za-z]{2}", parsed["state"]) or not re.fullmatch(r"\d{5}(?:-\d{4})?", parsed["zip"]):
+        return {}
+    locality = plain(" ".join(parsed[key] for key in ("city", "state", "zip")))
+    vendor_street = plain(" ".join(str(current.get(tag) or "") for tag in ("SDAddressLine1", "SDAddressLine2")))
+    suffix = " " + locality
+    if not vendor_street.endswith(suffix):
+        return {}
+    vendor_street = vendor_street[:-len(suffix)].strip()
+    source_street = plain(" ".join(parsed.get(key, "") for key in ("street", "line2")))
+    if not source_street or vendor_street != source_street:
+        return {}
+    line1, line2 = _fit_ftw_address_lines(parsed["street"], parsed.get("line2", ""))
+    if plain(" ".join((line1, line2))) != source_street:
+        return {}
+    candidates = {"SDAddressLine1": line1, "SDAddressLine2": line2,
+        "SDCity": parsed["city"], "SDState": parsed["state"], "SDZipCode": parsed["zip"]}
+    try:
+        return {tag: normalize_ftw_update_value(FormType.FORM_5500, tag, value,
+                    uppercase_text=True, truncate_text=False) if value else ""
+                for tag, value in candidates.items()}
+    except FTWPayloadValidationError:
+        return {}
 
 
 def _form_5500_sponsor_address_values(
@@ -691,6 +746,17 @@ def _split_form_5500_sponsor_address(
         proposed,
     )
     if suffix_match:
+        # The known current city supplies an exact boundary, not source values:
+        # the source's own state and ZIP remain authoritative. This also covers
+        # streets such as CIRCLE without guessing a postal street-suffix list.
+        known_city = re.search(rf"(?:^|[\s,]+){re.escape(current_city)}$",
+            suffix_match.group("body"), flags=re.IGNORECASE) if current_city else None
+        if known_city:
+            street, line2 = _split_form_5500_street_and_line_2(
+                suffix_match.group("body")[:known_city.start()].strip(" ,"))
+            if street:
+                return {"street": street, "line2": line2, "city": current_city,
+                    "state": suffix_match.group("state"), "zip": suffix_match.group("zip")}
         secondary = (
             r"(?:\d+(?:ST|ND|RD|TH)\s+(?:FLOOR|FL)"
             r"|(?:FLOOR|FL)\s+\d+[A-Za-z]?"
@@ -703,7 +769,7 @@ def _split_form_5500_sponsor_address(
             suffix_match.group("body"),
             flags=re.IGNORECASE,
         ) or re.fullmatch(
-            rf"(?P<street>.+?\b(?:ST(?:REET)?|AVE(?:NUE)?|RD|ROAD|BLVD|BOULEVARD|DR|DRIVE|LN|LANE|CT|COURT|HWY|HIGHWAY|PKWY|PARKWAY|PL|PLACE|SQ|SQUARE|WAY)\.?)(?:,\s*|\s+)(?:(?P<line2>{secondary}){unit_city_separator})?(?P<city>[A-Za-z][A-Za-z .'-]*)",
+            rf"(?P<street>.+?\b(?:ST(?:REET)?|AVE(?:NUE)?|RD|ROAD|BLVD|BOULEVARD|DR|DRIVE|LN|LANE|CT|COURT|CIR(?:CLE)?|HWY|HIGHWAY|PKWY|PARKWAY|PL|PLACE|SQ|SQUARE|WAY)\.?)(?:,\s*|\s+)(?:(?P<line2>{secondary}){unit_city_separator})?(?P<city>[A-Za-z][A-Za-z .'-]*)",
             suffix_match.group("body"),
             flags=re.IGNORECASE,
         )
