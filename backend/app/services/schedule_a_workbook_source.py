@@ -144,7 +144,13 @@ def workbook_population_updates(content,fields,*,verified=None):
     from app.models import ExtractedFieldStatus,ExtractionValidationResult
     from datetime import datetime
     candidates=[f for f in fields if population_candidate(f)]
-    if not candidates or not (verified or closed_workbook_roster(content)):return []
+    if not candidates:return []
+    verified=verified or closed_workbook_roster(content)
+    if not verified:
+        from app.services.schedule_a_workbook_members import labelled_member_total
+        selected=labelled_member_total(content,fields)
+        if selected is None:return []
+        return _member_updates(candidates,[selected])
     book=load_workbook(BytesIO(content),read_only=True,data_only=True)
     counts=[]
     try:
@@ -155,6 +161,12 @@ def workbook_population_updates(content,fields,*,verified=None):
                     if len(nonempty)!=2 or not re.fullmatch(r'\d+',str(nonempty[1].value)):return []
                     counts.append((page,str(nonempty[1].value),'Number of Members: '+str(nonempty[1].value)))
     finally:book.close()
+    return _member_updates(candidates,counts)
+
+
+def _member_updates(candidates,counts):
+    from app.models import ExtractedFieldStatus,ExtractionValidationResult
+    from datetime import datetime
     if len(counts)!=1:return []
     page,value,quote=counts[0];updates=[]
     for field in candidates:
@@ -181,7 +193,14 @@ async def verify_stored_workbook_source(repo,filing,fields,document):
     content=await asyncio.to_thread(StorageService().load_pdf,document['s3_key'],document.get('s3_bucket') or filing.s3_bucket,document.get('storage_path'))
     if hashlib.sha256(content).hexdigest()!=document.get('source_sha256'):return filing,fields
     answer=await asyncio.to_thread(closed_workbook_roster,content)
-    if not answer:return filing,fields
+    if not answer:
+        updates=await asyncio.to_thread(workbook_population_updates,content,fields)
+        if not updates:return filing,fields
+        saved=await repo.save_source_verification(filing,updates,{})
+        if not saved:return (await repo.get_filing(filing.id)) or filing,await repo.list_fields(filing.id)
+        await repo.add_audit(AuditLog(filing_id=filing.id,event='stored_workbook_population_verified',message='Policy-owned member count verified independently of unresolved broker-list proof; broker list and source binding retained.',details={'source_sha256':document['source_sha256']}))
+        by_id={old.id:new for old,new in updates}
+        return saved,[by_id.get(f.id,f) for f in fields]
     contract,rows,proof,coverage=answer
     contracts={re.sub(r'[^a-z0-9]','',f.value.lower()) for f in fields if f.mapped_rule_key=='schedule_a_part_i_1d_contract_policy_number' and f.value}
     if contracts!={re.sub(r'[^a-z0-9]','',contract.lower())}:return filing,fields
