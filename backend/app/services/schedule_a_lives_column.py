@@ -228,7 +228,10 @@ def _labelled_ending_total(page, text):
     if groups[0].casefold()!=contracts[0].casefold():return None
     if not all(re.search(pattern,header,re.I) for pattern in (
             r'ID\s+Number',r'Approx\.?\s*no\.?\s*of\s*Persons\s+cov\.',
-            r'At\s+End\s+of\s+Policy\s+Year',r'Combined\s+Numbers',r'Policy\s+or\s+Contract\s+Year')):
+            # In one printed layout the total cell and wrapped contract label
+            # are interleaved between the right-column At/End label lines.
+            r'At\s+(?:Total\s*\(E\)\s*\d+(?:,\d{3})*\s+ID\s+Number\s+)?End\s+of\s+Policy\s+Year',
+            r'Combined\s+Numbers',r'Policy\s+or\s+Contract\s+Year')):
         return None
     try:
         if datetime.strptime(periods[0][0],'%Y-%m-%d')>datetime.strptime(periods[0][1],'%Y-%m-%d'):return None

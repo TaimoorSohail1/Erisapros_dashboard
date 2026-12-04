@@ -22,6 +22,15 @@ def test_explicit_ending_persons_total_is_not_a_generic_employee_tier():
     assert choices[0].contracts==('009781',)
 
 
+def test_wrapped_contract_label_can_interleave_the_right_column_ending_total():
+    text=TEXT.replace('Persons cov. Total (E) 296\nID Number At End',
+        'Persons cov. At Total (E) 296\nID Number End')
+    choices=lives_column_selections([(1,text)])
+    assert len(choices)==1 and choices[0].value=='296' and not choices[0].ambiguous
+    assert lives_column_selections([(1,text.replace('ID Number End','ID Number Beginning'))])==[]
+    assert lives_column_selections([(1,text.replace('Total (E) 296','Total (E) unclear'))])==[]
+
+
 @pytest.mark.parametrize('problem',['other_role','other_contract','no_ein','no_naic','no_dates','bad_date','reversed_dates','two_counts','not_schedule_a'])
 def test_complete_ending_total_role_and_policy_identity_are_required(problem):
     text=TEXT
