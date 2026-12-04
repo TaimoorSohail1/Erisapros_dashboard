@@ -532,3 +532,28 @@ proposals, reviewer edits and Keep Current choices remain protected.
 A nonblocking field without an FT Williams update contract is informational.
 Keep it visible and excluded from sending without manufacturing an approval
 decision. Actual validation errors and destination prerequisites still apply.
+
+### Complete annual-policy reports and adjacent role errors
+
+Annual reports with a cover and one explicitly labelled insurance/recipient
+page can close only after the entire packet agrees across native layout,
+independent physical-role extraction and independent PDFium words. Each named
+recipient owns its two payment columns and physical component identifiers.
+Blank dollar-sign template slots are not payments; every actual currency or
+bare decimal cell must be accounted for. Additional pages, annotations,
+unassigned payments, competing roles, repeated agent identities or unknown
+images retain review. Only inspected public issuer artwork and its solid
+transparency mask are recognized, restricted to the header region.
+
+This proof replaces duplicated extraction rows with the original physical
+rows, rather than deduplicating by a similar name or payment. The carrier role
+excludes adjacent benefit descriptions. Machine-matched and purely confidence
+held identities may be rechecked with the same complete source proof; manual
+choices, distinct proposals and unrelated validation errors remain protected.
+
+When both complete report reads explicitly say the covered population must be
+obtained from a census, a premium is not evidence for a headcount. Use the
+already configured customer missing-population default with its explicit
+default evidence; never describe it as a printed zero. Preserve original
+machine candidates in the trace and continue ordinary FTW/destination checks.
+Question 11 behavior remains unchanged.

@@ -60,6 +60,9 @@ def _labelled_identity(pages):
 
 
 def corroborated_benefit_identity(content,pages):
+    from app.services.schedule_a_annual_report import annual_report_identity
+    annual=annual_report_identity(content,pages)
+    if annual:return annual
     from app.services.schedule_a_role_labelled_letter import insurance_letter_identity
     letter=insurance_letter_identity(content,pages)
     if letter:return letter
@@ -85,9 +88,11 @@ def benefit_identity_candidate(field):
     return (field.mapped_rule_key in LABELS and field.form_type==FormType.SCHEDULE_A
         and field.source_document_type==DocumentType.SCHEDULE_A and not _reviewer_owned(field)
         and field.proposed_value in ('',field.value)
-        and ((field.status==ExtractedFieldStatus.MISSING and not field.value.strip())
+        and (field.status==ExtractedFieldStatus.MATCHED
+            or (field.status==ExtractedFieldStatus.MISSING and not field.value.strip())
             or (field.status==ExtractedFieldStatus.LOW_CONFIDENCE and (
                 field.status_reason==LEGACY_REASON
+                or (not field.validation_results and re.fullmatch(r'Confidence \d+% is below the \d+% review threshold\.',field.status_reason or ''))
                 or any(v.status=='ERROR' and v.validator in {'candidate_conflict','source_value_conflict','contract_identifier'} for v in field.validation_results)))))
 
 
@@ -105,6 +110,7 @@ def benefit_identity_updates(content,pages,fields):
         if sum(f.mapped_rule_key==field.mapped_rule_key for f in fields)!=1:continue
         native=recovered.get(LABELS[field.mapped_rule_key])
         if native is None:continue
+        if field.status==ExtractedFieldStatus.MATCHED and field.value==native.value:continue
         checks=_checks(native)
         if any(v.status=='ERROR' for v in checks):continue
         validations=[v for v in field.validation_results if v.validator not in REPLACED]+checks
@@ -119,6 +125,8 @@ def benefit_identity_updates(content,pages,fields):
 
 def reconcile_benefit_identity(result,content,pages):
     """Apply the same original-source role proof to new provider extractions."""
+    from app.services.schedule_a_annual_report import reconcile_annual_population
+    reconcile_annual_population(result,content,pages)
     recovered=corroborated_benefit_identity(content,pages)
     if not recovered:return
     raw=dict(result.raw or {});labels={f.field_name for f in recovered}

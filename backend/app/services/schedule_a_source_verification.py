@@ -124,6 +124,8 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
     parser_fields = [f for f in fields if recoverable_parser_field(f)]
     from app.services.schedule_a_population_recovery import population_candidate,population_updates
     population_fields=[f for f in fields if population_candidate(f)]
+    from app.services.schedule_a_annual_report import annual_population_candidate,annual_population_updates
+    annual_population_fields=[f for f in fields if annual_population_candidate(f)]
     from app.services.schedule_a_benefit_identity import benefit_identity_candidate,benefit_identity_updates
     identity_fields=[f for f in fields if benefit_identity_candidate(f)]
     period_fields = [f for f in fields if _period_candidate(f)]
@@ -139,7 +141,7 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
             for field in fields for v in field.validation_results)
     needs_group_check=bool(not filing.schedule_a_parent_filing_id and (
         len(filing.schedule_a_worksheet_summaries)>1 or source_group_errors))
-    if not missing and not needs_roster and not parser_fields and not population_fields and not needs_group_check and not period_fields and not kaiser_fields and not identity_fields:
+    if not missing and not needs_roster and not parser_fields and not population_fields and not needs_group_check and not period_fields and not kaiser_fields and not identity_fields and not annual_population_fields:
         return filing, fields
     # Evidence must be tied to these exact bytes, never merely the same filename.
     evidence = await repo.source_verification_evidence(filing.id, document['file_name'], source_sha)
@@ -163,6 +165,9 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
         literal_updates = recover_parser_field_quotes(parser_fields, pages)
         if int((evidence or {}).get('semantic_resolution',{}).get('group_count') or 0)<=1:
             literal_updates += await asyncio.to_thread(population_updates,content,pages,fields)
+            annual_updates=await asyncio.to_thread(annual_population_updates,content,pages,fields)
+            annual_ids={before.id for before,after in annual_updates}
+            literal_updates=[pair for pair in literal_updates if pair[0].id not in annual_ids]+annual_updates
             identity_updates=await asyncio.to_thread(benefit_identity_updates,content,pages,fields)
             identity_ids={before.id for before,after in identity_updates}
             # One original preimage per field is required by the Mongo CAS.
