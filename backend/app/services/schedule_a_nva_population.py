@@ -19,13 +19,18 @@ def labelled_counts(pages):
         r'Counts\s+Contracts\s+(\d+(?:,\d{3})*)\s+Lives\s+(\d+(?:,\d{3})*)\s+Rates']
     matches=[list(re.finditer(pattern,text,re.I)) for pattern in patterns]
     if any(len(items)!=1 for items in matches):return None
+    carriers=[]
+    for line in pages[0][1].splitlines():
+        role=re.match(r'^\s*Carrier:\s*(.+)$',line,re.I)
+        if role:carriers.append(re.split(r'\s{2,}',role[1].strip(),maxsplit=1)[0])
+    if len(carriers)!=1 or not re.fullmatch(r'[A-Za-z][A-Za-z &.,\'-]{2,69}',carriers[0]):return None
     contract=matches[2][0][1];ein=matches[3][0][1];naic=matches[4][0][1]
     start,end=matches[5][0].groups();contracts,lives=matches[6][0].groups()
     if int(lives.replace(',',''))<int(contracts.replace(',','')):return None
     try:
         if datetime.fromisoformat(start)>datetime.fromisoformat(end):return None
     except ValueError:return None
-    return contract,ein,naic,start,end,contracts.replace(',',''),lives.replace(',','')
+    return contract,ein,naic,start,end,contracts.replace(',',''),lives.replace(',',''),carriers[0]
 
 
 def nva_population(content,pages):
@@ -46,10 +51,12 @@ def nva_population(content,pages):
     with pdfplumber.open(BytesIO(content)) as pdf:
         physical=[(1,source_page(pdf.pages[0]).extract_text(layout=True) or '')]
     if labelled_counts(physical)!=selected:return []
-    contract,ein,naic,start,end,contracts,lives=selected
+    contract,ein,naic,start,end,contracts,lives,carrier=selected
     quote=('Counts in covered-lives column: '+lives+'\nNVA Group #: '+contract
         +'\nHeartland EIN#: '+ein+'\nNAIC Code: '+naic+'\nFor the Period: '+start+' to '+end
-        +'\nContracts: '+contracts+'\nLives: '+lives)
-    return [NormalizedExtractionField(field_name='1e. Persons Covered (End of Policy Year)',value=lives,
-        candidate_values=[lives],confidence=.99,page=1,source_text=quote,
-        evidence=[SourceEvidence(provider='Schedule A covered-lives column',page=1,source_text=quote)])]
+        +'\nContracts: '+contracts+'\nLives: '+lives+'\nCarrier: '+carrier)
+    labels=['1a. Name of Insurance Company','1b. Insurance Carrier EIN','1c. NAIC Code','1d. Contract/Policy Number',
+        '1e. Persons Covered (End of Policy Year)','1f. Policy Year Beginning Date','1g. Policy Year Ending Date']
+    values=[carrier,ein,naic,contract,lives,datetime.fromisoformat(start).strftime('%m/%d/%Y'),datetime.fromisoformat(end).strftime('%m/%d/%Y')]
+    return [NormalizedExtractionField(field_name=label,value=value,candidate_values=[value],confidence=.99,page=1,source_text=quote,
+        evidence=[SourceEvidence(provider='Schedule A covered-lives column' if label.startswith('1e.') else 'Two independent labelled NVA policy-role reads',page=1,source_text=quote)]) for label,value in zip(labels,values)]

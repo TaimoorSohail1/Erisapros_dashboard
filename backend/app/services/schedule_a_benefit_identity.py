@@ -68,6 +68,9 @@ def _labelled_identity(pages):
 
 
 def corroborated_benefit_identity(content,pages):
+    from app.services.schedule_a_aflac_population import aflac_population
+    aflac=aflac_population(content,pages)
+    if aflac:return aflac
     from app.services.schedule_a_nva_population import nva_population
     population=nva_population(content,pages)
     if population:return population

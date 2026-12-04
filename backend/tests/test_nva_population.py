@@ -17,7 +17,7 @@ Single $8.41
 
 
 def test_lives_and_contracts_have_separate_source_roles():
-    assert labelled_counts([(1,TEXT)])==('4202','02-0663236','11686','2025-03-01','2026-02-28','325','536')
+    assert labelled_counts([(1,TEXT)])==('4202','02-0663236','11686','2025-03-01','2026-02-28','325','536','Heartland')
 
 
 @pytest.mark.parametrize('problem',['another_group','another_count','missing_ein','wrong_role','fractional','reversed_period','invalid_period','contracts_exceed_lives','extra_page'])
@@ -40,7 +40,14 @@ def test_two_native_readers_recover_lives_without_broker_approval():
     from app.services.extractor import extract_pdf_layout_text_pages
     content=pdf([(1,TEXT)])
     fields=nva_population(content,extract_pdf_layout_text_pages(content))
-    assert len(fields)==1 and fields[0].value=='536'
+    assert len(fields)==7
+    assert fields[0].value=='Heartland' and fields[4].value=='536'
+
+
+def test_carrier_cell_does_not_include_the_parallel_broker_column():
+    text=TEXT.replace('Carrier: Heartland','Carrier: Heartland        RSC INSURANCE BROKERAGE, INC. DBA')
+    assert labelled_counts([(1,text)])[-1]=='Heartland'
+    assert labelled_counts([(1,text+'\nCarrier: Another Insurer')]) is None
 
 
 @pytest.mark.parametrize('value',['0','536'])
