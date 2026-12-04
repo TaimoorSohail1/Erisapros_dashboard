@@ -546,6 +546,7 @@ def update_values_for_form(
     *,
     current_values: dict[str, str] | None = None,
 ) -> dict[str, str]:
+    from app.services.schedule_a_policy_aliases import verified_contract_equivalence
     values: dict[str, str] = {}
     for field in fields:
         if field.form_type != form_type or field.priority == FieldPriority.IGNORE:
@@ -584,6 +585,8 @@ def update_values_for_form(
             continue
         tag = resolve_ftw_update_tag(field)
         if not tag:
+            continue
+        if current_values is not None and tag=='InsContractNum' and verified_contract_equivalence(field,resolve_ftw_current_value(field,current_values),current_values=current_values):
             continue
         if current_values is not None and tag in {"PlanName", "SDName", "PlanSponsorName"}:
             if not values_meaningfully_different(resolve_ftw_current_value(field, current_values), field.proposed_value, tag=tag):
@@ -849,6 +852,7 @@ def full_replace_values_for_schedule_a(
     *,
     force_current_values: bool = False,
 ) -> dict[str, str]:
+    from app.services.schedule_a_policy_aliases import verified_contract_equivalence
     use_canonical_carrier = _schedule_a_identity_matches_current(fields, current_values)
     overlay_fields = [
         field
@@ -868,6 +872,8 @@ def full_replace_values_for_schedule_a(
     proposed_values = update_values_for_form(overlay_fields, FormType.SCHEDULE_A)
     for field in overlay_fields:
         tag = resolve_ftw_update_tag(field)
+        if tag=='InsContractNum' and verified_contract_equivalence(field,resolve_ftw_current_value(field,current_values),current_values=current_values):
+            proposed_values.pop(tag,None)
         if tag in {"PlanName", "PlanSponsorName"} and not values_meaningfully_different(
             resolve_ftw_current_value(field, current_values), field.proposed_value, tag=tag
         ):

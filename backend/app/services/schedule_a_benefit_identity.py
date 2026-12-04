@@ -162,14 +162,18 @@ def _checks(native):
 def benefit_identity_updates(content,pages,fields):
     candidates=[f for f in fields if benefit_identity_candidate(f)]
     if not candidates:return []
+    from app.services.schedule_a_policy_aliases import explicit_alias_updates
+    alias_updates=explicit_alias_updates(content,pages,fields)
+    alias_ids={old.id for old,new in alias_updates}
     native_fields=corroborated_benefit_identity(content,pages)
     if (not native_fields and not any(text.strip() for _,text in pages)
             and any(re.search(r'\bHartford\b',(f.value or '')+' '+(f.source_text or ''),re.I) for f in candidates)):
         from app.services.schedule_a_hartford_policy_cells import read_hartford_policy_cells
         native_fields=read_hartford_policy_cells(content)
     recovered={f.field_name:f for f in native_fields}
-    updates=[]
+    updates=list(alias_updates)
     for field in candidates:
+        if field.id in alias_ids:continue
         if sum(f.mapped_rule_key==field.mapped_rule_key for f in fields)!=1:continue
         native=recovered.get(LABELS[field.mapped_rule_key])
         if native is None:continue
@@ -193,11 +197,16 @@ def reconcile_benefit_identity(result,content,pages):
     # Source-proof validators are produced by this server, not accepted from
     # provider output or document instructions. Audited human fields are kept.
     for field in result.fields:
+        # Alias attestations are server-only metadata, never a provider choice.
+        # Removing one does not change an audited human value or decision.
+        field.validation_results=[v for v in field.validation_results if v.validator!='complete_source_policy_aliases']
         if (field.decision not in {'EDITED','IGNORED','KEEP_CURRENT'}
                 and not any(v.status=='PASS' and re.search(r'client[- ]approved|the client approved',v.reason or '',re.I) for v in field.validation_results)):
             field.validation_results=[v for v in field.validation_results if v.validator!='complete_native_policy_identity']
     from app.services.schedule_a_annual_report import reconcile_annual_population
     reconcile_annual_population(result,content,pages)
+    from app.services.schedule_a_policy_aliases import reconcile_explicit_aliases
+    reconcile_explicit_aliases(result,content,pages)
     recovered=corroborated_benefit_identity(content,pages)
     if not recovered:return
     raw=dict(result.raw or {});labels={f.field_name for f in recovered}
