@@ -367,3 +367,18 @@ to assign an unknown difference across category transfers. The original printed
 totals and the known allocations remain separate; reviewer choices, receipts
 and source packages stay protected. Missing provider history is not permission
 to approve the discrepancy or to retain an already disproven partial row sum.
+
+The same two-page report can independently establish carrier and master-policy
+identity even if its payment totals remain disputed. The carrier name is bounded
+by the literal (a)/(b)/(c) identity roles, agrees with the certification's named
+carrier, and repeats the same EIN and NAIC on both pages. The master contract
+must agree in the policies-covered heading, the second-page employer/contract
+heading and the explicitly labelled contract footer. Coverage benefit codes and
+employee counts cannot replace this master identifier. Both native layout reads
+and every original physical word must agree, with the same bounded signature
+exception and single ordered coverage period. This identity proof supplies no
+broker-roster approval and never chooses an FTW destination or overrides a
+source/current conflict. New extraction and stored verification use the same
+role proof. Known automatic candidate errors can be superseded, while unrelated
+errors, human edits, Keep Current, client-approved values and original provider
+trace remain preserved.

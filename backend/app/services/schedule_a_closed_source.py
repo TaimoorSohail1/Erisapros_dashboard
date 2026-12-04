@@ -248,22 +248,36 @@ def _corroborate_numbered_words(content, rows, coverage, *, reader=None):
     completeness. No provider answer is used as independent evidence.
     """
     import pdfplumber
-    import pypdfium2 as pdfium
     from app.services.schedule_a_pdf_source import source_page
     from app.services.schedule_a_numbered_recipient import numbered_recipient
-    normalize = lambda text: re.sub(r'\s+', '', str(text or '')).casefold()
     try:
-        with _PDFIUM_LOCK, pdfplumber.open(BytesIO(content)) as geometry:
+        with pdfplumber.open(BytesIO(content)) as geometry:
             independent = (reader or numbered_recipient)([(index + 1, source_page(physical).extract_text(
                 layout=True, x_density=2, y_density=3) or '') for index, physical in enumerate(geometry.pages)])
             if (len(independent) != len(rows)
                     or sorted((_key(r), r.organization_code) for r in independent)
                     != sorted((_key(r), r.organization_code) for r in rows)):
                 return [], None
+        if not native_source_words_agree(content,coverage.get('page_count')):
+            return [],None
+    except Exception:
+        return [], None
+    digest = hashlib.sha256(json.dumps(coverage, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    return rows, ClosedSourceProof(hashlib.sha256(content).hexdigest(), _fingerprint(rows), digest)
+
+
+def native_source_words_agree(content,page_count):
+    """Compare every original word independently; this alone approves no roster."""
+    import pdfplumber
+    import pypdfium2 as pdfium
+    from app.services.schedule_a_pdf_source import source_page
+    normalize=lambda text:re.sub(r'\s+','',str(text or '')).casefold()
+    try:
+        with _PDFIUM_LOCK,pdfplumber.open(BytesIO(content)) as geometry:
             document = pdfium.PdfDocument(content)
             try:
-                if len(document) != coverage.get('page_count') or len(geometry.pages) != len(document):
-                    return [], None
+                if len(document) != page_count or len(geometry.pages) != len(document):
+                    return False
                 for index, physical in enumerate(geometry.pages):
                     page = document[index]
                     textpage = page.get_textpage()
@@ -271,18 +285,17 @@ def _corroborate_numbered_words(content, rows, coverage, *, reader=None):
                         height = page.get_height()
                         words = source_page(physical).extract_words(x_tolerance=1, y_tolerance=2)
                         if not words:
-                            return [], None
+                            return False
                         for word in words:
                             independent = textpage.get_text_bounded(word['x0'] - .1, height - word['bottom'] - .1,
                                 word['x1'] + .1, height - word['top'] + .1)
                             if normalize(independent) != normalize(word['text']):
-                                return [], None
+                                return False
                     finally:
                         textpage.close()
                         page.close()
             finally:
                 document.close()
     except Exception:
-        return [], None
-    digest = hashlib.sha256(json.dumps(coverage, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
-    return rows, ClosedSourceProof(hashlib.sha256(content).hexdigest(), _fingerprint(rows), digest)
+        return False
+    return True

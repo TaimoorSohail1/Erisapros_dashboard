@@ -519,6 +519,9 @@ class ExtractionService:
         if file_name.lower().endswith('.pdf'):
             review_pages.extend(visible_native_text_pages(file_bytes))
         apply_source_business_review(result, review_pages)
+        if file_name.lower().endswith('.pdf'):
+            from app.services.schedule_a_benefit_identity import reconcile_benefit_identity
+            reconcile_benefit_identity(result,file_bytes,semantic_pages)
         approval = self.confirmed_clarifications
         if approval is None:
             from app.services.schedule_a_clarification_registry import clarification_for_source
@@ -5301,7 +5304,11 @@ def extract_fields_from_pdf_text(file_bytes: bytes, *, rules=None) -> list[Norma
     selected = prefer_authoritative_pomerene_fields(selected, plain_pages)
     from app.services.schedule_a_printed_totals import attach_printed_total_evidence
     attach_printed_total_evidence(selected, layout_pages)
-    return _prefer_authoritative_aetna_attachment_fields(selected)
+    selected=_prefer_authoritative_aetna_attachment_fields(selected)
+    from app.services.schedule_a_benefit_identity import reconcile_benefit_identity
+    identity_result=NormalizedExtractionResult(provider='Native PDF identity roles',fields=selected)
+    reconcile_benefit_identity(identity_result,file_bytes,layout_pages)
+    return identity_result.fields
 
 
 def extract_aetna_schedule_a_support_statement_fields(

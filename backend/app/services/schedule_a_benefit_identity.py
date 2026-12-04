@@ -1,0 +1,136 @@
+"""Read carrier and master-contract roles without confusing coverage counts."""
+from datetime import datetime
+import hashlib
+from io import BytesIO
+import re
+
+from app.models import (DocumentType,ExtractedFieldStatus,FormType,
+    NormalizedExtractionField,SourceEvidence)
+from app.services.schedule_a_carried_benefit_grid import _one,_policy,_coverage,_certification_images
+
+LABELS={
+    'schedule_a_part_i_1a_name_of_insurance_company':'1a. Name of Insurance Company',
+    'schedule_a_part_i_1b_insurance_carrier_ein':'1b. Insurance Carrier EIN',
+    'schedule_a_part_i_1c_naic_code':'1c. NAIC Code',
+    'schedule_a_part_i_1d_contract_policy_number':'1d. Contract/Policy Number',
+}
+LEGACY_REASON='Extraction requires review; automatic proposal withheld. Multiple source candidates disagree for this field.'
+REPLACED={'candidate_conflict','source_evidence','source_value_conflict',
+    'carrier_name','carrier_ein','naic','contract_identifier'}
+
+
+def _labelled_identity(pages):
+    if [n for n,_ in pages]!=[1,2]:return None
+    main,financial=pages[0][1],pages[1][1]
+    if (not re.search(r'GROUP\s+INSURANCE\s+INFORMATION\s+REPORT',main,re.I)
+            or not re.search(r'Form\s+5500\s+Schedule\s+A',main,re.I)
+            or re.search(r'\bSchedule\s+C\b',main+'\n'+financial,re.I)):return None
+    policy_label=_one(r'Policies\s+covered\s+by\s+this\s+report\s*:',main)
+    part=_one(r'^\s*PART\s+I\s*$',main)
+    end=_one(r'\b2\.\s*Insurance\s+fees\s+and\s+commissions',main)
+    if any(x is None for x in (policy_label,part,end)) or not policy_label.end()<part.start()<end.start():return None
+    lines=[x for x in main[policy_label.end():part.start()].splitlines() if x.strip()]
+    second=[x for x in financial.splitlines() if x.strip()]
+    if len(lines)!=1 or not second:return None
+    policy=_policy(lines[0])
+    if not policy or _policy(second[0])!=policy or not _coverage(main[part.end():end.start()]):return None
+    carrier=_one(r'Name\s+of\s+Insurance\s+Carrier\s*:\s*\(a\)\s*'
+        r'(?P<name>[^\n:()]{2,120}?)\s*\(b\)\s*EIN\s*:\s*(?P<ein>\d{2}-\d{7})\s*'
+        r'\(c\)\s*NAIC\s+Code\s*:\s*(?P<naic>\d{5})(?!\d)',main)
+    if carrier is None or len(re.findall(r'Name\s+of\s+Insurance\s+Carrier\s*:',main,re.I))!=1:return None
+    name=re.sub(r'\s+',' ',carrier['name']).strip()
+    from app.services.extractor import is_probable_person_or_entity_name
+    if not is_probable_person_or_entity_name(name):return None
+    certification=_one(r'CERTIFICATION\s*:',financial)
+    if certification is None or not _one(r'^\s*PART\s+III\s*$',financial):return None
+    certified=financial[certification.end():]
+    if _one(r'^\s*'+r'\s+'.join(map(re.escape,name.split()))+r'\s*$',certified) is None:return None
+    for label,key,pattern in [('EIN','ein',r'\d{2}-\d{7}'),(r'NAIC(?:\s+Code)?','naic',r'\d{5}')]:
+        a=_one(r'\b'+label+r'\s*:\s*('+pattern+r')(?!\d)',main)
+        b=_one(r'\b'+label+r'\s*:\s*('+pattern+r')(?!\d)',financial)
+        if a is None or b is None or a[1]!=b[1] or a[1]!=carrier[key]:return None
+    footer=_one(r'Premiums\s+due\s+and\s+unpaid\s+at\s+end\s+of\s+the\s+plan\s+year\s+'
+        r'on\s+Contract\s+Number\s+([A-Z0-9/-]+)(?![A-Z0-9/-])',financial)
+    if footer is None or footer[1].casefold()!=policy[1]:return None
+    # Compare exact source spelling, not a current FTW value or an inferred suffix.
+    contract=re.fullmatch(r'\s*(.+?)\s{2,}([A-Z0-9][A-Z0-9/-]+)\s*',lines[0],re.I)[2]
+    values=[name,carrier['ein'],carrier['naic'],contract]
+    quotes=[carrier[0]]*3+[policy_label[0]+'\n'+lines[0]+'\n'+footer[0]]
+    return policy,values,quotes
+
+
+def corroborated_benefit_identity(content,pages):
+    selected=_labelled_identity(pages)
+    if selected is None:return []
+    import pdfplumber
+    from app.services.schedule_a_pdf_source import source_page
+    with pdfplumber.open(BytesIO(content)) as document:
+        if _certification_images(document) is None:return []
+        physical=[(i+1,source_page(p).extract_text(layout=True,x_density=2,y_density=3) or '')
+            for i,p in enumerate(document.pages)]
+    other=_labelled_identity(physical)
+    if other is None or selected[:2]!=other[:2]:return []
+    from app.services.schedule_a_closed_source import native_source_words_agree
+    if not native_source_words_agree(content,len(pages)):return []
+    return [NormalizedExtractionField(field_name=label,value=value,candidate_values=[value],confidence=.99,
+        page=1,source_text=quote,evidence=[SourceEvidence(provider='Two native Schedule A identity-role reads',page=1,source_text=quote)])
+        for label,value,quote in zip(LABELS.values(),selected[1],selected[2])]
+
+
+def benefit_identity_candidate(field):
+    from app.services.schedule_a_source_verification import _reviewer_owned
+    return (field.mapped_rule_key in LABELS and field.form_type==FormType.SCHEDULE_A
+        and field.source_document_type==DocumentType.SCHEDULE_A and not _reviewer_owned(field)
+        and field.proposed_value in ('',field.value)
+        and ((field.status==ExtractedFieldStatus.MISSING and not field.value.strip())
+            or (field.status==ExtractedFieldStatus.LOW_CONFIDENCE and (
+                field.status_reason==LEGACY_REASON
+                or any(v.status=='ERROR' and v.validator in {'candidate_conflict','source_value_conflict'} for v in field.validation_results)))))
+
+
+def _checks(native):
+    from app.services.schedule_a_extraction_pipeline import _validate_field,_validate_source_evidence,_validate_candidate_consistency
+    return [*_validate_field(native),_validate_source_evidence(native),_validate_candidate_consistency(native)]
+
+
+def benefit_identity_updates(content,pages,fields):
+    candidates=[f for f in fields if benefit_identity_candidate(f)]
+    if not candidates:return []
+    recovered={f.field_name:f for f in corroborated_benefit_identity(content,pages)}
+    updates=[]
+    for field in candidates:
+        if sum(f.mapped_rule_key==field.mapped_rule_key for f in fields)!=1:continue
+        native=recovered.get(LABELS[field.mapped_rule_key])
+        if native is None:continue
+        checks=_checks(native)
+        if any(v.status=='ERROR' for v in checks):continue
+        validations=[v for v in field.validation_results if v.validator not in REPLACED]+checks
+        blocked=any(v.status=='ERROR' for v in validations)
+        updates.append((field,field.model_copy(update={'value':native.value,'proposed_value':'' if blocked else native.value,
+            'page':native.page,'source_text':native.source_text,'confidence':.99,'validation_results':validations,
+            'status':ExtractedFieldStatus.LOW_CONFIDENCE if blocked else ExtractedFieldStatus.MATCHED,
+            'status_reason':field.status_reason if blocked else 'Carrier and master-policy roles verified against both complete native source reads; form labels and coverage counts excluded.',
+            'updated_at':datetime.utcnow()},deep=True)))
+    return updates
+
+
+def reconcile_benefit_identity(result,content,pages):
+    """Apply the same original-source role proof to new provider extractions."""
+    recovered=corroborated_benefit_identity(content,pages)
+    if not recovered:return
+    raw=dict(result.raw or {});labels={f.field_name for f in recovered}
+    old=[f for f in result.fields if f.field_name in labels]
+    if any(sum(f.field_name==label for f in old)>1 for label in labels):return
+    previous={f.field_name:f for f in old}
+    if any(f.decision in {'EDITED','IGNORED','KEEP_CURRENT'}
+            or any(v.status=='PASS' and re.search(r'client[- ]approved|the client approved',v.reason or '',re.I)
+                for v in f.validation_results) for f in old):return
+    for native in recovered:
+        original=previous.get(native.field_name)
+        if original:
+            native.validation_results=[v for v in original.validation_results if v.validator not in REPLACED]
+        native.validation_results.extend(_checks(native))
+    raw['benefit_identity_source_recovery']={'source_sha256':hashlib.sha256(content).hexdigest(),
+        'previous_fields':[f.model_dump(mode='json') for f in old]}
+    result.fields=[f for f in result.fields if f.field_name not in labels]+recovered
+    result.raw=raw
