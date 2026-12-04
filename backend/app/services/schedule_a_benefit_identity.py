@@ -36,8 +36,17 @@ def _legacy_role_hold(field):
     if field.mapped_rule_key=='schedule_a_part_i_1e_persons_covered_end_of_policy_year':
         allowed.update({LEGACY_COLUMN_HOLD[len(prefix):],
             'Enrollment tiers or an explicit covered-lives total do not support this persons-covered value.'})
-    reasons={part.strip() for part in reason[len(prefix):].split(';')}
-    return bool(reasons) and reasons<=allowed
+    remaining=reason[len(prefix):]
+    # A known message can contain its own semicolon ("ambiguous; review its
+    # count"). Match whole messages before consuming the joining separator.
+    while remaining:
+        matches=[text for text in allowed if remaining==text or remaining.startswith(text+'; ')]
+        if not matches:return False
+        matched=max(matches,key=len)
+        remaining=remaining[len(matched):]
+        if not remaining:return True
+        remaining=remaining[2:]
+    return False
 
 
 def _labelled_identity(pages):

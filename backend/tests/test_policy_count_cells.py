@@ -74,3 +74,15 @@ def test_detailed_statement_count_precedes_generic_part_i_placeholder(monkeypatc
         pytest.fail('A generic placeholder must not replace a verified detailed statement')
     monkeypatch.setattr('app.services.schedule_a_policy_count_cells.native_policy_count',reject_generic)
     assert corroborated_benefit_identity(b'original',[(1,'statement')])==detailed
+
+
+def test_legacy_column_message_keeps_its_internal_semicolon():
+    from app.models import ExtractedField,ExtractedFieldStatus,FormType,DocumentType
+    from app.services.schedule_a_benefit_identity import benefit_identity_candidate,LEGACY_COLUMN_HOLD,LEGACY_REASON
+    field=ExtractedField(filing_id='test',source_field_name='Persons',normalized_field_name='persons',mapped_rule_key='schedule_a_part_i_1e_persons_covered_end_of_policy_year',form_type=FormType.SCHEDULE_A,source_document_type=DocumentType.SCHEDULE_A,value='0',proposed_value='',status=ExtractedFieldStatus.LOW_CONFIDENCE,status_reason=LEGACY_COLUMN_HOLD)
+    assert benefit_identity_candidate(field)
+    prefix='Extraction requires review; automatic proposal withheld. '
+    field.status_reason=LEGACY_REASON+'; '+LEGACY_COLUMN_HOLD[len(prefix):]
+    assert benefit_identity_candidate(field)
+    field.status_reason+='; An unresolved worksheet conflict remains.'
+    assert not benefit_identity_candidate(field)
