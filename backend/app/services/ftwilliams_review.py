@@ -595,7 +595,8 @@ class FTWilliamsReviewService:
             schedule_a_contract_type=extracted_contract_classification.contract_type,
             worksheet_summaries=schedule_a_worksheet_summaries,
         )
-        self._mark_plan_worksheet_conflicts(comparison_fields, fields, schedule_a_worksheet_summaries)
+        self._mark_plan_worksheet_conflicts(comparison_fields, fields, schedule_a_worksheet_summaries,
+            verified_source_sha256=self._complete_roster_source_sha256(schedule_a_broker_rows,filing.schedule_a_broker_roster))
         self._mark_structured_broker_comparisons(comparison_fields, schedule_a_broker_rows)
         include_5500_update = not bring_forward_required and self._should_build_update_payload(send_queries, form_5500_current)
         include_schedule_a_update = not bring_forward_required and (
@@ -1299,7 +1300,8 @@ class FTWilliamsReviewService:
             schedule_a_contract_type=extracted_contract_classification.contract_type,
             worksheet_summaries=schedule_a_worksheet_summaries,
         )
-        self._mark_plan_worksheet_conflicts(comparison_fields, fields, schedule_a_worksheet_summaries)
+        self._mark_plan_worksheet_conflicts(comparison_fields, fields, schedule_a_worksheet_summaries,
+            verified_source_sha256=self._complete_roster_source_sha256(schedule_a_broker_rows,filing.schedule_a_broker_roster))
         self._mark_structured_broker_comparisons(comparison_fields, schedule_a_broker_rows)
         include_5500_update = self._should_build_update_payload(review.current_query_sent, form_5500_current)
         include_schedule_a_update = self._should_build_update_payload(review.current_query_sent, schedule_a_current) or (
@@ -4992,6 +4994,7 @@ class FTWilliamsReviewService:
                 comparisons,
                 fields,
                 review.schedule_a_worksheet_summaries,
+                verified_source_sha256=self._complete_roster_source_sha256(review.schedule_a_broker_rows,review.schedule_a_broker_roster),
             )
             self._mark_structured_broker_comparisons(comparisons, review.schedule_a_broker_rows)
             rebuilt = review.model_copy(update={"fields":comparisons})
@@ -6230,10 +6233,16 @@ class FTWilliamsReviewService:
         comparisons: list[FTWilliamsComparisonField],
         fields: list[ExtractedField],
         summaries: list,
+        *,
+        verified_source_sha256: str | None = None,
     ) -> None:
         """Surface genuine worksheet/document identity conflicts as decisions."""
         summary = self._matching_plan_worksheet_summary(fields, summaries)
         if not summary:
+            return
+        if self._verified_separate_new_policy(fields,comparisons,summary,verified_source_sha256):
+            policy=next(c for c in comparisons if c.rule_key=='schedule_a_part_i_1d_contract_policy_number')
+            policy.decision_reason=(f'{policy.decision_reason or ""} The independently verified source policy is a different contract from the carrier-only worksheet row; normal destination and account checks still apply.').strip()
             return
         policy_rule = "schedule_a_part_i_1d_contract_policy_number"
         checks = (
@@ -6336,6 +6345,55 @@ class FTWilliamsReviewService:
             comparison.validation_blocking = False
             comparison.decision = FTWFieldDecision.CONFLICT
             comparison.decision_reason = reason
+
+    @staticmethod
+    def _complete_roster_source_sha256(rows,roster):
+        if (not roster or not getattr(roster,'source_sha256',None)
+                or any(not isinstance(row,ScheduleABrokerRow) for row in rows or [])):
+            return None
+        return getattr(roster,'source_sha256',None) if broker_roster_is_complete(rows,roster) else None
+
+    def _verified_separate_new_policy(self,fields,comparisons,summary,source_sha256):
+        """Do not turn a carrier-only neighbor into a new policy's authority.
+
+        This does not choose a destination, approve a field or suppress an FTW
+        conflict. An existing policy value, near policy, different year or
+        unverified source continues through the ordinary worksheet checks.
+        """
+        if not re.fullmatch(r'[a-f0-9]{64}',str(source_sha256 or '')):return False
+        keys=['1a_name_of_insurance_company','1b_insurance_carrier_ein','1d_contract_policy_number',
+            '1f_policy_year_beginning_date','1g_policy_year_ending_date']
+        selected=[]
+        for key in keys:
+            matches=[f for f in fields if f.mapped_rule_key=='schedule_a_part_i_'+key]
+            if len(matches)!=1:return False
+            field=matches[0]
+            from app.services.schedule_a_source_verification import _reviewer_owned
+            if (field.form_type!=FormType.SCHEDULE_A or field.source_document_type!=DocumentType.SCHEDULE_A
+                    or field.status!=ExtractedFieldStatus.MATCHED or field.proposed_value!=field.value
+                    or not field.value.strip() or _reviewer_owned(field)
+                    or any(v.status=='ERROR' for v in field.validation_results)):return False
+            selected.append(field)
+        carrier,ein,policy,begin,end=selected
+        comparison=next((c for c in comparisons if c.rule_key==policy.mapped_rule_key),None)
+        if comparison is None or str(comparison.current_value or '').strip():return False
+        reference=str(self._summary_attr(summary,'account_number') or '').strip()
+        if not reference or re.search(r'[/,;]',reference):return False
+        first,second=self._normalize_contract(policy.value),self._normalize_contract(reference)
+        if (not first or not second or first==second or first==self._normalize_contract(ein.value)
+                or abs(len(first)-len(second))==1 and (first.startswith(second) or second.startswith(first))):return False
+        if self._carrier_identity_key(carrier.value)!=self._carrier_identity_key(self._summary_attr(summary,'carrier_name')):return False
+        if not all(self._same_date(f.value,self._summary_attr(summary,key)) for f,key in [(begin,'period_begin'),(end,'period_end')]):return False
+        proofs=[v for v in policy.validation_results if v.validator=='complete_native_policy_identity' and v.status=='PASS']
+        if len(proofs)!=1:return False
+        try:proof=json.loads(proofs[0].normalized_value or '')
+        except (ValueError,TypeError):return False
+        return (isinstance(proof,dict) and proof.get('kind')=='complete_annual_report'
+            and proof.get('source_sha256')==source_sha256
+            and self._normalize_contract(proof.get('contract'))==first
+            and self._normalize_ein_digits(proof.get('ein'))==self._normalize_ein_digits(ein.value)
+            and isinstance(proof.get('period'),list) and len(proof['period'])==2
+            and all(self._same_date(f.value,value) for f,value in zip((begin,end),proof['period'])))
 
     def _matching_plan_worksheet_summary(self, fields: list[ExtractedField], summaries: list):
         worksheet_rows = [

@@ -198,6 +198,11 @@ def normalize_ftw_update_value(
 
     broker_address_match = re.fullmatch(r"(AddressLine1|AddressLine2|City)(?:\d+|XX)", tag)
     if broker_address_match:
+        if broker_address_match.group(1) in {"AddressLine1", "AddressLine2"}:
+            # FTW rejects the colon in printed ATTN: address labels (error 62).
+            # Keep every address/attention word; only the label punctuation
+            # changes at the outbound boundary, never the retained source row.
+            text = re.sub(r"\b(ATTN|ATTENTION)\s*:\s*", r"\1 ", text, flags=re.IGNORECASE).strip()
         field_name = {
             "AddressLine1": "address_line_1",
             "AddressLine2": "address_line_2",

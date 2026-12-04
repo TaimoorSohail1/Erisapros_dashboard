@@ -16,7 +16,7 @@ LABELS={
 }
 LEGACY_REASON='Extraction requires review; automatic proposal withheld. Multiple source candidates disagree for this field.'
 REPLACED={'candidate_conflict','source_evidence','source_value_conflict',
-    'carrier_name','carrier_ein','naic','contract_identifier'}
+    'carrier_name','carrier_ein','naic','contract_identifier','complete_native_policy_identity'}
 
 
 def _labelled_identity(pages):
@@ -110,10 +110,12 @@ def benefit_identity_updates(content,pages,fields):
         if sum(f.mapped_rule_key==field.mapped_rule_key for f in fields)!=1:continue
         native=recovered.get(LABELS[field.mapped_rule_key])
         if native is None:continue
-        if field.status==ExtractedFieldStatus.MATCHED and field.value==native.value:continue
+        source_proofs=[v for v in native.validation_results if v.validator=='complete_native_policy_identity']
+        existing_proofs=[v for v in field.validation_results if v.validator=='complete_native_policy_identity']
+        if field.status==ExtractedFieldStatus.MATCHED and field.value==native.value and source_proofs==existing_proofs:continue
         checks=_checks(native)
         if any(v.status=='ERROR' for v in checks):continue
-        validations=[v for v in field.validation_results if v.validator not in REPLACED]+checks
+        validations=[v for v in field.validation_results if v.validator not in REPLACED]+native.validation_results+checks
         blocked=any(v.status=='ERROR' for v in validations)
         updates.append((field,field.model_copy(update={'value':native.value,'proposed_value':'' if blocked else native.value,
             'page':native.page,'source_text':native.source_text,'confidence':.99,'validation_results':validations,
@@ -125,6 +127,12 @@ def benefit_identity_updates(content,pages,fields):
 
 def reconcile_benefit_identity(result,content,pages):
     """Apply the same original-source role proof to new provider extractions."""
+    # Source-proof validators are produced by this server, not accepted from
+    # provider output or document instructions. Audited human fields are kept.
+    for field in result.fields:
+        if (field.decision not in {'EDITED','IGNORED','KEEP_CURRENT'}
+                and not any(v.status=='PASS' and re.search(r'client[- ]approved|the client approved',v.reason or '',re.I) for v in field.validation_results)):
+            field.validation_results=[v for v in field.validation_results if v.validator!='complete_native_policy_identity']
     from app.services.schedule_a_annual_report import reconcile_annual_population
     reconcile_annual_population(result,content,pages)
     recovered=corroborated_benefit_identity(content,pages)
@@ -139,7 +147,7 @@ def reconcile_benefit_identity(result,content,pages):
     for native in recovered:
         original=previous.get(native.field_name)
         if original:
-            native.validation_results=[v for v in original.validation_results if v.validator not in REPLACED]
+            native.validation_results=[v for v in original.validation_results if v.validator not in REPLACED]+native.validation_results
         native.validation_results.extend(_checks(native))
     raw['benefit_identity_source_recovery']={'source_sha256':hashlib.sha256(content).hexdigest(),
         'previous_fields':[f.model_dump(mode='json') for f in old]}
