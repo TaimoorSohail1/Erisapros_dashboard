@@ -113,6 +113,9 @@ def broker_row_has_payment(row):
 def broker_roster_is_complete(rows, status=None):
     from app.services.broker_review_confirmation import confirmation_matches
     from app.services.broker_address_policy import address_state, partial_address_confirmed
+    from app.services.broker_recipient_names import is_missing_recipient_name
+    if any(is_missing_recipient_name(row.name) for row in rows):
+        return False
     if any(address_state(row) == 'PARTIAL' and not partial_address_confirmed(row) for row in rows):
         return False
     if confirmation_matches(rows, status):
@@ -140,6 +143,9 @@ def attest_source_broker_roster(result, independent_rows, source_sha256, *, nati
     rows = result.schedule_a_broker_rows
     for row in rows:
         row.validation_results = [v for v in row.validation_results if v.validator != VALIDATOR]
+    from app.services.broker_recipient_names import is_missing_recipient_name
+    if any(is_missing_recipient_name(row.name) for row in [*rows,*(independent_rows or [])]):
+        return note_incomplete_source_roster(result, 'The source does not establish a named broker recipient. Confirm the actual recipient; a missing-name placeholder cannot authorize replacement.')
     if (result.schedule_a_broker_roster and not result.schedule_a_broker_roster.reviewer_confirmation
             and any(d.get('payment_category') == 'ADDITIONAL_COMPENSATION'
                     for d in result.schedule_a_broker_roster.other_disclosures)):

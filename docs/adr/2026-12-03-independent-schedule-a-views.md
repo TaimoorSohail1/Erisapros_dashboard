@@ -410,3 +410,6 @@ validation retains it literally with a recipient-name review error. This is an
 exact-marker rule, not a substring filter: names such as NA Insurance LLC remain
 valid. A placeholder never authorizes assigning its payment to a current or
 guessed broker, and general Schedule C unit prices cannot fill that gap.
+Completeness checks reapply this name requirement to historical automatic
+proofs, so an old attestation cannot bypass the corrected native/provider
+validation. The check does not mutate stored names, reviewer choices or receipts.
