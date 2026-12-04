@@ -130,3 +130,19 @@ def test_competing_complete_readers_do_not_choose_one_carrier():
     with patch('app.services.schedule_a_benefit_identity._corroborated_benefit_identity',return_value=other):
         fields=corroborated_benefit_identity(content,extract_pdf_layout_text_pages(content))
     assert [(f.field_name,f.value) for f in fields]==[('1e. Persons Covered (End of Policy Year)','7')]
+
+
+@pytest.mark.parametrize('protected',['1a. Name of Insurance Company','1e. Persons Covered (End of Policy Year)'])
+def test_independent_role_recovery_preserves_one_reviewed_role_without_hiding_the_other(protected):
+    from app.models import NormalizedExtractionField,NormalizedExtractionResult
+    from app.services.schedule_a_benefit_identity import reconcile_benefit_identity
+    content=aflac()
+    name=NormalizedExtractionField(field_name='1a. Name of Insurance Company',value='Reviewed carrier' if protected.startswith('1a.') else 'PLAN YEAR 2025')
+    count=NormalizedExtractionField(field_name='1e. Persons Covered (End of Policy Year)',value='9')
+    human=name if protected.startswith('1a.') else count;human.decision='KEEP_CURRENT'
+    before=human.model_dump(mode='json');result=NormalizedExtractionResult(provider='test',fields=[name,count])
+    reconcile_benefit_identity(result,content,extract_pdf_layout_text_pages(content))
+    byname={f.field_name:f for f in result.fields}
+    assert byname[protected].model_dump(mode='json')==before
+    if protected.startswith('1a.'):assert byname[count.field_name].value=='7'
+    else:assert byname[name.field_name].value=='AFLAC'

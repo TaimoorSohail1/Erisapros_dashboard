@@ -227,10 +227,21 @@ def reconcile_benefit_identity(result,content,pages):
     raw=dict(result.raw or {});labels={f.field_name for f in recovered}
     old=[f for f in result.fields if f.field_name in labels]
     if any(sum(f.field_name==label for f in old)>1 for label in labels):return
-    previous={f.field_name:f for f in old}
-    if any(f.decision in {'EDITED','IGNORED','KEEP_CURRENT'}
+    def owned(field):
+        return (field.decision in {'EDITED','IGNORED','KEEP_CURRENT'}
             or any(v.status=='PASS' and re.search(r'client[- ]approved|the client approved',v.reason or '',re.I)
-                for v in f.validation_results) for f in old):return
+                for v in field.validation_results))
+    independent={'Independent physical primary carrier role','Schedule A covered-lives column'}
+    if (labels <= {'1a. Name of Insurance Company','1e. Persons Covered (End of Policy Year)'}
+            and all(any(e.provider in independent for e in f.evidence) for f in recovered)):
+        # These two readers prove independent scalar roles. A reviewed carrier
+        # must not hide an otherwise verified population (or the reverse).
+        protected={f.field_name for f in old if owned(f)}
+        recovered=[f for f in recovered if f.field_name not in protected]
+        if not recovered:return
+        labels={f.field_name for f in recovered};old=[f for f in old if f.field_name in labels]
+    previous={f.field_name:f for f in old}
+    if any(owned(f) for f in old):return
     for native in recovered:
         original=previous.get(native.field_name)
         if original:
