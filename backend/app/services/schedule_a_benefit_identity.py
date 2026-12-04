@@ -81,9 +81,6 @@ def _labelled_identity(pages):
 
 
 def corroborated_benefit_identity(content,pages):
-    from app.services.schedule_a_policy_count_cells import native_policy_count
-    count=native_policy_count(content,pages)
-    if count:return count
     from app.services.schedule_a_aflac_population import aflac_population
     aflac=aflac_population(content,pages)
     if aflac:return aflac
@@ -107,6 +104,11 @@ def corroborated_benefit_identity(content,pages):
     from app.services.schedule_a_role_labelled_letter import insurance_letter_identity
     letter=insurance_letter_identity(content,pages)
     if letter:return letter
+    # Established statement readers account for detailed benefit tables that
+    # can supersede a placeholder count in a generic Part I grid.
+    from app.services.schedule_a_policy_count_cells import native_policy_count
+    count=native_policy_count(content,pages)
+    if count:return count
     selected=_labelled_identity(pages)
     if selected is None:return []
     import pdfplumber

@@ -62,3 +62,15 @@ def test_combined_old_source_holds_can_be_replaced_only_after_complete_role_proo
     assert len(updates)==1 and updates[0][1].status==ExtractedFieldStatus.MATCHED
     field.status_reason+='; A separate worksheet conflict requires confirmation.'
     assert benefit_identity_updates(content,pages,[field])==[]
+
+
+def test_detailed_statement_count_precedes_generic_part_i_placeholder(monkeypatch):
+    from app.services.schedule_a_benefit_identity import corroborated_benefit_identity
+    from app.models import NormalizedExtractionField
+    detailed=[NormalizedExtractionField(field_name='1e. Persons Covered (End of Policy Year)',value='536')]
+    monkeypatch.setattr('app.services.schedule_a_aflac_population.aflac_population',lambda *args:[])
+    monkeypatch.setattr('app.services.schedule_a_nva_population.nva_population',lambda *args:detailed)
+    def reject_generic(*args):
+        pytest.fail('A generic placeholder must not replace a verified detailed statement')
+    monkeypatch.setattr('app.services.schedule_a_policy_count_cells.native_policy_count',reject_generic)
+    assert corroborated_benefit_identity(b'original',[(1,'statement')])==detailed
