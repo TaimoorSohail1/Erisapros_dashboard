@@ -357,3 +357,13 @@ Only one issuer signature image wholly bounded by the certification's By/date
 field is nonpayment content in this format. Images on the payment page, in the
 premium section, outside that signature field, multiple images and annotations
 prevent this complete native proof. The certification signer is not a broker.
+
+An otherwise fully read report with disputed printed category totals can
+recover the literal recipient rows for review, including omitted continuation
+cells. Both native reads and every physical word must still agree. This path
+does not supply a closed-roster proof to attestation, keeps an explicit total
+reconciliation error and never changes the roster to REPLACE. It also refuses
+to assign an unknown difference across category transfers. The original printed
+totals and the known allocations remain separate; reviewer choices, receipts
+and source packages stay protected. Missing provider history is not permission
+to approve the discrepancy or to retain an already disproven partial row sum.

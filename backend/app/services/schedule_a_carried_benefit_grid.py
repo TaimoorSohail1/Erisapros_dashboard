@@ -6,18 +6,18 @@ it does not become another payment or inherit another recipient's identity.
 """
 from collections import Counter
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal,InvalidOperation
 from io import BytesIO
 import re
 
-from app.models import ScheduleABrokerPaymentComponent
+from app.models import ScheduleABrokerPaymentComponent,ExtractionValidationResult
 from app.services.broker_payment_policy import apply_payment_policy
 from app.services.schedule_a_native_brokers import _row,mark_closed_roster
 from app.services.schedule_a_broker_roster import _key
 from app.services.schedule_a_compensation_addendum import _identity
 
 AMOUNT=r'-?\d[\d,]*\.\d{2}'
-SUMMARY=r'-?\d[\d,]*\.\d{1,2}'
+SUMMARY=r'-?\d+(?:[ \t]*,[ \t]*\d{3})*\.\d{1,2}'
 DECIMAL=re.compile(r'(?<![\w.,])-?\d[\d,]*\.\d+(?![\d.])')
 DATE=r'\d{1,2}/\d{1,2}/\d{4}'
 ROW=re.compile(r'^\s*(?P<contract>[A-Z0-9/-]+)\s{2,}(?P<name>.*?)\s{2,}'
@@ -30,7 +30,7 @@ def _one(pattern,text,flags=re.I|re.M):
     return found[0] if len(found)==1 else None
 
 
-def _money(value):return Decimal(value.replace(',',''))
+def _money(value):return Decimal(re.sub(r'\s+','',value).replace(',',''))
 
 
 def _policy(line):
@@ -57,6 +57,25 @@ def _coverage(text):
 
 
 def carried_benefit_rows(pages):
+    return _safe_rows(pages,False)
+
+
+def unreconciled_benefit_rows(pages):
+    rows=_safe_rows(pages,True)
+    if not any(v.validator=='broker_total_reconciliation' and v.status=='ERROR' for r in rows for v in r.validation_results):return []
+    # A disputed source with category transfers has no complete classified
+    # expected allocation. Never guess a category for the missing difference.
+    if any(_money(r.commission_total)!=_money(r.printed_commission_total)
+            or _money(r.fee_total)!=_money(r.printed_fee_total) for r in rows):return []
+    return rows
+
+
+def _safe_rows(pages,allow_mismatch):
+    try:return _read_rows(pages,allow_mismatch)
+    except (ValueError,TypeError,InvalidOperation):return []
+
+
+def _read_rows(pages,allow_mismatch):
     if len(pages)!=2 or pages[1][0]!=pages[0][0]+1:return []
     page,main=pages[0];_,financial=pages[1];combined=main+'\n'+financial
     if ('$' in combined or re.search(r'\bSchedule\s+C\b|\bAddendum\b|\bBonus\s+Amount\b|\bAdditional\s+(?:payee|compensation)',combined,re.I)
@@ -112,7 +131,8 @@ def carried_benefit_rows(pages):
             block['components'].append(ScheduleABrokerPaymentComponent(component_id=f'page-{page}-benefit-row-{number}-{key}',
                 source_label=label,amount=value,source_page=page,source_text=quote))
         block['quotes'].append(quote)
-    if any(sum((b['raw'][i] for b in blocks),Decimal(0))!=_money(summaries[i]) for i in (0,1)):return []
+    mismatch=any(sum((b['raw'][i] for b in blocks),Decimal(0))!=_money(summaries[i]) for i in (0,1))
+    if mismatch and not allow_mismatch:return []
     detail_start=_one(r'\b8\.\s*Contract\s+number',financial);detail_end=_one(r'\b10\.\s*Nonexperience-rated\s+contracts\s*:',financial)
     if detail_start is None or detail_end is None or detail_start.end()>=detail_end.start():return []
     detail=financial[detail_start.end():detail_end.start()];premium=[]
@@ -128,7 +148,8 @@ def carried_benefit_rows(pages):
     if not re.search(r'Premiums\s+due\s+and\s+unpaid\s+at\s+end\s+of\s+the\s+plan\s+year\s+on\s+Contract\s+Number\s+'+re.escape(policy[1])+r'\b',financial,re.I):return []
     if not re.search(r'CERTIFICATION\s*:',financial,re.I) or not _one(r'^\s*PART\s+III\s*$',financial):return []
     expected.extend([*premium,total[1]])
-    if Counter(map(_money,DECIMAL.findall(combined)))!=Counter(map(_money,expected)):return []
+    monetary_text=re.sub(r'(?<=\d)[ \t]*,[ \t]*(?=\d{3}(?:[,.]))',',',combined)
+    if Counter(map(_money,DECIMAL.findall(monetary_text)))!=Counter(map(_money,expected)):return []
     rows=[]
     for b in blocks:
         row=_row(b['name'],b['address'],format(b['raw'][0],'.2f'),format(b['raw'][1],'.2f'),page,
@@ -138,25 +159,43 @@ def carried_benefit_rows(pages):
         row.payment_components=b['components'];rows.append(row)
     rows=apply_payment_policy(rows)
     if any(v.status=='ERROR' for r in rows for v in r.validation_results):return []
+    if mismatch:
+        for row in rows:
+            row.decision='REVIEW_REQUIRED'
+            row.validation_results.append(ExtractionValidationResult(validator='broker_total_reconciliation',status='ERROR',
+                normalized_value='source_totals:'+':'.join(format(_money(v),'.2f') for v in summaries),
+                reason='Printed source category totals do not equal all recipient payment cells. No missing allocation was inferred.'))
+        return rows
     return mark_closed_roster(rows,'Every continuation payment retains its literal recipient. Printed commission/fee columns reconcile before purpose-labelled compensation is classified; complete premium detail and all monetary cells are accounted for.')
 
 
 def corroborated_carried_benefit_grid(content,pages,coverage):
-    rows=carried_benefit_rows(pages)
+    return _corroborated_rows(content,pages,coverage,carried_benefit_rows)
+
+
+def corroborated_unreconciled_benefit_grid(content,pages,coverage):
+    # The word agreement verifies literal row recovery, not a complete roster.
+    # Its temporary word proof is deliberately never exposed to attestation.
+    rows,word_agreement=_corroborated_rows(content,pages,coverage,unreconciled_benefit_rows)
+    return rows if word_agreement is not None else []
+
+
+def _corroborated_rows(content,pages,coverage,reader):
+    rows=reader(pages)
     if not rows:return [],None
     import pdfplumber
     from app.services.schedule_a_pdf_source import source_page
     with pdfplumber.open(BytesIO(content)) as document:
         image_roles=_certification_images(document)
         if image_roles is None:return [],None
-        independent=carried_benefit_rows([(i+1,source_page(page).extract_text(layout=True,x_density=2,y_density=3) or '') for i,page in enumerate(document.pages)])
+        independent=reader([(i+1,source_page(page).extract_text(layout=True,x_density=2,y_density=3) or '') for i,page in enumerate(document.pages)])
     signature=lambda values:[(_key(r),r.organization_code,r.printed_commission_total,r.printed_fee_total,
         [(p.component_id,p.source_label,p.amount) for p in r.payment_components]) for r in values]
     if signature(rows)!=signature(independent):return [],None
     from app.services.schedule_a_closed_source import _corroborate_numbered_words
     covered={**coverage}
     if image_roles:covered['non_payment_images']=image_roles
-    rows,proof=_corroborate_numbered_words(content,rows,covered,reader=carried_benefit_rows)
+    rows,proof=_corroborate_numbered_words(content,rows,covered,reader=reader)
     if proof is not None:coverage.update(covered)
     return rows,proof
 

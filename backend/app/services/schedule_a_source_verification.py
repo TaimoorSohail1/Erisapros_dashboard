@@ -190,6 +190,7 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
                 saved=await repo.save_source_verification(filing,[],{'schedule_a_broker_rows':scoped,'schedule_a_broker_roster':scoped_result.schedule_a_broker_roster})
                 return (saved or filing),fields
         coverage, native_proof, independent, unbound_payment_mismatch = {}, None, None, False
+        carried_disputed = None
         period_updates = []
         if ((needs_roster or period_fields or kaiser_fields) and not any(text.strip() for _, text in pages)
                 and not any(v.validator.startswith('reviewer_') and v.status == 'PASS'
@@ -249,6 +250,10 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
                 independent = await asyncio.to_thread(extract_schedule_a_broker_rows_from_document, content, document['file_name'], page_coverage=coverage)
                 closed_rows, native_proof = await asyncio.to_thread(closed_native_roster, content, pages, coverage)
             if native_proof is None:
+                from app.services.schedule_a_carried_benefit_grid import corroborated_unreconciled_benefit_grid
+                carried_disputed = await asyncio.to_thread(corroborated_unreconciled_benefit_grid,content,pages,coverage)
+                if carried_disputed:
+                    independent=carried_disputed
                 from app.services.schedule_a_native_brokers import printed_payment_totals
                 if printed_payment_totals(independent) is None:
                     return filing, fields
@@ -296,6 +301,14 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
                 closed_rows, native_proof = await asyncio.to_thread(closed_native_roster, content, pages, coverage)
                 if native_proof is not None:
                     independent = closed_rows
+            if native_proof is None:
+                from app.services.schedule_a_carried_benefit_grid import corroborated_unreconciled_benefit_grid
+                if carried_disputed is None:
+                    carried_disputed = await asyncio.to_thread(corroborated_unreconciled_benefit_grid,content,pages,coverage)
+                if carried_disputed:
+                    independent=carried_disputed
+                    unbound_payment_mismatch=True
+                    result.raw['carried_benefit_source_total_discrepancy']=True
             result.raw['independent_source_page_coverage'] = coverage
             from app.services.schedule_a_broker_roster import separate_service_provider_disclosures
             separate_service_provider_disclosures(result, pages)

@@ -170,3 +170,67 @@ def test_source_hash_receipt_human_fields_and_repeated_category_totals_are_prese
         assert Decimal(again[0].value)==10 and again[1].model_dump(mode='json')==protected
         assert (await repo.get_ftwilliams_review(filing.id)).model_dump(mode='json')==archived
     asyncio.run(run())
+
+
+def test_unreconciled_source_rows_can_be_read_without_certifying_a_complete_roster():
+    from test_schedule_a_source_groups import pdf_bytes
+    from app.services.extractor import extract_pdf_layout_text_pages,_broker_page_coverage
+    from app.services.schedule_a_carried_benefit_grid import unreconciled_benefit_rows,corroborated_unreconciled_benefit_grid
+    from app.services.schedule_a_closed_source import closed_native_roster
+    from app.services.schedule_a_native_brokers import CLOSED_ROSTER
+    text=MAIN.replace('Supp Compensation','Writing Agent').replace('paid: 150.00','paid: 151.00')
+    content=pdf_bytes([text,FINANCIAL]);pages=extract_pdf_layout_text_pages(content);coverage={'page_count':2,'pages':_broker_page_coverage(pages)}
+    rows=corroborated_unreconciled_benefit_grid(content,pages,coverage)
+    assert [(r.commission_total,r.fee_total) for r in rows]==[('100.00','0.00'),('50.00','0.00')]
+    assert not any(v.validator==CLOSED_ROSTER for r in rows for v in r.validation_results)
+    assert all(any(v.validator=='broker_total_reconciliation' and v.status=='ERROR' for v in r.validation_results) for r in rows)
+    assert closed_native_roster(content,pages,coverage)[1] is None
+    # A missing source amount cannot be assigned a category by subtracting
+    # known category transfers from a disputed summary.
+    assert unreconciled_benefit_rows([(1,MAIN.replace('paid: 150.00','paid: 151.00')),(2,FINANCIAL)])==[]
+
+
+def test_independent_equal_recipient_totals_do_not_hide_different_physical_cells():
+    import re
+    from unittest.mock import patch
+    from test_schedule_a_source_groups import pdf_bytes
+    from app.services.extractor import extract_pdf_layout_text_pages,_broker_page_coverage
+    from app.services.schedule_a_carried_benefit_grid import corroborated_carried_benefit_grid
+    from app.services.schedule_a_pdf_source import source_page
+    text=MAIN.replace('CI                           90.00  0.00   Writing Agent       3',
+        'CI                           30.00  0.00   Writing Agent       3\nACC                          60.00  0.00   Writing Agent       3')
+    content=pdf_bytes([text,FINANCIAL]);pages=extract_pdf_layout_text_pages(content);coverage={'page_count':2,'pages':_broker_page_coverage(pages)}
+    class CompetingRead:
+        def __init__(self,page):self.page=source_page(page)
+        def extract_text(self,**kwargs):
+            value=self.page.extract_text(**kwargs)
+            value=re.sub(r'30\.00(\s+0\.00\s+Writing Agent)',r'40.00\1',value)
+            return re.sub(r'60\.00(\s+0\.00\s+Writing Agent)',r'50.00\1',value)
+    assert carried_benefit_rows(pages)
+    with patch('app.services.schedule_a_pdf_source.source_page',side_effect=CompetingRead):
+        assert corroborated_carried_benefit_grid(content,pages,coverage)==([],None)
+
+
+def test_stored_unreconciled_rows_recover_omitted_cells_but_never_approve_or_send():
+    import asyncio,hashlib
+    from unittest.mock import patch
+    from test_schedule_a_source_groups import pdf_bytes
+    from app.models import Filing,ScheduleABrokerRow,FTWilliamsReview
+    from app.repositories import MemoryRepository
+    from app.services.schedule_a_source_verification import verify_stored_schedule_a_source
+    async def run():
+        text=MAIN.replace('Supp Compensation','Writing Agent').replace('paid: 150.00','paid: 151.00')
+        content=pdf_bytes([text,FINANCIAL]);repo=MemoryRepository()
+        filing=await repo.create_filing(Filing(file_name='source.pdf',content_type='application/pdf',file_size=len(content),s3_key='original',
+            schedule_a_broker_rows=[ScheduleABrokerRow(name='First Broker LLC',commission_total='80',fee_total='0')],
+            package_documents=[{'document_type':'SCHEDULE_A','file_name':'source.pdf','s3_key':'original','source_sha256':hashlib.sha256(content).hexdigest()}]))
+        review=await repo.upsert_ftwilliams_review(FTWilliamsReview(filing_id=filing.id,update_attempted_count=2,update_confirmed_count=2));before=review.model_dump(mode='json')
+        with patch('app.services.storage.StorageService.load_pdf',return_value=content):
+            saved,_=await verify_stored_schedule_a_source(repo,filing,[])
+        assert saved.schedule_a_broker_roster.mode=='PRESERVE'
+        assert not saved.schedule_a_broker_roster.reviewer_confirmation
+        assert [(r.commission_total,r.fee_total) for r in saved.schedule_a_broker_rows]==[('100.00','0.00'),('50.00','0.00')]
+        assert all(any(v.validator=='broker_total_reconciliation' and v.status=='ERROR' for v in r.validation_results) for r in saved.schedule_a_broker_rows)
+        assert saved.package_documents==filing.package_documents
+        assert (await repo.get_ftwilliams_review(filing.id)).model_dump(mode='json')==before
+    asyncio.run(run())
