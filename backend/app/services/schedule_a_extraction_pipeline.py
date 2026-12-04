@@ -1058,8 +1058,10 @@ def _validate_broker_rows(
                 )
             )
         normalized_name = re.sub(r"\s+", " ", broker_name).strip(" .:-").lower()
+        from app.services.broker_recipient_names import is_missing_recipient_name
+        missing_recipient=is_missing_recipient_name(broker_name)
         name_is_noise = (
-            normalized_name in _BROKER_NOISE_NAMES
+            missing_recipient or normalized_name in _BROKER_NOISE_NAMES
             or bool(re.fullmatch(r"\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?", normalized_name))
             or normalized_name.startswith(("amount of ", "total ", "policy year", "contract year"))
         )
@@ -1067,7 +1069,8 @@ def _validate_broker_rows(
             ExtractionValidationResult(
                 validator="broker_name_semantics",
                 status="ERROR" if name_is_noise else "PASS",
-                reason="Broker name looks like a date, month, heading, or table label." if name_is_noise else "Broker name is semantically plausible.",
+                reason=("Source supplies a missing-name placeholder instead of a named payment recipient. Confirm the actual recipient; no broker was inferred."
+                    if missing_recipient else "Broker name looks like a date, month, heading, or table label." if name_is_noise else "Broker name is semantically plausible."),
             )
         )
         commission_source = str(row.commission_source_text or "").lower()

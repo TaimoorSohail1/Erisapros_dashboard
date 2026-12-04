@@ -55,6 +55,7 @@ def source(problem=None):
     if problem=='duplicate_cell':second.insert(2,['','Vision','4','200.00','20.00','3 Service\nFee\n4*Bonus',ORG2])
     if problem=='wrong_total':second[-1][4]='31.00'
     if problem=='unowned':first[1][0]=''
+    if problem=='placeholder_name':first[1][0]=first[1][0].replace('First Broker LLC','N/A')
     if problem=='mixed_id':first[2][-1]=ORG2
     if problem=='different_code':first[2][-1]=ORG1.replace('3 - Ins','4 - Ins')
     if problem=='unknown_fee':first[1][5]='Unclassified\n11.00'
@@ -101,7 +102,7 @@ def test_stored_ruled_benefit_rows_recover_commission_columns_and_explicit_codes
     asyncio.run(run())
 
 @pytest.mark.parametrize('problem',['duplicate_cell','wrong_total','unowned','mixed_id','different_code','unknown_fee','extra_fee',
-    'unknown_continuation','missing_totals','other_premium','unallocated_money','unallocated_integer','additional_integer','unknown_section'])
+    'unknown_continuation','missing_totals','other_premium','unallocated_money','unallocated_integer','additional_integer','unknown_section','placeholder_name'])
 def test_ambiguous_continuations_and_unreconciled_cells_do_not_close(problem):
     from app.services.extractor import extract_pdf_layout_text_pages,_broker_page_coverage
     from app.services.schedule_a_payee_benefit_tables import corroborated_payee_benefit_tables

@@ -402,3 +402,11 @@ closure. The explicitly labelled Addr1 and CSZ values remain literal; the
 existing optional-address policy governs them without inventing a street or
 adding a new street-number requirement. Human choices and existing receipts
 remain protected by the common stored-source transaction.
+
+An explicit missing-name marker such as N/A, None, Unknown or Not Applicable
+cannot establish a named payment recipient, even when every amount reconciles.
+Shared native readers reject that marker as an entity and provider-row
+validation retains it literally with a recipient-name review error. This is an
+exact-marker rule, not a substring filter: names such as NA Insurance LLC remain
+valid. A placeholder never authorizes assigning its payment to a current or
+guessed broker, and general Schedule C unit prices cannot fill that gap.

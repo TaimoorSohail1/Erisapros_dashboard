@@ -2538,9 +2538,10 @@ def is_probable_carrier_name(value: Any) -> bool:
 
 
 def is_probable_person_or_entity_name(value: Any) -> bool:
+    from app.services.broker_recipient_names import is_missing_recipient_name
     clean = clean_extracted_value(str(value or ""))
     lower = clean.lower()
-    if not clean or is_obvious_template_placeholder(clean) or looks_like_numeric_or_code(clean):
+    if is_missing_recipient_name(clean) or is_obvious_template_placeholder(clean) or looks_like_numeric_or_code(clean):
         return False
     if re.fullmatch(
         r"(?:\(?[a-z][.)]\s*)?contract(?:\s+or\s+identification)?\s+(?:number|no\.?)\s*:?",
