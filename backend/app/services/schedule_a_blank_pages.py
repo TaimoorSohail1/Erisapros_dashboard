@@ -3,6 +3,15 @@ from io import BytesIO
 import hashlib
 
 
+def physically_blank_page(page, geometry):
+    """An empty text result alone cannot prove a page has no source marks."""
+    stream=page.get_contents()
+    drawing={b'Tj',b'TJ',b"'",b'"',b'Do',b'S',b's',b'f',b'F',b'f*',b'B',b'B*',b'b',b'b*',b'sh',b'BI',b'INLINE IMAGE'}
+    return not (page.get('/Annots') or (stream and any(op in drawing for _,op in stream.operations))
+        or any(str(c.get('text') or '').strip() for c in geometry.chars)
+        or geometry.images or geometry.rects or geometry.lines or geometry.curves)
+
+
 def attest_blank_pages(content,pages,coverage):
     if coverage.get('source_sha256')!=hashlib.sha256(content).hexdigest():return
     text_by_page=dict(pages)
@@ -19,12 +28,6 @@ def attest_blank_pages(content,pages,coverage):
             index=item['page']-1
             if index<0 or index>=len(native.pages):continue
             page=native.pages[index];geometry=physical.pages[index]
-            stream=page.get_contents()
-            # Drawn text/images/paths, annotations and shadings are not blank
-            # merely because a text reader failed to return their content.
-            drawing={b'Tj',b'TJ',b"'",b'"',b'Do',b'S',b's',b'f',b'F',b'f*',b'B',b'B*',b'b',b'b*',b'sh',b'BI',b'INLINE IMAGE'}
-            if page.get('/Annots') or (stream and any(op in drawing for _,op in stream.operations)):continue
-            if (any(str(c.get('text') or '').strip() for c in geometry.chars)
-                    or geometry.images or geometry.rects or geometry.curves):continue
+            if not physically_blank_page(page,geometry):continue
             item['readable']=True
             item['blank_page_verification']='Both native PDF operators and independent page geometry contain no source marks.'

@@ -65,7 +65,7 @@ def _one(pattern, text):
 def _prefix(text):
     title = _one(r'INSURANCE INFORMATION', text)
     brand = text[:title.start()]
-    if len(brand) > 80 or not re.search(r'KAISER PERMANENTE', brand, re.I):
+    if len(brand) > 80 or (brand and not re.search(r'KAISER PERMANENTE', brand, re.I)):
         raise ValueError('Unknown statement branding')
     decoration = re.sub(r'KAISER PERMANENTE', '', brand, flags=re.I)
     # Three isolated logo glyphs can OCR as e/S/Z. Source captions and data
@@ -120,6 +120,8 @@ def _suffix(text):
 
 
 def _decode(pages):
+    from app.services.schedule_a_kaiser_cover import statement_pages,validate_cover,MONTH
+    pages,nonpayment,cover=statement_pages(pages)
     text, spans = '', []
     for page, body in pages:
         body = '\n'.join(_flat(line) for line in body.splitlines() if line.strip())
@@ -127,17 +129,21 @@ def _decode(pages):
         text += body + '\n'
         spans.append((page, start, len(text)))
     headings = list(HEADER.finditer(text))
-    if [m[1] for m in headings] != [str(n) for n in range(1, 8)]:
+    if [m[1] for m in headings] != [str(n) for n in range(1,8)]:
         raise ValueError('Incomplete recipient slot inventory')
     metadata = _prefix(_flat(text[:headings[0].start()]))
     endings = list(re.finditer(CARRIER + r' is not offering you an investment or annuity contract\.|Part [Il1|]{2}: Investment and Annuity Contract Information', text, re.I))
     if len(endings) != 2 or headings[-1].end() > endings[0].start():
         raise ValueError('Unclosed payment section')
     payment_end = endings[0].start()
+    if cover is not None:
+        metadata['certification_date']=_one(MONTH,text[payment_end:])[0]
+        validate_cover(cover,metadata)
+    if nonpayment:metadata['nonpayment_pages']=nonpayment
     expected = [_value(metadata['commission']), _value(metadata['fees']), _suffix(text[payment_end:])]
     rows, cells = [], []
     for index, heading in enumerate(headings):
-        end = headings[index + 1].start() if index < 6 else payment_end
+        end = headings[index + 1].start() if index < len(headings)-1 else payment_end
         block = text[heading.end():end]
         start = _one(r'Amount of sales and base commissions paid to', block)
         identity = [line.strip() for line in block[:start.start()].splitlines() if line.strip()]
@@ -179,7 +185,7 @@ def _decode(pages):
         raise ValueError('Unreconciled physical monetary cells')
     mark_section_totals(rows, metadata['commission'], metadata['fees'], [SourceEvidence(
         provider='Complete Kaiser printed category totals', page=pages[0][0], source_text=text[:headings[0].start()])])
-    mark_closed_roster(rows, 'All seven recipient slots, every payment and bonus-detail cell, printed totals, premium and later certification are accounted for. Bonus detail is included in the fee cell, not added again.')
+    mark_closed_roster(rows, 'All numbered recipient slots, every payment and bonus-detail cell, printed totals, premium and later certification are accounted for. Bonus detail is included in the fee cell, not added again.')
     return metadata, rows, cells, len(expected)
 
 
@@ -194,14 +200,18 @@ def corroborated_kaiser_statement(content, source_reads=None):
     count = len(pdf.pages)
     if not 1 <= count <= 20:
         return None
+    native_images=[]
     if any((page.extract_text() or '').strip() for page in pdf.pages):
         import pdfplumber
         from app.services.schedule_a_pdf_source import source_page
         with pdfplumber.open(BytesIO(content)) as document:
-            if any(page.images for page in document.pages):
-                return None  # Native text cannot establish unread image contents.
+            from app.services.schedule_a_kaiser_cover import native_nonpayment_images
+            native_images=native_nonpayment_images(document)
+            if native_images is None:return None
             independent = [(i + 1, source_page(p).extract_text(layout=True, x_density=2, y_density=3) or '') for i, p in enumerate(document.pages)]
         packets = [extract_pdf_layout_text_pages(content), independent]
+        from app.services.schedule_a_closed_source import native_source_words_agree
+        if not native_source_words_agree(content,count):return None
         modes = ['pypdf', 'pdfplumber']
     else:
         packets = []
@@ -235,6 +245,8 @@ def corroborated_kaiser_statement(content, source_reads=None):
         'source_read_modes': modes, 'source_contract': metadata['contract'], 'source_carrier_ein': metadata['ein'],
         'source_policy_period': metadata['dates'], 'source_period_label': metadata['period'],
         'recipient_cells': cells, 'physical_money_cells': inventory, 'source_layout': 'Kaiser seven-slot statement'}
+    if metadata.get('nonpayment_pages'):coverage['nonpayment_pages']=metadata['nonpayment_pages']
+    if native_images:coverage['non_payment_images']=native_images
     coverage_hash = hashlib.sha256(json.dumps(coverage, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     return packet, rows, coverage, ClosedSourceProof(digest, _fingerprint(rows), coverage_hash)
 

@@ -57,6 +57,9 @@ def closed_native_roster(content, pages, coverage):
     attest_blank_pages(content,pages,coverage)
     if not coverage.get('pages') or not all(p.get('readable') for p in coverage['pages']):
         return [], None
+    from app.services.schedule_a_role_labelled_letter import corroborated_insurance_letter
+    letter=corroborated_insurance_letter(content,pages,coverage)
+    if letter is not None:return letter[1],letter[3]
     from app.services.schedule_a_guardian_tables import corroborated_guardian_tables
     recipients,proof=corroborated_guardian_tables(content,pages,coverage)
     if proof is not None:
@@ -276,6 +279,7 @@ def native_source_words_agree(content,page_count):
     import pypdfium2 as pdfium
     from app.services.schedule_a_pdf_source import source_page
     normalize=lambda text:re.sub(r'\s+','',str(text or '')).casefold()
+    native=None;saw_words=False
     try:
         with _PDFIUM_LOCK,pdfplumber.open(BytesIO(content)) as geometry:
             document = pdfium.PdfDocument(content)
@@ -289,10 +293,19 @@ def native_source_words_agree(content,page_count):
                         height = page.get_height()
                         words = source_page(physical).extract_words(x_tolerance=1, y_tolerance=2)
                         if not words:
-                            return False
+                            from pypdf import PdfReader
+                            from app.services.schedule_a_blank_pages import physically_blank_page
+                            if native is None:native=PdfReader(BytesIO(content))
+                            if not physically_blank_page(native.pages[index],physical):return False
+                            continue
+                        saw_words=True
                         for word in words:
-                            independent = textpage.get_text_bounded(word['x0'] - .1, height - word['bottom'] - .1,
-                                word['x1'] + .1, height - word['top'] + .1)
+                            # Embedded-font line boxes can touch. Expanding the
+                            # vertical box reads fragments from the next line;
+                            # compare the same word inside its own line band.
+                            inset=min(.1,(word['bottom']-word['top'])/4)
+                            independent = textpage.get_text_bounded(word['x0'] - .1, height - word['bottom'] + inset,
+                                word['x1'] + .1, height - word['top'] - inset)
                             if normalize(independent) != normalize(word['text']):
                                 return False
                     finally:
@@ -302,4 +315,4 @@ def native_source_words_agree(content,page_count):
                 document.close()
     except Exception:
         return False
-    return True
+    return saw_words

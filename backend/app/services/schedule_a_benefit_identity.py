@@ -60,6 +60,9 @@ def _labelled_identity(pages):
 
 
 def corroborated_benefit_identity(content,pages):
+    from app.services.schedule_a_role_labelled_letter import insurance_letter_identity
+    letter=insurance_letter_identity(content,pages)
+    if letter:return letter
     selected=_labelled_identity(pages)
     if selected is None:return []
     import pdfplumber
@@ -85,7 +88,7 @@ def benefit_identity_candidate(field):
         and ((field.status==ExtractedFieldStatus.MISSING and not field.value.strip())
             or (field.status==ExtractedFieldStatus.LOW_CONFIDENCE and (
                 field.status_reason==LEGACY_REASON
-                or any(v.status=='ERROR' and v.validator in {'candidate_conflict','source_value_conflict'} for v in field.validation_results)))))
+                or any(v.status=='ERROR' and v.validator in {'candidate_conflict','source_value_conflict','contract_identifier'} for v in field.validation_results)))))
 
 
 def _checks(native):

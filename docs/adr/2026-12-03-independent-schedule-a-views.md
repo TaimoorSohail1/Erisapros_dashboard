@@ -413,3 +413,31 @@ guessed broker, and general Schedule C unit prices cannot fill that gap.
 Completeness checks reapply this name requirement to historical automatic
 proofs, so an old attestation cannot bypass the corrected native/provider
 validation. The check does not mutate stored names, reviewer choices or receipts.
+
+A complete role-labelled insurance letter can distinguish an administrator's
+EIN from the explicitly labelled insurer EIN. Its literal subgroup contract
+list remains one source identifier; accepting commas does not choose or create
+an FTW destination. Both full native reads and each physical word must agree.
+Every commission cell remains with its named recipient, including equal amounts
+paid to different recipients. A dash beside a percentage does not negate the
+separately printed positive money cell. Percentage amounts, covered-population
+components and policy dates must reconcile. The common source transaction can
+derive category sums without claiming a separate aggregate was printed.
+
+Blank-page verification is shared by page coverage and native word comparison:
+both PDF drawing operators and independent geometry must contain no source
+marks. An empty text result from a drawn or scanned page is insufficient. Word
+comparison uses the inside of each original line band; expanding vertically can
+read glyph fragments from adjacent tightly spaced lines. Disagreeing words still
+fail verification; no expected-value fallback or fuzzy match is used.
+
+Native Kaiser packets can include the issuer's cover and explicit blank-page
+notices. Only known public cover boilerplate is excluded, with its variable
+sponsor, reporting period and issue date bound to the statement. The template
+hash is not a client or document fingerprint. Unknown cover words or payments
+prevent closure. All seven numbered recipient slots, all 31 monetary cells,
+printed category totals, premium and certification remain required. Unused
+None/zero slots are excluded only after the actual named paid recipients and
+the complete source inventory corroborate. One image strictly between the
+completed certification and its named signer is classified as an issuer
+signature; payment images, misplaced images and annotations prevent closure.

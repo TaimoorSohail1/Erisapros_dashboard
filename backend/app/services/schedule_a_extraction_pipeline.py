@@ -776,9 +776,9 @@ def _validate_naic(value: str) -> ExtractionValidationResult:
 def _validate_contract(value: str) -> ExtractionValidationResult:
     clean = re.sub(r"\s+", " ", value).strip()
     looks_like_date = bool(re.fullmatch(r"\d{1,2}[/-]\d{1,2}[/-]\d{2,4}", clean))
-    valid = bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ./_-]{1,79}", clean)) and not looks_like_date
+    valid = bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ,./_-]{1,79}", clean)) and not looks_like_date
     placeholder = clean.casefold().rstrip("#:. ")
-    valid = valid and placeholder not in {
+    placeholders = {
         "contract",
         "contract number",
         "contract/policy number",
@@ -795,6 +795,12 @@ def _validate_contract(value: str) -> ExtractionValidationResult:
         "na",
         "multiple",
     }
+    valid = valid and placeholder not in placeholders
+    if ',' in clean:
+        parts=[part.strip() for part in clean.split(',')]
+        valid=valid and all(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9 ./_-]*',part)
+            and part.casefold().rstrip('#:. ') not in placeholders
+            and not re.fullmatch(r'\d{1,2}[/-]\d{1,2}[/-]\d{2,4}',part) for part in parts)
     return _result("contract_identifier", valid, "Valid contract identifier." if valid else "Value is a heading, date, or invalid contract identifier.", clean)
 
 

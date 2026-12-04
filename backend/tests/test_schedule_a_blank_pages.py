@@ -32,3 +32,22 @@ def test_graphics_unknown_hash_and_conflicting_ocr_cannot_be_treated_as_blank():
     content=pdf();proof=coverage(content);proof['source_sha256']='0'*64
     attest_blank_pages(content,[(1,'')],proof)
     assert not proof['pages'][0]['readable']
+
+
+def test_word_comparison_accepts_a_proven_empty_continuation_page():
+    from test_schedule_a_source_groups import pdf_bytes
+    from app.services.schedule_a_closed_source import native_source_words_agree
+    assert native_source_words_agree(pdf_bytes(['Explicit source words', '']), 2)
+    assert not native_source_words_agree(pdf_bytes(['', '']), 2)
+
+
+def test_word_comparison_does_not_skip_a_page_with_unread_drawn_content():
+    from pypdf import PdfReader
+    from test_schedule_a_source_groups import pdf_bytes
+    from app.services.schedule_a_closed_source import native_source_words_agree
+    reader=PdfReader(BytesIO(pdf_bytes(['Explicit source words', ''])))
+    writer=PdfWriter();writer.append(reader)
+    stream=DecodedStreamObject();stream.set_data(b'20 20 100 100 re f')
+    writer.pages[1][NameObject('/Contents')]=writer._add_object(stream)
+    out=BytesIO();writer.write(out)
+    assert not native_source_words_agree(out.getvalue(), 2)
