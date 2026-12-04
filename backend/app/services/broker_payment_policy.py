@@ -20,7 +20,7 @@ def payment_category(label):
     if re.fullmatch(r'non[- ]commissions?(?:\s+compensation)?',text):
         return 'FEE'
     commission = bool(re.search(r'\bcommissions?\b', text))
-    fee = bool(re.search(r'\b(?:fees?|bonuses?|bonus|administrative|reimbursements?|additional\s+compensation|contingent\s+compensation|supplemental\s+compensation|(?:ga|general\s+agent)\s+overrides?)\b', text))
+    fee = bool(re.search(r'\b(?:fees?|bonuses?|bonus|administrative|reimbursements?|additional\s+compensation|contingent\s+compensation|supp(?:lemental)?\.?\s+compensation|(?:ga|general\s+agent)\s+overrides?)\b', text))
     if commission and fee:
         return None
     if commission:

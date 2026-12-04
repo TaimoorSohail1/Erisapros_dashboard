@@ -336,3 +336,24 @@ counting summary cells twice. Address fragments cannot substitute for an unnamed
 payee. Revisions, fields, unread form images, unexplained money, competing forms
 and changed source hashes prevent closure. Native Word references describe one
 logical body with distinct sections rather than asserting rendered pagination.
+
+A complete two-page insurance-information report can carry one literal payee
+across multiple benefit rows with blank name cells. A named row starts a new
+recipient; an unnamed first row, unknown purpose, incomplete address, different
+organization code, competing policy/period or extra payment prevents closure.
+Both original native reads must agree on every physical component as well as
+the recipient totals. PDFium independently verifies all physical source words.
+
+Printed commission/fee columns reconcile before outbound classification.
+`Supp Compensation` is an explicit abbreviation for supplemental compensation
+and maps to Fees under the existing client rule. Its original column, amount,
+recipient and distinct cell remain retained; the classified totals are derived
+sums and are not represented as printed source totals. Complete gross-premium
+detail must separately reconcile to the printed premium total, and all monetary
+cells across both pages must be consumed. A printed total mismatch stays held;
+missing payments are never manufactured to balance it.
+
+Only one issuer signature image wholly bounded by the certification's By/date
+field is nonpayment content in this format. Images on the payment page, in the
+premium section, outside that signature field, multiple images and annotations
+prevent this complete native proof. The certification signer is not a broker.

@@ -69,6 +69,10 @@ def closed_native_roster(content, pages, coverage):
     recipients,proof=corroborated_recipient_contract_tables(content,pages,coverage)
     if proof is not None:
         return recipients,proof
+    from app.services.schedule_a_carried_benefit_grid import corroborated_carried_benefit_grid
+    recipients,proof=corroborated_carried_benefit_grid(content,pages,coverage)
+    if proof is not None:
+        return recipients,proof
     from app.services.schedule_a_compact_recipient_grid import corroborated_compact_grid
     recipients,proof=corroborated_compact_grid(content,pages,coverage)
     if proof is not None:
