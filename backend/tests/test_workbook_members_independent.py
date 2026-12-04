@@ -42,6 +42,19 @@ def test_member_role_recovers_without_manufacturing_complete_broker_proof():
     assert len(updated)==1 and updated[0][1].value=='306' and updated[0][1].status==ExtractedFieldStatus.MATCHED
 
 
+def test_unrelated_excel_float_serialization_does_not_block_literal_member_cells():
+    from zipfile import ZipFile,ZIP_DEFLATED
+    original=workbook();output=BytesIO()
+    with ZipFile(BytesIO(original)) as source,ZipFile(output,'w',ZIP_DEFLATED) as target:
+        for name in source.namelist():
+            data=source.read(name)
+            if name=='xl/worksheets/sheet1.xml':
+                data=data.replace(b'<v>13256.5</v>',b'<v>147462.54999999999</v>')
+            target.writestr(name,data)
+    # Only the literal integer population is recovered; payments remain held.
+    assert labelled_member_total(output.getvalue(),fields())[:2]==(1,'306')
+
+
 @pytest.mark.parametrize('problem',['wrong_policy','multiple_policies','unreadable_members','negative_members','fractional_members','subscriber_exceeds_members','formula_members','missing_subscriber_label','missing_title','another_member_row','another_policy_sheet'])
 def test_ambiguous_policy_or_population_roles_remain_held(problem):
     assert labelled_member_total(workbook(problem),fields()) is None

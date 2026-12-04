@@ -2,6 +2,7 @@
 from decimal import Decimal, InvalidOperation
 from io import BytesIO
 from pathlib import PurePosixPath
+import math
 import re
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
@@ -48,7 +49,11 @@ def labelled_member_total(content,fields):
                 other=xml_cells[coordinate]
                 if isinstance(value,bool):return None
                 if isinstance(value,(int,float,Decimal)):
-                    if Decimal(str(value))!=Decimal(other):return None
+                    # Excel stores floating numeric cells as decimal text, while
+                    # openpyxl uses its IEEE-754 value. Compare the same numeric
+                    # representation; never round or rewrite a source amount.
+                    if Decimal(str(value))!=Decimal(other) and not (
+                            isinstance(value,float) and math.isfinite(value) and value==float(other)):return None
                 elif str(value)!=other:return None
             labels={}
             for row in sheet:
