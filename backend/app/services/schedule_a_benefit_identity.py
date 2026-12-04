@@ -13,6 +13,8 @@ LABELS={
     'schedule_a_part_i_1b_insurance_carrier_ein':'1b. Insurance Carrier EIN',
     'schedule_a_part_i_1c_naic_code':'1c. NAIC Code',
     'schedule_a_part_i_1d_contract_policy_number':'1d. Contract/Policy Number',
+    'schedule_a_part_i_1f_policy_year_beginning_date':'1f. Policy Year Beginning Date',
+    'schedule_a_part_i_1g_policy_year_ending_date':'1g. Policy Year Ending Date',
 }
 LEGACY_REASON='Extraction requires review; automatic proposal withheld. Multiple source candidates disagree for this field.'
 REPLACED={'candidate_conflict','source_evidence','source_value_conflict',
@@ -60,6 +62,14 @@ def _labelled_identity(pages):
 
 
 def corroborated_benefit_identity(content,pages):
+    from app.services.schedule_a_sunlife_period import sunlife_policy_period
+    period=sunlife_policy_period(content,pages)
+    if period:return period
+    packet=re.sub(r'\s+',' ', ' '.join(text for _,text in pages))
+    if re.search(r'Hartford',packet,re.I) and re.search(r'Annual Statement of Premiums and Producer Compensation',packet,re.I):
+        from app.services.schedule_a_hartford_policy_cells import read_hartford_policy_cells
+        optical=read_hartford_policy_cells(content)
+        if optical:return optical
     from app.services.schedule_a_annual_report import annual_report_identity
     annual=annual_report_identity(content,pages)
     if annual:return annual
@@ -104,7 +114,12 @@ def _checks(native):
 def benefit_identity_updates(content,pages,fields):
     candidates=[f for f in fields if benefit_identity_candidate(f)]
     if not candidates:return []
-    recovered={f.field_name:f for f in corroborated_benefit_identity(content,pages)}
+    native_fields=corroborated_benefit_identity(content,pages)
+    if (not native_fields and not any(text.strip() for _,text in pages)
+            and any(re.search(r'\bHartford\b',(f.value or '')+' '+(f.source_text or ''),re.I) for f in candidates)):
+        from app.services.schedule_a_hartford_policy_cells import read_hartford_policy_cells
+        native_fields=read_hartford_policy_cells(content)
+    recovered={f.field_name:f for f in native_fields}
     updates=[]
     for field in candidates:
         if sum(f.mapped_rule_key==field.mapped_rule_key for f in fields)!=1:continue
