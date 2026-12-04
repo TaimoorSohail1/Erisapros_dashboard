@@ -9,7 +9,7 @@ import logging
 import re
 from datetime import datetime
 
-from app.models import AuditLog, ExtractedFieldStatus, NormalizedExtractionField, NormalizedExtractionResult
+from app.models import AuditLog, DocumentType, ExtractedFieldStatus, FormType, NormalizedExtractionField, NormalizedExtractionResult
 from app.services.broker_address_policy import apply_address_policy
 from app.services.schedule_a_broker_roster import attest_source_broker_roster, broker_roster_is_complete, source_roster_review, _money
 from app.services.storage import StorageService
@@ -21,12 +21,74 @@ IDENTITY_KEYS = {
     'schedule_a_part_i_1c_naic_code': '1c. NAIC Code',
     'schedule_a_part_i_1d_contract_policy_number': '1d. Contract/Policy Number',
 }
+PERIOD_ROLES = {
+    'schedule_a_part_i_1f_policy_year_beginning_date': 0,
+    'schedule_a_part_i_1g_policy_year_ending_date': 1,
+}
+FROM_TO = re.compile(r'\bFrom\s+To\s+(\d{2}/\d{2}/\d{4})\s+(\d{2}/\d{2}/\d{4})\b', re.I)
+
+
+def _reviewer_owned(field):
+    return bool(field.status in {ExtractedFieldStatus.EDITED,ExtractedFieldStatus.IGNORED}
+        or field.keep_current_context
+        or re.search(r'reviewer|manual|marked missing|user|client[- ]approved|the client approved',field.status_reason or '',re.I)
+        or any(v.status=='PASS' and re.search(r'client[- ]approved|the client approved',v.reason or '',re.I)
+               for v in field.validation_results))
 
 
 def _recoverable(field):
     return (field.mapped_rule_key in IDENTITY_KEYS and field.status == ExtractedFieldStatus.MISSING
-        and not field.value.strip() and not field.proposed_value.strip() and not field.keep_current_context
-        and not re.search(r'reviewer|manual|marked missing|user', field.status_reason or '', re.I))
+        and not field.value.strip() and not field.proposed_value.strip() and not _reviewer_owned(field))
+
+
+def _period_candidate(field):
+    return (field.mapped_rule_key in PERIOD_ROLES and field.form_type == FormType.SCHEDULE_A
+        and field.source_document_type == DocumentType.SCHEDULE_A
+        and field.status == ExtractedFieldStatus.LOW_CONFIDENCE and not field.proposed_value.strip()
+        and field.status_reason == 'Extraction requires review; automatic proposal withheld. Multiple source candidates disagree for this field.'
+        and field.page is not None and bool(FROM_TO.search(field.source_text or ''))
+        and not any(v.status == 'ERROR' for v in field.validation_results)
+        and not _reviewer_owned(field))
+
+
+def _recover_period_roles(fields, scanned, source_sha):
+    """Use complete source proof and printed roles, never the current FTW date."""
+    from app.services.schedule_a_closed_source import proof_matches
+
+    pages, rows, coverage, proof = scanned
+    period = coverage.get('source_policy_period')
+    if not period or len(period) != 2 or not proof_matches(proof, rows, coverage, source_sha):
+        return []
+    matches = [(page, match) for page, text in pages for match in FROM_TO.finditer(text)]
+    if len(matches) != 1 or list(matches[0][1].groups()) != period:
+        return []
+    page, match = matches[0]
+    updates = []
+    for field in fields:
+        if not _period_candidate(field) or sum(f.mapped_rule_key == field.mapped_rule_key for f in fields) != 1:
+            continue
+        quoted = list(FROM_TO.finditer(field.source_text or ''))
+        if (len(quoted) != 1 or list(quoted[0].groups()) != period or field.page != page
+                or field.value not in period):
+            continue
+        value = period[PERIOD_ROLES[field.mapped_rule_key]]
+        updates.append((field, field.model_copy(update={
+            'value': value, 'proposed_value': value, 'status': ExtractedFieldStatus.MATCHED,
+            'confidence': .99, 'page': page, 'source_text': match.group(),
+            'status_reason': 'Recovered the labelled From/To date role from two complete hash-bound source reads for this policy.',
+            'updated_at': datetime.utcnow(),
+        }, deep=True)))
+    return updates
+
+
+def _source_identity_matches(fields, coverage):
+    normalize = lambda value: re.sub(r'[^a-z0-9]', '', str(value).lower())
+    contracts = {normalize(f.value) for f in fields
+        if f.mapped_rule_key == 'schedule_a_part_i_1d_contract_policy_number' and f.value.strip()}
+    eins = {normalize(f.value) for f in fields
+        if f.mapped_rule_key == 'schedule_a_part_i_1b_insurance_carrier_ein' and f.value.strip()}
+    return (contracts == {normalize(coverage['source_contract'])}
+        and (not coverage.get('source_carrier_ein') or eins == {normalize(coverage['source_carrier_ein'])}))
 
 
 async def verify_stored_schedule_a_source(repo, filing, fields):
@@ -37,6 +99,13 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
     if not filing.package_documents and str(filing.document_type) in {'SCHEDULE_A', 'DocumentType.SCHEDULE_A'}:
         documents = [{'document_type': 'SCHEDULE_A', 'file_name': filing.file_name,
             's3_key': filing.s3_key, 's3_bucket': filing.s3_bucket, 'storage_path': filing.storage_path}]
+    if len(documents) == 1 and str(documents[0].get('file_name', '')).lower().endswith('.docx'):
+        from app.services.schedule_a_word_source import verify_stored_word_source
+        try:
+            return await verify_stored_word_source(repo, filing, fields, documents[0])
+        except Exception as exc:
+            logger.warning('Stored Word verification unavailable for %s (%s)', filing.id, type(exc).__name__)
+            return filing, fields
     if len(documents) == 1 and str(documents[0].get('file_name','')).lower().endswith('.xlsx'):
         from app.services.schedule_a_workbook_source import verify_stored_workbook_source
         try:
@@ -55,11 +124,22 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
     parser_fields = [f for f in fields if recoverable_parser_field(f)]
     from app.services.schedule_a_population_recovery import population_candidate,population_updates
     population_fields=[f for f in fields if population_candidate(f)]
+    from app.services.schedule_a_benefit_identity import benefit_identity_candidate,benefit_identity_updates
+    identity_fields=[f for f in fields if benefit_identity_candidate(f)]
+    period_fields = [f for f in fields if _period_candidate(f)]
+    from app.services.schedule_a_kaiser_statement import (kaiser_scalar_candidate, kaiser_scalar_updates,
+        corroborated_kaiser_statement, kaiser_needs_second_read)
+    kaiser_fields = [f for f in fields if kaiser_scalar_candidate(f) and re.search(r'\bKaiser\b', f.source_text or '', re.I)]
     roster = filing.schedule_a_broker_roster
     needs_roster = bool(not getattr(roster, 'reviewer_confirmation', None)
         and not (broker_roster_is_complete(filing.schedule_a_broker_rows, roster)
                  and getattr(roster, 'source_sha256', None) == source_sha))
-    if not missing and not needs_roster and not parser_fields and not population_fields:
+    source_group_errors=any(v.status=='ERROR' and v.validator in
+            {'policy_group_isolation','multiple_schedule_a_records','multiple_schedule_a_policy_groups'}
+            for field in fields for v in field.validation_results)
+    needs_group_check=bool(not filing.schedule_a_parent_filing_id and (
+        len(filing.schedule_a_worksheet_summaries)>1 or source_group_errors))
+    if not missing and not needs_roster and not parser_fields and not population_fields and not needs_group_check and not period_fields and not kaiser_fields and not identity_fields:
         return filing, fields
     # Evidence must be tied to these exact bytes, never merely the same filename.
     evidence = await repo.source_verification_evidence(filing.id, document['file_name'], source_sha)
@@ -71,9 +151,23 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
         from app.services.extractor import extract_pdf_layout_text_pages, extract_schedule_a_broker_rows_from_document, extract_schedule_a_acroform
         from app.services.schedule_a_statement_evidence import statement_identity_fields
         pages = await asyncio.to_thread(extract_pdf_layout_text_pages, content)
+        if not filing.schedule_a_parent_filing_id:
+            from app.services.schedule_a_source_groups import partition_schedule_a_pages,potential_mixed_packet
+            # Worksheet siblings only justify checking the PDF. They do not
+            # establish multiple schedules inside its own physical pages.
+            scanned_group_check = source_group_errors and not any(text.strip() for _, text in pages)
+            if scanned_group_check or potential_mixed_packet(pages) or len(partition_schedule_a_pages(pages))>1:
+                from app.services.schedule_a_group_workflow import create_schedule_a_groups
+                groups=await create_schedule_a_groups(repo,filing.id,content=content,pages=pages)
+                if groups:return await repo.get_validation_filing(filing.id),fields
         literal_updates = recover_parser_field_quotes(parser_fields, pages)
         if int((evidence or {}).get('semantic_resolution',{}).get('group_count') or 0)<=1:
-            literal_updates += await asyncio.to_thread(population_updates,content,pages,population_fields)
+            literal_updates += await asyncio.to_thread(population_updates,content,pages,fields)
+            identity_updates=await asyncio.to_thread(benefit_identity_updates,content,pages,fields)
+            identity_ids={before.id for before,after in identity_updates}
+            # One original preimage per field is required by the Mongo CAS.
+            # A stronger role proof supersedes a generic literal quote repair.
+            literal_updates=[pair for pair in literal_updates if pair[0].id not in identity_ids]+identity_updates
         if literal_updates:
             saved = await repo.save_source_verification(filing, literal_updates, {})
             if not saved:
@@ -81,12 +175,13 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
             filing = saved
             by_id = {old.id:new for old,new in literal_updates}
             fields = [by_id.get(field.id, field) for field in fields]
+            missing=[f for f in fields if _recoverable(f)]
             await repo.add_audit(AuditLog(filing_id=filing.id, event='stored_parser_source_evidence_recovered',
-                message='Parser references re-evaluated against the stored PDF; absent quotes remain informational, not source-verified.',
+                message='Stored scalar source evidence and labelled roles re-evaluated against the original PDF; absent quotes remain informational.',
                 details={'source_sha256':source_sha, 'recovered_rule_keys':[old.mapped_rule_key for old,new in literal_updates],
                     'literal_quote_count':sum(bool(new.source_text) for old,new in literal_updates),
                     'missing_quote_count':sum(not new.source_text for old,new in literal_updates)}))
-        if not missing and not needs_roster:
+        if not missing and not needs_roster and not period_fields and not kaiser_fields:
             return filing, fields
         if (not getattr(filing.schedule_a_broker_roster,'reviewer_confirmation',None)
                 and not any(v.validator.startswith('reviewer_') and v.status=='PASS' for r in filing.schedule_a_broker_rows for v in r.validation_results)
@@ -103,6 +198,53 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
                 saved=await repo.save_source_verification(filing,[],{'schedule_a_broker_rows':scoped,'schedule_a_broker_roster':scoped_result.schedule_a_broker_roster})
                 return (saved or filing),fields
         coverage, native_proof, independent, unbound_payment_mismatch = {}, None, None, False
+        carried_disputed = None
+        period_updates = []
+        if ((needs_roster or period_fields or kaiser_fields) and not any(text.strip() for _, text in pages)
+                and not any(v.validator.startswith('reviewer_') and v.status == 'PASS'
+                    for row in filing.schedule_a_broker_rows for v in row.validation_results)):
+            from app.services.schedule_a_payee_blocks import corroborated_scanned_payee_blocks
+            from app.services.schedule_a_guardian_portal import corroborated_scanned_guardian_portal,guardian_portal_needs_second_read
+            reads = list((evidence or {}).get('local_ocr_source_reads') or [])
+            scanned = await asyncio.to_thread(corroborated_scanned_payee_blocks, content, reads)
+            if scanned is None:
+                scanned = await asyncio.to_thread(corroborated_scanned_guardian_portal, content, reads)
+            if scanned is None:
+                scanned = await asyncio.to_thread(corroborated_kaiser_statement, content, reads)
+            needs_second = scanned is None and bool(reads) and (
+                await asyncio.to_thread(guardian_portal_needs_second_read,content,reads)
+                or await asyncio.to_thread(kaiser_needs_second_read,content,reads))
+            if scanned is None and (not reads or needs_second):
+                # Legacy scans can lack retained OCR entirely. Read the original
+                # bytes locally; this does not reupload or contact a provider.
+                from app.services.extractor import extract_image_only_pdf_ocr_pages
+                from pypdf import PdfReader
+                from io import BytesIO
+                if 1 <= len(PdfReader(BytesIO(content)).pages) <= 20:
+                    fresh_reads=[]
+                    await asyncio.to_thread(extract_image_only_pdf_ocr_pages, content, source_reads=fresh_reads)
+                    reads=fresh_reads or reads
+                    scanned = await asyncio.to_thread(corroborated_scanned_payee_blocks, content, reads)
+                    if scanned is None:
+                        scanned = await asyncio.to_thread(corroborated_scanned_guardian_portal, content, reads)
+                    if scanned is None:
+                        scanned = await asyncio.to_thread(corroborated_kaiser_statement, content, reads)
+            if reads:
+                evidence = dict(evidence or {'document_worksheet_summaries': [], 'extraction_stages': []})
+                evidence['local_ocr_source_reads'] = reads
+            if scanned is not None:
+                if _source_identity_matches(fields, scanned[2]):
+                    _, independent, coverage, native_proof = scanned
+                    period_updates = _recover_period_roles(fields, scanned, source_sha) + kaiser_scalar_updates(fields, scanned, source_sha)
+        if ((needs_roster or kaiser_fields) and any(text.strip() for _, text in pages)
+                and any(re.search(r'Kaiser Foundation Health Plan', text, re.I) for _, text in pages)
+                and not any(v.validator.startswith('reviewer_') and v.status == 'PASS'
+                    for row in filing.schedule_a_broker_rows for v in row.validation_results)):
+            complete = await asyncio.to_thread(corroborated_kaiser_statement, content)
+            if complete is not None and _source_identity_matches(fields, complete[2]):
+                _, independent, coverage, native_proof = complete
+                period_updates = kaiser_scalar_updates(fields, complete, source_sha)
+                evidence = dict(evidence or {'document_worksheet_summaries': [], 'extraction_stages': []})
         from app.services.schedule_a_three_column_payments import corroborated_grid, apply_compensation_grid
         three_column_proof = await asyncio.to_thread(corroborated_grid, content, pages, (evidence or {}).get('local_ocr_source_reads')) if needs_roster else None
         if not evidence:
@@ -116,6 +258,10 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
                 independent = await asyncio.to_thread(extract_schedule_a_broker_rows_from_document, content, document['file_name'], page_coverage=coverage)
                 closed_rows, native_proof = await asyncio.to_thread(closed_native_roster, content, pages, coverage)
             if native_proof is None:
+                from app.services.schedule_a_carried_benefit_grid import corroborated_unreconciled_benefit_grid
+                carried_disputed = await asyncio.to_thread(corroborated_unreconciled_benefit_grid,content,pages,coverage)
+                if carried_disputed:
+                    independent=carried_disputed
                 from app.services.schedule_a_native_brokers import printed_payment_totals
                 if printed_payment_totals(independent) is None:
                     return filing, fields
@@ -126,7 +272,7 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
         recovered = {f.field_name: f for f in statement_identity_fields(pages)}
         widgets, _ = await asyncio.to_thread(extract_schedule_a_acroform, content)
         recovered.update({f.field_name: f for f in widgets if f.field_name in IDENTITY_KEYS.values()})
-        updates = []
+        updates = period_updates
         for field in missing:
             native = recovered.get(IDENTITY_KEYS[field.mapped_rule_key])
             if native:
@@ -163,6 +309,14 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
                 closed_rows, native_proof = await asyncio.to_thread(closed_native_roster, content, pages, coverage)
                 if native_proof is not None:
                     independent = closed_rows
+            if native_proof is None:
+                from app.services.schedule_a_carried_benefit_grid import corroborated_unreconciled_benefit_grid
+                if carried_disputed is None:
+                    carried_disputed = await asyncio.to_thread(corroborated_unreconciled_benefit_grid,content,pages,coverage)
+                if carried_disputed:
+                    independent=carried_disputed
+                    unbound_payment_mismatch=True
+                    result.raw['carried_benefit_source_total_discrepancy']=True
             result.raw['independent_source_page_coverage'] = coverage
             from app.services.schedule_a_broker_roster import separate_service_provider_disclosures
             separate_service_provider_disclosures(result, pages)
@@ -216,9 +370,8 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
                     continue
                 field = next((f for f in fields if f.form_type and str(f.form_type) in {'SCHEDULE_A', 'FormType.SCHEDULE_A'}
                     and (f.mapped_label or f.source_field_name) == native.field_name), None)
-                if (field and field.status not in {ExtractedFieldStatus.EDITED, ExtractedFieldStatus.IGNORED}
-                        and not field.keep_current_context and (field.value != native.value or field.proposed_value != native.value)
-                        and not re.search(r'reviewer|manual|user', field.status_reason or '', re.I)):
+                if (field and not _reviewer_owned(field)
+                        and (field.value != native.value or field.proposed_value != native.value)):
                     updates.append((field, field.model_copy(update={'value':native.value, 'proposed_value':native.value,
                         'status':ExtractedFieldStatus.MATCHED, 'confidence':native.confidence, 'page':native.page,
                         'source_text':native.source_text, 'status_reason':'Category sum recovered from labelled physical rows and independent source corroboration.',
@@ -239,8 +392,7 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
                     if printed is not None and str(label).startswith(('3b.','3c.')) else None)
                 wrong_printed_value = printed_value is not None and _money(field.value) != _money(printed_value)
                 if ((not owned and not wrong_printed_value) or label in verified or not str(label).startswith(('3b.', '3c.'))
-                        or field.status in {ExtractedFieldStatus.EDITED, ExtractedFieldStatus.IGNORED}
-                        or field.keep_current_context or re.search(r'reviewer|manual|user',field.status_reason or '',re.I)):
+                        or _reviewer_owned(field)):
                     continue
                 native = originals.get(label) or {}
                 value = printed_value if printed_value is not None else (native.get('value') if native.get('value') is not None else field.value)

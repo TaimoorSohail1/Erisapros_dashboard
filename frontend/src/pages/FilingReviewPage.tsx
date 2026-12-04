@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import type { FormEvent, ReactNode } from "react";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { useParams } from "../router";
+import { Link, useParams } from "../router";
 import { ftwWorkflowStep } from "../ftwWorkflowStep";
 import { brokerMatchChoices, brokerCurrentRows, type BrokerMatchChoice } from "../brokerMatchChoices";
 import { useDialogFocus } from "../ui/useDialogFocus";
@@ -1149,6 +1149,10 @@ export function FilingReviewPage() {
 
   if (message && !filing) return <div className="card card-pad">{message}</div>;
   if (!filing) return <FilingReviewSkeleton />;
+  if (filing.schedule_a_grouping_state || filing.schedule_a_group_ids?.length) {
+    return <ScheduleAGroupOverview filing={filing} busy={reviewInteractionBusy}
+      onRefresh={() => prepareFtw(true)} toast={toast ? <ReviewToastMessage toast={toast} onClose={() => setToast(null)} /> : null} />;
+  }
 
   const queryStatus = ftwQueryStatusContent(ftwReview);
   const validationIssueCount = sendValidationNotice?.issueCount || hardValidationBlockerCount;
@@ -1156,6 +1160,10 @@ export function FilingReviewPage() {
 
   return (
     <div className="review-page approval-workspace-page">
+      {filing.schedule_a_parent_filing_id ? <div className="card card-pad">
+        <Link to={`/filings/${filing.schedule_a_parent_filing_id}`}>View all Schedule As in this upload</Link>
+        {filing.schedule_a_source_group ? <span> · Original pages {filing.schedule_a_source_group.pages.join(", ")}</span> : null}
+      </div> : null}
       {toast ? <ReviewToastMessage toast={toast} onClose={() => setToast(null)} /> : null}
 
       <main className="approval-workspace">
@@ -1200,7 +1208,7 @@ export function FilingReviewPage() {
           <ProcessingPanel filing={filing} />
         ) : filing.status === "FAILED" && !fields.length ? (
           <ExtractionFailurePanel busy={retryBusy} onRetry={retryFailedExtraction} />
-        ) : automationNeedsNoOperatorAction(filing) && !showAdvancedReview ? (
+        ) : automationNeedsNoOperatorAction(filing, actionRequiredCount) && !showAdvancedReview ? (
           <AutomationSimpleSummary
             filing={filing}
             foundCount={foundCount}
@@ -1220,7 +1228,7 @@ export function FilingReviewPage() {
                 <span><small>FTW match</small><strong>{scheduleAMatchLabel}</strong></span>
               </div>
               <div className="compact-review-toolbar">
-              {automationNeedsNoOperatorAction(filing) ? (
+              {automationNeedsNoOperatorAction(filing, actionRequiredCount) ? (
                 <span className="automation-no-action"><ShieldCheck size={16} /> No action required</span>
               ) : automationRequiresOperatorAction(filing, actionRequiredCount) ? (
                 <AutomationExceptionActions
@@ -1541,6 +1549,42 @@ export function FilingReviewPage() {
   );
 }
 
+function ScheduleAGroupOverview({ filing, busy, onRefresh, toast }: {
+  filing: FilingDetail; busy: boolean; onRefresh: () => void; toast: ReactNode;
+}) {
+  const groups = filing.schedule_a_groups || [];
+  const status = (group: typeof groups[number]) => {
+    if (!group.ready) return "Preparing";
+    if (group.automation_status === "COMPLETED") return "Completed";
+    if (group.automation_status === "SAFE_TO_SEND") return "Ready";
+    if (group.automation_status === "DISABLED") return "Automation restricted";
+    if (group.decision_required_count || group.automation_status === "ACTION_NEEDED") return "Needs attention";
+    return "Checking";
+  };
+  return <main className="review-page approval-workspace-page">
+    {toast}
+    <section className="card card-pad">
+      <h1>{formatFilingDisplayName(filing.file_name)}</h1>
+      <p>This upload contains separate Schedule As. Each schedule has its own values, broker payments and update status. Eligible schedules can proceed while others await review.</p>
+      {filing.automation_validation_run_id ? <p role="status">Validation only — FT Williams updates are disabled.</p> : null}
+      <button type="button" className="button secondary" disabled={busy} onClick={onRefresh}>
+        {busy ? <InlineLoader label="Refreshing schedules" /> : <><RefreshCw size={16} /> Refresh FTW Data</>}
+      </button>
+    </section>
+    <section className="card card-pad">
+      <h2>Schedule As in this upload</h2>
+      {!groups.length ? <p role="status">Schedule As are being prepared. Refresh to check their progress.</p> : null}
+      {groups.map((group) => <article className="card card-pad" key={group.filing_id}>
+        <h3>{group.label}</h3>
+        <p>Original pages {group.pages.join(", ")}{group.contract_number ? ` · Contract ${group.contract_number}` : ""}</p>
+        <p><strong>{status(group)}</strong> · {group.decision_required_count} decision{group.decision_required_count === 1 ? "" : "s"}</p>
+        {group.automation_reasons.map((reason, index) => <p key={index}>{reason}</p>)}
+        <Link className="button secondary" to={`/filings/${group.filing_id}`}>Open Schedule A</Link>
+      </article>)}
+    </section>
+  </main>;
+}
+
 function ReviewStat({ icon, label, value, detail, tone }: { icon: ReactNode; label: string; value: string | number; detail: string; tone?: "ready" | "danger" | "warn" | "info" }) {
   return (
     <div className={`review-stat ${tone ? `review-stat-${tone}` : ""}`}>
@@ -1578,9 +1622,12 @@ function ReviewToastMessage({ onClose, toast }: { onClose: () => void; toast: No
   );
 }
 
-function automationNeedsNoOperatorAction(filing: FilingDetail) {
+function automationNeedsNoOperatorAction(filing: FilingDetail, currentDecisionCount = 0) {
   const status = filing.automation_status || "DISABLED";
-  return ["PROCESSING", "BRING_FORWARD_REQUIRED", "COMPLETED"].includes(status)
+  if (status === "COMPLETED") return true;
+  if (filing.automation_validation_run_id || currentDecisionCount > 0) return false;
+  return status === "PROCESSING"
+    || (status === "BRING_FORWARD_REQUIRED" && filing.automation_next_action === "AUTOMATE_BRING_FORWARD")
     || (status === "SAFE_TO_SEND" && filing.automation_next_action === "AUTO_SEND");
 }
 

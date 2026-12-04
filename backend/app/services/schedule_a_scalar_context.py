@@ -17,6 +17,12 @@ def covered_candidates(field):
     if not field.field_name.lower().startswith('1e.'):
         return values
     texts=[field.source_text or '',*(e.source_text or '' for e in field.evidence)]
+    from app.services.schedule_a_lives_column import beginning_ending_counts
+    pairs=set().union(*(beginning_ending_counts(text) for text in texts))
+    if len(pairs)==1:
+        begin,end=next(iter(pairs))
+        if str(field.value).replace(',','').strip()==end and begin!=end:
+            values=[v for v in values if str(v).replace(',','').strip()!=begin]
     notes=[text for text in texts if _FACTORS.search(text)]
     if not notes:return values
     # Only an explicitly labelled numeric total can defeat explanatory factors.

@@ -19,9 +19,10 @@ def split_flat_source_address(value):
     if not re.match(r'^(?:\d+|ONE|TWO|THREE|P\.?\s*O\.?\s+BOX)\b',body,re.I):return None
     endings=r'\b(?:STREET|ST|AVENUE|AVE|ROAD|RD|PARKWAY|PKWY|DRIVE|DR|BOULEVARD|BLVD|LANE|LN|WAY|COURT|CT|TRAIL|TRL|PLACE|PL|TPKE|TRPK)\b|\bP\.?\s*O\.?\s+BOX\s+\d+[A-Z]?\b'
     candidates=[]
+    unit=r'(?:(?:SUITE|STE|UNIT|APT|FLOOR|FL|#)\s*[A-Z0-9-]+|\d+(?:ST|ND|RD|TH)\s+(?:FLOOR|FL))'
     for ending in re.finditer(endings,body,re.I):
         remainder=body[ending.end():]
-        match=re.fullmatch(r'[ ,]+(?:(?P<unit>(?:SUITE|STE|UNIT|APT|FLOOR|FL|#)\s*[A-Z0-9-]+)[ ,]+)?(?P<city>[A-Z][A-Z .\'-]+)',remainder,re.I)
+        match=re.fullmatch(r'[ ,]+(?:(?P<unit>'+unit+r')[ ,]+)?(?P<city>[A-Z][A-Z .\'-]+)',remainder,re.I)
         if match:candidates.append((body[:ending.end()].strip(),match['unit'],match['city'].strip(),state.upper(),zip_code))
     return candidates[0] if len(candidates)==1 else None
 

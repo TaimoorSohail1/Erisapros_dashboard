@@ -647,7 +647,37 @@ class ExtractedField(BaseModel):
     updated_at: datetime = Field(default_factory=datetime.utcnow)
 
 
+class ScheduleASourceGroupContext(BaseModel):
+    group_key: str
+    original_source_key: str
+    original_source_sha256: str
+    original_file_name: str
+    pages: list[int]
+    view_sha256: str
+    parent_source_binding: str
+    parent_field_binding: str
+    benefit: str | None = None
+    contract_number: str | None = None
+    ready: bool = False
+
+
+class ScheduleASourceGroupSummary(BaseModel):
+    filing_id: str
+    label: str
+    pages: list[int]
+    benefit: str | None = None
+    contract_number: str | None = None
+    ready: bool = False
+    decision_required_count: int = 0
+    automation_status: FTWAutomationStatus = FTWAutomationStatus.PROCESSING
+    automation_reasons: list[str] = Field(default_factory=list)
+
+
 class Filing(BaseModel):
+    schedule_a_parent_filing_id: str | None = None
+    schedule_a_source_group: ScheduleASourceGroupContext | None = None
+    schedule_a_group_ids: list[str] = Field(default_factory=list)
+    schedule_a_grouping_state: Literal['PREPARING','READY'] | None = None
     qa_run_binding: dict | None = None
     automation_validation_run_id: str | None = None
     id: str | None = None
@@ -734,6 +764,7 @@ class Filing(BaseModel):
 
 
 class FilingDetail(Filing):
+    schedule_a_groups: list[ScheduleASourceGroupSummary] = Field(default_factory=list)
     fields: list[ExtractedField] = Field(default_factory=list)
     events: list["ReviewEvent"] = Field(default_factory=list)
     jobs: list["ExtractionJob"] = Field(default_factory=list)

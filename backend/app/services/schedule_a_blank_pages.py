@@ -1,6 +1,63 @@
-"""A physically empty PDF page is complete evidence, not a failed OCR read."""
+"""Prove empty pages without mistaking white backgrounds for source content."""
 from io import BytesIO
 import hashlib
+
+
+def _white(color):
+    if isinstance(color,(int,float)):
+        return color==1
+    if isinstance(color,(tuple,list)):
+        return (len(color)==3 and all(v==1 for v in color)
+                or len(color)==4 and all(v==0 for v in color))
+    return False
+
+
+def _only_whitespace(value):
+    if isinstance(value,str):return not value.strip()
+    if isinstance(value,bytes):return not value.strip(b' \t\r\n\v\f')
+    if isinstance(value,(int,float)):return True  # TJ spacing is not text.
+    if isinstance(value,(tuple,list)):return all(_only_whitespace(v) for v in value)
+    return False
+
+
+def _renders_completely_white(page):
+    """Independent pixels also check whitespace fonts and graphics states."""
+    from pypdf import PdfWriter
+    import pypdfium2 as pdfium
+    from app.services.schedule_a_closed_source import _PDFIUM_LOCK
+    try:
+        writer=PdfWriter();writer.add_page(page);output=BytesIO();writer.write(output)
+        with _PDFIUM_LOCK:
+            document=pdfium.PdfDocument(output.getvalue())
+            try:
+                physical=document[0]
+                try:
+                    if not 0<physical.get_width()*physical.get_height()*4<=20_000_000:return False
+                    bitmap=physical.render(scale=2,fill_color=(255,255,255,255))
+                    try:return bitmap.to_pil().convert('RGB').getextrema()==((255,255),)*3
+                    finally:bitmap.close()
+                finally:physical.close()
+            finally:document.close()
+    except Exception:
+        return False
+
+
+def physically_blank_page(page, geometry):
+    """An empty text result alone cannot prove a page has no source marks."""
+    if page.get('/Annots') or geometry.images or any(str(c.get('text') or '').strip() for c in geometry.chars):return False
+    stream=page.get_contents()
+    painted=False
+    for args,op in stream.operations if stream else []:
+        if op in {b'Do',b'sh',b'BI',b'INLINE IMAGE'}:return False
+        if op in {b'Tj',b'TJ',b"'",b'"'}:
+            if not _only_whitespace(args):return False
+            painted=True
+        if op in {b'S',b's',b'f',b'F',b'f*',b'B',b'B*',b'b',b'b*'}:painted=True
+    marks=geometry.rects+geometry.lines+geometry.curves
+    for mark in marks:
+        if mark.get('fill') and not _white(mark.get('non_stroking_color')):return False
+        if mark.get('stroke') and not _white(mark.get('stroking_color')):return False
+    return _renders_completely_white(page) if painted or marks else True
 
 
 def attest_blank_pages(content,pages,coverage):
@@ -19,12 +76,6 @@ def attest_blank_pages(content,pages,coverage):
             index=item['page']-1
             if index<0 or index>=len(native.pages):continue
             page=native.pages[index];geometry=physical.pages[index]
-            stream=page.get_contents()
-            # Drawn text/images/paths, annotations and shadings are not blank
-            # merely because a text reader failed to return their content.
-            drawing={b'Tj',b'TJ',b"'",b'"',b'Do',b'S',b's',b'f',b'F',b'f*',b'B',b'B*',b'b',b'b*',b'sh',b'BI',b'INLINE IMAGE'}
-            if page.get('/Annots') or (stream and any(op in drawing for _,op in stream.operations)):continue
-            if (any(str(c.get('text') or '').strip() for c in geometry.chars)
-                    or geometry.images or geometry.rects or geometry.curves):continue
+            if not physically_blank_page(page,geometry):continue
             item['readable']=True
-            item['blank_page_verification']='Both native PDF operators and independent page geometry contain no source marks.'
+            item['blank_page_verification']='Native operators and independent geometry contain no source content; white-only painted or whitespace pages additionally render completely white.'

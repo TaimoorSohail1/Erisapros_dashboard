@@ -519,6 +519,9 @@ class ExtractionService:
         if file_name.lower().endswith('.pdf'):
             review_pages.extend(visible_native_text_pages(file_bytes))
         apply_source_business_review(result, review_pages)
+        if file_name.lower().endswith('.pdf'):
+            from app.services.schedule_a_benefit_identity import reconcile_benefit_identity
+            reconcile_benefit_identity(result,file_bytes,semantic_pages)
         approval = self.confirmed_clarifications
         if approval is None:
             from app.services.schedule_a_clarification_registry import clarification_for_source
@@ -2535,9 +2538,10 @@ def is_probable_carrier_name(value: Any) -> bool:
 
 
 def is_probable_person_or_entity_name(value: Any) -> bool:
+    from app.services.broker_recipient_names import is_missing_recipient_name
     clean = clean_extracted_value(str(value or ""))
     lower = clean.lower()
-    if not clean or is_obvious_template_placeholder(clean) or looks_like_numeric_or_code(clean):
+    if is_missing_recipient_name(clean) or is_obvious_template_placeholder(clean) or looks_like_numeric_or_code(clean):
         return False
     if re.fullmatch(
         r"(?:\(?[a-z][.)]\s*)?contract(?:\s+or\s+identification)?\s+(?:number|no\.?)\s*:?",
@@ -3559,6 +3563,7 @@ def local_schedule_a_pdf_result(
     provider: str = "Local PDF parser",
     *,
     rules=None,
+    retained_ocr_source_reads: list[dict] | None = None,
 ) -> NormalizedExtractionResult:
     nyl_workbook = extract_nyl_paid_premium_workbook(file_bytes, file_name)
     if nyl_workbook:
@@ -3580,7 +3585,20 @@ def local_schedule_a_pdf_result(
         not has_substantive_native_text(page_texts)
         or (hidden_template_layer and not acroform_fields)
     ):
-        ocr_page_texts = extract_image_only_pdf_ocr_pages(file_bytes, source_reads=ocr_source_reads)
+        digest=hashlib.sha256(file_bytes).hexdigest()
+        retained=[r for r in (retained_ocr_source_reads or []) if r.get('source_sha256')==digest
+            and type(r.get('page')) is int and 0<r['page']<=len(page_texts)
+            and r.get('psm') in {4,6} and isinstance(r.get('text'),str) and r['text'].strip()]
+        # All selected pages must belong to the same complete retained read.
+        # Partial or stale OCR never substitutes for a fresh source read.
+        for mode in (4,6):
+            by_page={r['page']:r for r in retained if r['psm']==mode}
+            if set(by_page)==set(range(1,len(page_texts)+1)):
+                ocr_page_texts=[(p,by_page[p]['text']) for p in sorted(by_page)]
+                ocr_source_reads=retained
+                break
+        if not ocr_page_texts:
+            ocr_page_texts = extract_image_only_pdf_ocr_pages(file_bytes, source_reads=ocr_source_reads)
         if has_completed_schedule_a_overlay(ocr_page_texts):
             page_texts = ocr_page_texts
             layout_page_texts = ocr_page_texts
@@ -3658,6 +3676,15 @@ def local_schedule_a_pdf_result(
             parsed_fields = [field for field in parsed_fields if field.field_name not in authoritative_names]
             parsed_fields.extend(acroform_fields)
     parsed_fields = select_best_schedule_a_fields(parsed_fields)
+    if ocr_source_reads:
+        # A different OCR mode may retain a printed identifier prefix that
+        # another mode drops. Never turn that disagreement into permission to
+        # truncate a NAIC identifier to five digits.
+        naic_candidates={match.group(1) for read in ocr_source_reads for match in re.finditer(
+            r'(?im)\bNAIC\s*(?:CODE)?\s*:[ \t]*([0-9][0-9-]{4,})',read.get('text',''))}
+        for field in parsed_fields:
+            if field.field_name.startswith('1c.') and naic_candidates:
+                field.candidate_values=list(dict.fromkeys([field.value,*field.candidate_values,*sorted(naic_candidates)]))
     local_result = NormalizedExtractionResult(
         provider=provider if is_pdf else "Local document parser",
         fields=(
@@ -3757,7 +3784,12 @@ def extract_image_only_pdf_ocr_pages(file_bytes: bytes, *, source_reads: list[di
             # re-run standard forms in column-aware mode and keep the complete
             # packet together. This also covers sparse MetLife form packets.
             packet_text = "\n".join(text for _, text in pages).upper()
-            if not classification_only and "SCHEDULE A" in packet_text and "FORM 5500" in packet_text:
+            guardian_text=re.sub(r'\s+',' ',packet_text)
+            guardian_portal=bool(re.search(r'\bGUARDIAN\b',guardian_text)
+                and re.search(r'SCHEDULE A\s*/\s*5500',guardian_text)
+                and 'THE FOLLOWING FIGURE REPRESENTS COMMISSIONS' in guardian_text
+                and 'THE FOLLOWING FIGURE REPRESENTS FEES' in guardian_text)
+            if not classification_only and (("SCHEDULE A" in packet_text and "FORM 5500" in packet_text) or guardian_portal):
                 sparse_pages: list[tuple[int, str]] = []
                 for index, image_name in enumerate(images, start=1):
                     sparse = subprocess.run(
@@ -4957,6 +4989,9 @@ def _read_schedule_a_broker_document(file_bytes: bytes, file_name: str | None = 
         prior_coverage = {p['page']: p for p in page_coverage.get('pages', [])}
         page_coverage['pages'] = [p if p['readable'] else prior_coverage.get(p['page'], p)
                                   for p in _broker_page_coverage(layout_pages)]
+    from app.services.schedule_a_repeated_recipient_letters import repeated_recipient_letters
+    if repeated_recipients := repeated_recipient_letters(layout_pages):
+        return repeated_recipients
     if pdf_document is not None:
         # An exact duplicated physical page is one statement, not a second
         # payment. Require identical drawing streams, resource references,
@@ -5195,6 +5230,8 @@ def extract_tabular_broker_rows(page_texts: list[tuple[int, str]]) -> list[Sched
             continue
         for line in normalized.splitlines():
             stripped = line.strip()
+            if _RULE_DATE_TOKEN.fullmatch(stripped):
+                continue
             match = _TABULAR_BROKER_ROW.match(stripped)
             if not match:
                 continue
@@ -5268,7 +5305,11 @@ def extract_fields_from_pdf_text(file_bytes: bytes, *, rules=None) -> list[Norma
     selected = prefer_authoritative_pomerene_fields(selected, plain_pages)
     from app.services.schedule_a_printed_totals import attach_printed_total_evidence
     attach_printed_total_evidence(selected, layout_pages)
-    return _prefer_authoritative_aetna_attachment_fields(selected)
+    selected=_prefer_authoritative_aetna_attachment_fields(selected)
+    from app.services.schedule_a_benefit_identity import reconcile_benefit_identity
+    identity_result=NormalizedExtractionResult(provider='Native PDF identity roles',fields=selected)
+    reconcile_benefit_identity(identity_result,file_bytes,layout_pages)
+    return identity_result.fields
 
 
 def extract_aetna_schedule_a_support_statement_fields(

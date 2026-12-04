@@ -82,6 +82,10 @@ class FTWAutomationPolicy:
                 policy_version=self.settings.ftw_automation_policy_version,
             )
 
+        if filing.schedule_a_group_ids or filing.schedule_a_grouping_state:
+            return self._decision(FTWAutomationStatus.ACTION_NEEDED,False,
+                ['Each Schedule A in this source package is evaluated independently.'],'EVALUATE_SOURCE_GROUPS')
+
         if filing.automation_status == FTWAutomationStatus.COMPLETED and filing.automation_completed_at:
             return self._decision(
                 FTWAutomationStatus.COMPLETED,
@@ -532,6 +536,13 @@ class FTWAutomationService:
         *,
         review: FTWilliamsReview | None = None,
     ) -> FTWAutomationDecision:
+        filing=await self.repo.get_filing(filing_id)
+        if filing and filing.schedule_a_group_ids:
+            from app.services.schedule_a_group_workflow import run_group_automation
+            return await run_group_automation(self,filing)
+        if filing and filing.schedule_a_parent_filing_id:
+            from app.services.schedule_a_group_workflow import assert_group_current
+            await assert_group_current(filing,self.repo)
         validation_run = await self.repo.validation_hold_for_filing(filing_id)
         if validation_run:
             filing = await self.repo.get_filing(filing_id)
@@ -1125,6 +1136,10 @@ class FTWAutomationService:
                                "verified_update_action": "NO_CHANGE", "verified_receipt_id": None}
                 values.update(outcome)
         await self.repo.update_filing(filing_id, values)
+        filing=await self.repo.get_filing(filing_id)
+        if filing and filing.schedule_a_parent_filing_id:
+            from app.services.schedule_a_group_workflow import sync_group_overview
+            await sync_group_overview(self.repo,filing.schedule_a_parent_filing_id)
 
     async def _stop_safely(
         self,

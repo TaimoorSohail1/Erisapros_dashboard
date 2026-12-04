@@ -417,6 +417,11 @@ def values_meaningfully_different(
                 return False
             return current_carrier != proposed_carrier
     if tag and "address" in tag.casefold():
+        # Preserve every punctuation-only equivalence from the existing rule,
+        # even when only one representation has a parseable postal separator.
+        dense = lambda value: re.sub(r'[^a-z0-9]', '', value.casefold())
+        if dense(current) == dense(proposed):
+            return False
         current_address = _normalize_address_compare(current)
         proposed_address = _normalize_address_compare(proposed)
         if current_address and proposed_address:
@@ -455,6 +460,23 @@ def canonical_carrier_legal_name(value: str) -> str:
 def _normalize_carrier_name_compare(value: str) -> str:
     """Compare carrier legal names using the same alias cleanup as updates."""
     name = canonical_carrier_legal_name(value).casefold()
+    reporting_name = re.fullmatch(
+        r"[a-z][a-z &.,'\-]{2,100}?\s+on\s+behalf\s+of\s+(?:the\s+)?(.+)", name,
+    )
+    if reporting_name and re.search(r'\b(?:life|insurance|assurance|health)\b', reporting_name[1]):
+        # The full stored reporting name explicitly includes its legal insurer.
+        # Compare that insurer; never equate a bare compiler name with it here.
+        name = reporting_name[1]
+    # A complete, explicitly labelled group-membership tagline is branding,
+    # not part of the preceding legal carrier name. Comparison only: preserve
+    # the original extraction and payload canonicalization. Truncated logos,
+    # geographic qualifiers and actual affiliate names must still differ.
+    name = re.sub(
+        r"(\b(?:company|corporation|incorporated|inc\.?))"
+        r"\s+a\s+member\s+of\s+(?:the\s+)?[a-z][a-z &'\-]*\s+group\.?\s*$",
+        r"\1",
+        name,
+    )
     words = [word for word in re.findall(r"[a-z0-9]+", name) if word != "and"]
     if words and words[0] == "the":
         words.pop(0)
@@ -486,6 +508,19 @@ def _normalize_address_compare(value: str) -> str:
     still detecting changed street numbers, unit values, localities, or ZIPs.
     """
 
+    from app.services.broker_address_policy import split_flat_source_address
+    separated_postal = re.sub(r'\b([A-Z]{2})\s+(\d{5})(\d{4})$', r'\1 \2-\3', value.strip(), flags=re.I)
+    parts = split_flat_source_address(separated_postal)
+    if parts and len(re.findall(r'[A-Za-z0-9]+', parts[0])) >= 3:
+        street, unit, city, state, postal = parts
+        # Expand only a uniquely parsed street suffix. A city or street name
+        # such as St Charles is not a suffix and must retain its own identity.
+        suffixes = {'STREET': 'ST', 'AVENUE': 'AVE', 'ROAD': 'RD', 'PARKWAY': 'PKWY',
+            'DRIVE': 'DR', 'BOULEVARD': 'BLVD', 'LANE': 'LN', 'COURT': 'CT',
+            'TRAIL': 'TRL', 'PLACE': 'PL'}
+        street = re.sub(r'\b(' + '|'.join(suffixes) + r')$',
+            lambda m: suffixes[m[0].upper()], street, flags=re.I)
+        value = ' '.join((street, unit or '', city, state, postal))
     return re.sub(r"[^a-z0-9]", "", value.casefold())
 
 

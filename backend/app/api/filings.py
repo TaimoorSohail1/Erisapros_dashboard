@@ -140,6 +140,8 @@ async def get_filing(filing_id: str):
     filing = await repo.get_filing(filing_id)
     if not filing:
         raise HTTPException(status_code=404, detail="Filing not found")
+    if filing.schedule_a_parent_filing_id and not filing.automation_validation_run_id:
+        filing=filing.model_copy(update={'automation_validation_run_id':await repo.validation_hold_for_filing(filing_id)})
     fields, events, jobs, audit_logs, ftw_review = await asyncio.gather(
         repo.list_fields(filing_id),
         repo.list_events(filing_id),
@@ -148,6 +150,14 @@ async def get_filing(filing_id: str):
         repo.get_ftwilliams_review(filing_id),
     )
     fields = [field for field in fields if not is_retired_field(field)]
+    groups=[]
+    if filing.schedule_a_group_ids:
+        from app.services.schedule_a_group_workflow import group_summaries
+        groups=await group_summaries(repo,filing)
+        # Preserve the archived parent comparison but never display it as a
+        # current, combined Schedule A or overwrite per-group counts with it.
+        ftw_review=None
+        filing=filing.model_copy(update={'decision_required_count':sum(g.decision_required_count for g in groups)})
     if ftw_review:
         ftw_review = ftw_review.model_copy(
             deep=True,
@@ -157,7 +167,22 @@ async def get_filing(filing_id: str):
         counts = FTWilliamsReviewService._review_decision_count_updates(ftw_review)
         ftw_review = ftw_review.model_copy(update=counts)
         filing = filing.model_copy(update=counts)
-    return FilingDetail(**filing.model_dump(), fields=fields, events=events, jobs=jobs, audit_logs=audit_logs, ftw_review=ftw_review)
+    return FilingDetail(**filing.model_dump(), fields=fields, events=events, jobs=jobs, audit_logs=audit_logs, ftw_review=ftw_review,schedule_a_groups=groups)
+
+
+@router.post('/{filing_id}/schedule-a-groups')
+async def prepare_schedule_a_groups(filing_id: str):
+    from app.services.schedule_a_group_workflow import create_schedule_a_groups
+    repo=get_repository()
+    if not await repo.get_filing(filing_id):raise HTTPException(status_code=404,detail='Filing not found')
+    try:
+        groups=await create_schedule_a_groups(repo,filing_id)
+        if not groups:raise ValueError('Two independent source reads must identify separate completed Schedule As before grouping.')
+        review=await FTWilliamsReviewService().prepare_review(filing_id,send_queries=False)
+        await continue_ftw_automation(filing_id,review)
+    except ValueError as exc:
+        raise HTTPException(status_code=409,detail=str(exc)) from exc
+    return await get_filing(filing_id)
 
 
 @router.delete("/{filing_id}")
@@ -229,6 +254,8 @@ async def retry_extraction(filing_id: str, background_tasks: BackgroundTasks):
     filing = await repo.get_filing(filing_id)
     if not filing:
         raise HTTPException(status_code=404, detail="Filing not found")
+    if filing.schedule_a_grouping_state:
+        raise HTTPException(status_code=409,detail='Open the individual Schedule A before changing its extraction. The original packet is preserved.')
     jobs = await repo.list_extraction_jobs(filing_id)
     latest = max(jobs, key=lambda item: item.created_at) if jobs else None
     if latest and latest.status in {
@@ -291,6 +318,8 @@ async def re_evaluate_filing_rules(
     filing = await repo.get_filing(filing_id)
     if not filing:
         raise HTTPException(status_code=404, detail="Filing not found")
+    if filing.schedule_a_grouping_state:
+        raise HTTPException(status_code=409,detail='Re-evaluate the individual Schedule A. Its original parent fields are preserved.')
     existing_fields = await repo.list_fields(filing_id)
     snapshot = await FieldRuleService(repo).published_snapshot()
     fields = remap_existing_fields_with_source_context(filing_id, existing_fields, snapshot.rules)
@@ -358,6 +387,12 @@ async def update_field(filing_id: str, field_id: str, payload: FieldEditRequest,
     filing = await repo.get_filing(filing_id)
     if not filing:
         raise HTTPException(status_code=404, detail="Filing not found")
+    if filing.schedule_a_grouping_state:
+        raise HTTPException(status_code=409,detail='Choose the individual Schedule A before editing its fields.')
+    if filing.schedule_a_parent_filing_id:
+        from app.services.schedule_a_group_workflow import assert_group_current
+        try:await assert_group_current(filing,repo)
+        except ValueError as exc:raise HTTPException(status_code=409,detail=str(exc)) from exc
     existing_fields, published_rules, existing_review = await asyncio.gather(
         repo.list_fields(filing_id),
         FieldRuleService(repo).published_rules(),

@@ -14,7 +14,7 @@ import threading
 from app.services.schedule_a_broker_roster import _fingerprint, _key, _money
 from app.services.schedule_a_native_brokers import _row, labelled_single_recipient, header_named_fee_rows
 
-_PDFIUM_LOCK = threading.Lock()  # PDFium's C API is not safe across threads.
+_PDFIUM_LOCK = threading.RLock()  # Blank-page checks can render inside a word comparison.
 
 
 @dataclass(frozen=True)
@@ -57,8 +57,27 @@ def closed_native_roster(content, pages, coverage):
     attest_blank_pages(content,pages,coverage)
     if not coverage.get('pages') or not all(p.get('readable') for p in coverage['pages']):
         return [], None
+    from app.services.schedule_a_role_labelled_letter import corroborated_insurance_letter
+    letter=corroborated_insurance_letter(content,pages,coverage)
+    if letter is not None:return letter[1],letter[3]
+    from app.services.schedule_a_guardian_tables import corroborated_guardian_tables
+    recipients,proof=corroborated_guardian_tables(content,pages,coverage)
+    if proof is not None:
+        return recipients,proof
+    from app.services.schedule_a_guardian_portal import corroborated_guardian_portal
+    recipients,proof=corroborated_guardian_portal(content,pages,coverage)
+    if proof is not None:
+        return recipients,proof
     from app.services.schedule_a_recipient_contract_tables import corroborated_recipient_contract_tables
     recipients,proof=corroborated_recipient_contract_tables(content,pages,coverage)
+    if proof is not None:
+        return recipients,proof
+    from app.services.schedule_a_payee_benefit_tables import corroborated_payee_benefit_tables
+    recipients,proof=corroborated_payee_benefit_tables(content,pages,coverage)
+    if proof is not None:
+        return recipients,proof
+    from app.services.schedule_a_carried_benefit_grid import corroborated_carried_benefit_grid
+    recipients,proof=corroborated_carried_benefit_grid(content,pages,coverage)
     if proof is not None:
         return recipients,proof
     from app.services.schedule_a_compact_recipient_grid import corroborated_compact_grid
@@ -71,9 +90,21 @@ def closed_native_roster(content, pages, coverage):
         return _corroborate_numbered_words(content,appendix_rows,coverage,reader=addendum_roster)
     if re.search(r'Schedule\s+C\b', '\n'.join(text for _,text in pages), re.I):
         return [],None
+    from app.services.schedule_a_named_compensation_grid import corroborated_named_grid
+    named_rows,named_proof=corroborated_named_grid(content,pages,coverage)
+    if named_proof is not None:return named_rows,named_proof
+    from app.services.schedule_a_payee_blocks import corroborated_payee_blocks
+    payees,payee_proof=corroborated_payee_blocks(content,pages,coverage)
+    if payee_proof is not None:return payees,payee_proof
+    from app.services.schedule_a_health_net_statement import corroborated_health_net_statement
+    service_rows,service_proof=corroborated_health_net_statement(content,pages,coverage)
+    if service_proof is not None:return service_rows,service_proof
     from app.services.schedule_a_numbered_recipient import numbered_recipient
     numbered = numbered_recipient(pages)
     if numbered:
+        if len(numbered)>1:
+            from app.services.schedule_a_repeated_recipient_letters import corroborated_recipient_letters
+            return corroborated_recipient_letters(content,pages,coverage)
         return _corroborate_numbered_words(content, numbered, coverage)
     if all(re.search(r'Address\s+of\s+the\s+Agents', text, re.I)
            and 'Agent Number' in text for _, text in pages):
@@ -224,22 +255,37 @@ def _corroborate_numbered_words(content, rows, coverage, *, reader=None):
     completeness. No provider answer is used as independent evidence.
     """
     import pdfplumber
-    import pypdfium2 as pdfium
     from app.services.schedule_a_pdf_source import source_page
     from app.services.schedule_a_numbered_recipient import numbered_recipient
-    normalize = lambda text: re.sub(r'\s+', '', str(text or '')).casefold()
     try:
-        with _PDFIUM_LOCK, pdfplumber.open(BytesIO(content)) as geometry:
+        with pdfplumber.open(BytesIO(content)) as geometry:
             independent = (reader or numbered_recipient)([(index + 1, source_page(physical).extract_text(
                 layout=True, x_density=2, y_density=3) or '') for index, physical in enumerate(geometry.pages)])
             if (len(independent) != len(rows)
                     or sorted((_key(r), r.organization_code) for r in independent)
                     != sorted((_key(r), r.organization_code) for r in rows)):
                 return [], None
+        if not native_source_words_agree(content,coverage.get('page_count')):
+            return [],None
+    except Exception:
+        return [], None
+    digest = hashlib.sha256(json.dumps(coverage, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    return rows, ClosedSourceProof(hashlib.sha256(content).hexdigest(), _fingerprint(rows), digest)
+
+
+def native_source_words_agree(content,page_count):
+    """Compare every original word independently; this alone approves no roster."""
+    import pdfplumber
+    import pypdfium2 as pdfium
+    from app.services.schedule_a_pdf_source import source_page
+    normalize=lambda text:re.sub(r'\s+','',str(text or '')).casefold()
+    native=None;saw_words=False
+    try:
+        with _PDFIUM_LOCK,pdfplumber.open(BytesIO(content)) as geometry:
             document = pdfium.PdfDocument(content)
             try:
-                if len(document) != coverage.get('page_count') or len(geometry.pages) != len(document):
-                    return [], None
+                if len(document) != page_count or len(geometry.pages) != len(document):
+                    return False
                 for index, physical in enumerate(geometry.pages):
                     page = document[index]
                     textpage = page.get_textpage()
@@ -247,18 +293,32 @@ def _corroborate_numbered_words(content, rows, coverage, *, reader=None):
                         height = page.get_height()
                         words = source_page(physical).extract_words(x_tolerance=1, y_tolerance=2)
                         if not words:
-                            return [], None
+                            from pypdf import PdfReader
+                            from app.services.schedule_a_blank_pages import physically_blank_page
+                            if native is None:native=PdfReader(BytesIO(content))
+                            if not physically_blank_page(native.pages[index],physical):return False
+                            continue
+                        saw_words=True
+                        bounded_agrees = True
                         for word in words:
-                            independent = textpage.get_text_bounded(word['x0'] - .1, height - word['bottom'] - .1,
-                                word['x1'] + .1, height - word['top'] + .1)
+                            # Embedded-font line boxes can touch. Expanding the
+                            # vertical box reads fragments from the next line;
+                            # compare the same word inside its own line band.
+                            inset=min(.1,(word['bottom']-word['top'])/4)
+                            independent = textpage.get_text_bounded(word['x0'] - .1, height - word['bottom'] + inset,
+                                word['x1'] + .1, height - word['top'] - inset)
                             if normalize(independent) != normalize(word['text']):
-                                return [], None
+                                bounded_agrees = False
+                                break
+                        if not bounded_agrees:
+                            from app.services.schedule_a_native_word_geometry import character_geometry_agrees
+                            if not character_geometry_agrees(physical, textpage, height):
+                                return False
                     finally:
                         textpage.close()
                         page.close()
             finally:
                 document.close()
     except Exception:
-        return [], None
-    digest = hashlib.sha256(json.dumps(coverage, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
-    return rows, ClosedSourceProof(hashlib.sha256(content).hexdigest(), _fingerprint(rows), digest)
+        return False
+    return saw_words

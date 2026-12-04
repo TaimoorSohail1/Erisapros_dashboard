@@ -239,6 +239,17 @@ export interface ScheduleAWorksheetSummary {
 }
 
 export interface Filing {
+  schedule_a_parent_filing_id?: string | null;
+  schedule_a_group_ids?: string[];
+  schedule_a_grouping_state?: "PREPARING" | "READY" | null;
+  schedule_a_source_group?: {
+    group_key: string;
+    original_file_name: string;
+    pages: number[];
+    benefit?: string | null;
+    contract_number?: string | null;
+    ready: boolean;
+  } | null;
   automation_validation_run_id?: string | null;
   id: string;
   file_name: string;
@@ -712,6 +723,17 @@ export interface AuditLog {
 }
 
 export interface FilingDetail extends Filing {
+  schedule_a_groups?: Array<{
+    filing_id: string;
+    label: string;
+    pages: number[];
+    benefit?: string | null;
+    contract_number?: string | null;
+    ready: boolean;
+    decision_required_count: number;
+    automation_status: FTWAutomationStatus;
+    automation_reasons: string[];
+  }>;
   fields: ExtractedField[];
   events: ReviewEvent[];
   jobs: ExtractionJob[];

@@ -56,6 +56,11 @@ def test_rows_and_schedules_remain_separate_and_signed_fees_are_retained():
     assert payment_category('Sales commission')=='COMMISSION'
     assert payment_category('Contingent compensation')=='FEE'
     assert payment_category('Non-commission compensation')=='FEE'
+    assert payment_category('One Time Reimbursement')=='FEE'
+    assert payment_category('Commission or reimbursement') is None
+    assert payment_category('Supp Compensation')=='FEE'
+    assert payment_category('Supp. Compensation')=='FEE'
+    assert payment_category('Commission and Supp Compensation') is None
 
 
 def test_precision_uses_shared_half_up_rule_without_changing_printed_component():

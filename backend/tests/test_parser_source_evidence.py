@@ -156,3 +156,67 @@ async def _existing_placeholder_recovery():
     row = FTWilliamsReviewService()._comparison_fields(fields, {}, {'InsContractNum':'00999991'})[0]
     assert row.decision.value == 'NO_CHANGE'
     assert refreshed.package_documents == filing.package_documents
+
+
+@pytest.mark.parametrize('reference', ['EyeMed vision worksheet  10050881001',
+                                     'EyeMed vision worksheet Vision 10050881001',
+                                     'EyeMed vision worksheet 1016745/92-1001'])
+def test_eyemed_summary_caption_cannot_verify_or_contradict_a_printed_value(reference):
+    field=NormalizedExtractionField(field_name='1d. Contract/Policy Number',value='10050881001',
+        confidence=.99,page=1,source_text=reference)
+    resolve_schedule_a_result(NormalizedExtractionResult(provider='Native summary',fields=[field]))
+    source=[v for v in field.validation_results if v.validator in {'source_evidence','source_value_conflict'}]
+    assert source and all(v.status=='WARN' for v in source)
+    assert field.decision=='AUTOMATIC'
+
+
+def test_eyemed_metadata_recovery_binds_premium_to_real_source_and_keeps_other_holds():
+    from app.services.schedule_a_literal_evidence import recover_parser_field_quotes,is_parser_reference
+    label='10a. Total premiums or subscription charges paid to carrier'
+    field=ExtractedField(filing_id='qa',source_field_name=label,normalized_field_name='premium',
+        mapped_rule_key='schedule_a_part_iii_10a_total_premiums_or_subscription_charges_paid_to_carrier',
+        mapped_label=label,form_type=FormType.SCHEDULE_A,value='10,191.97',page=1,
+        source_text='EyeMed vision worksheet  10050881001',status=ExtractedFieldStatus.LOW_CONFIDENCE,
+        validation_results=[ExtractionValidationResult(validator='source_value_conflict',status='ERROR',
+            reason='The available source text disagrees with the extracted value.')])
+    pages=[(1,'Payments received by carrier from plan or plan sponsor:\nName of Plan Contract or ID # Amount\nEXAMPLE 10050881001 $10,191.97\nTotal: $10,191.97')]
+    updates=recover_parser_field_quotes([field],pages)
+    assert len(updates)==1
+    recovered=updates[0][1]
+    assert recovered.value==field.value and recovered.proposed_value==field.value
+    assert recovered.page==1 and '$10,191.97' in recovered.source_text
+    assert not is_parser_reference(recovered.source_text)
+    assert not any(v.status=='ERROR' for v in recovered.validation_results)
+    conflict=field.model_copy(deep=True)
+    conflict.validation_results.append(ExtractionValidationResult(validator='candidate_conflict',status='ERROR',reason='Two source contracts disagree.'))
+    assert recover_parser_field_quotes([conflict],pages)==[]
+    approved=field.model_copy(deep=True)
+    approved.validation_results.append(ExtractionValidationResult(validator='reviewer_value',status='PASS',reason='Client-approved premium.'))
+    assert recover_parser_field_quotes([approved],pages)==[]
+    assert not is_parser_reference('EyeMed vision worksheet says premium paid is $999.00')
+    assert not is_parser_reference('EyeMed vision worksheet 10050881001: covered lives = 305')
+
+
+def test_native_eyemed_summary_fields_bind_actual_quotes_before_source_validation():
+    from app.services.extractor import extract_eyemed_schedule_a_fields
+    from app.services.schedule_a_literal_evidence import bind_parser_source_evidence,is_parser_reference
+    pages=[(1, '''Vision Insurance Information For Form 5500
+Report Start Date Report End Date
+2/1/25 1/31/26
+Information Compiled By: EyeMed Vision Care on behalf of the Fidelity Security Life Insurance Company of New York
+Payments Received by carrier from plan or plan sponsor:
+Name of Plan Contract or ID # Enrollment Group Subscribers Subscribers and dependents EIN NAIC Amount
+EXAMPLE EMPLOYER 12345671001 EXAMPLE 108 262 131111111 67288 $10,191.97
+Total: $10,191.97
+Payee Name Contract or ID # Address Line 1 City State Zip Code Amount
+EXAMPLE BROKER 12345671001 10 Main Street Boston MA 02110 $733.57
+Total: $733.57
+''')]
+    fields=extract_eyemed_schedule_a_fields(pages)
+    assert fields
+    bind_parser_source_evidence(fields,pages)
+    resolve_schedule_a_result(NormalizedExtractionResult(provider='Native EyeMed summary',fields=fields))
+    checked=[f for f in fields if f.field_name.startswith(('1a.','1b.','1c.','1e.','10a.'))]
+    assert len(checked)==5
+    assert all(f.decision=='AUTOMATIC' and f.source_text and not is_parser_reference(f.source_text) for f in checked)
+    assert not any(v.status=='ERROR' for f in checked for v in f.validation_results)

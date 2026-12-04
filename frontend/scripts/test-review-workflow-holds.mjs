@@ -11,7 +11,7 @@ import ts from "typescript";
 
 const source = await readFile(new URL("../src/pages/FilingReviewPage.tsx", import.meta.url), "utf8");
 const ast = ts.createSourceFile("review.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-const names = ["brokerRowValidationIssues", "AutomationWorkflowNotice", "PlanYearConflictPanel", "localAgentStatusLabel", "uniqueAutomationReasonLabels", "reviewBlockingFields", "groupForComparison", "reviewedStatusLabel", "isActionRequiredRow", "isDecisionTabRow", "ReviewDecisionTableRow"];
+const names = ["automationNeedsNoOperatorAction", "ScheduleAGroupOverview", "brokerRowValidationIssues", "AutomationWorkflowNotice", "PlanYearConflictPanel", "localAgentStatusLabel", "uniqueAutomationReasonLabels", "reviewBlockingFields", "groupForComparison", "reviewedStatusLabel", "isActionRequiredRow", "isDecisionTabRow", "ReviewDecisionTableRow"];
 const declarations = [];
 function collect(node) {
   if (ts.isFunctionDeclaration(node) && names.includes(node.name?.text)) declarations.push(node);
@@ -22,12 +22,42 @@ const runtime = ts.transpileModule(declarations.map((s) => s.getText(ast)).join(
   compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
 }).outputText;
 const context = {
+  formatFilingDisplayName: (name) => name,
   React, ...icons, planYearConflictRequired: true, actionRequiredRows: [], brokerActionRequiredCount: 1,
+  Link: ({ to, children, ...props }) => React.createElement("a", { href: to, ...props }, children),
   needsDecisionRows: [], stagedRowCount: 0,
   setActiveTab() {}, setStatusFilter() {}, setPriorityFilter() {}, setSectionFilter() {},
   setFormFilter() {}, setContractTypeFilter() {},
 };
 const api = runInNewContext(`${runtime}\n({ ${names.join(",")} })`, context);
+for (const status of ["PROCESSING", "BRING_FORWARD_REQUIRED", "SAFE_TO_SEND"]) {
+  assert.equal(api.automationNeedsNoOperatorAction({automation_status: status,
+    automation_next_action: "VALIDATION_ONLY", automation_validation_run_id: "held-run"}, 0), false,
+  "A suppressed validation run must expose its comparison instead of claiming that sending is running.");
+}
+assert.equal(api.automationNeedsNoOperatorAction({automation_status: "PROCESSING"}, 1), false,
+  "Visible broker or workflow holds cannot be hidden behind a processing summary.");
+assert.equal(api.automationNeedsNoOperatorAction({automation_status: "BRING_FORWARD_REQUIRED",
+  automation_next_action: "CONFIRM_BRING_FORWARD"}), false);
+assert.equal(api.automationNeedsNoOperatorAction({automation_status: "BRING_FORWARD_REQUIRED",
+  automation_next_action: "AUTOMATE_BRING_FORWARD"}), true);
+assert.equal(api.automationNeedsNoOperatorAction({automation_status: "SAFE_TO_SEND",
+  automation_next_action: "AUTO_SEND"}), true);
+assert.equal(api.automationNeedsNoOperatorAction({automation_status: "COMPLETED",
+  automation_validation_run_id: "held-run"}), true, "An existing verified completion remains available.");
+const groupOverview = renderToStaticMarkup(React.createElement(api.ScheduleAGroupOverview, {
+  filing: { file_name: "Separate policies.pdf", automation_validation_run_id: "held-run", schedule_a_groups: [
+    { filing_id: "eligible", label: "Life", pages: [1, 2], ready: true, decision_required_count: 0, automation_status: "SAFE_TO_SEND", automation_reasons: [] },
+    { filing_id: "conflict", label: "Disability", pages: [3, 4], ready: true, decision_required_count: 1, automation_status: "ACTION_NEEDED", automation_reasons: ["Policy date conflict"] },
+  ] }, busy: false, onRefresh() {}, toast: null,
+}));
+assert.match(groupOverview, /href="\/filings\/eligible"/);
+assert.match(groupOverview, /href="\/filings\/conflict"/);
+assert.match(groupOverview, /Ready/);
+assert.match(groupOverview, /Needs attention/);
+assert.match(groupOverview, /Policy date conflict/);
+assert.match(groupOverview, /Validation only/);
+assert.doesNotMatch(groupOverview, /Send to FT Williams|>Approve</, "A combined upload must not expose a combined send or approval.");
 const row = {
   name: "TEST BROKER", organization_code: "3", zip_code: "50398", decision: "REVIEW_REQUIRED",
   validation_results: [{ validator: "source_zip_shape", status: "ERROR", reason: "Printed ZIP is incomplete." }],

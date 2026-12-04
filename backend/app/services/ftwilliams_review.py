@@ -129,11 +129,39 @@ def clear_ftw_current_snapshot_cache() -> None:
 
 def _is_source_less_zero_default(field: ExtractedField) -> bool:
     """Treat an unsourced parser default of zero as missing, not extracted data."""
-    if field.status == ExtractedFieldStatus.EDITED:
+    from app.services.schedule_a_classification import NONEXPERIENCE_ZERO_RULES
+    from app.services.single_value_policy import informational_validation
+
+    if (
+        field.status in {ExtractedFieldStatus.EDITED, ExtractedFieldStatus.IGNORED}
+        or field.keep_current_context
+        or re.search(r"reviewer|manual|client[- ]approved|the client approved", field.status_reason or "", re.I)
+        or any(
+            validation.status == "PASS"
+            and re.search(r"client[- ]approved|the client approved", validation.reason or "", re.I)
+            for validation in field.validation_results
+        )
+    ):
         return False
     if str(field.source_text or "").strip() or field.page is not None:
         return False
-    if not re.search(r'\bdefault\b', str(field.status_reason or ''), re.I):
+    if any(validation.status == "ERROR" and not informational_validation(validation)
+           for validation in field.validation_results):
+        return False
+    # This known classification fallback contains no extracted amount. Omitting
+    # its optional update does not accept a classification or approve evidence.
+    unwritten_classification_default = (
+        field.form_type == FormType.SCHEDULE_A
+        and field.mapped_rule_key in NONEXPERIENCE_ZERO_RULES
+        and field.status == ExtractedFieldStatus.LOW_CONFIDENCE
+        and not str(field.value or "").strip()
+        and str(field.proposed_value or "").strip() in {"0", "0.00"}
+        and field.status_reason == (
+            "Automatically derived as zero for a nonexperience-rated Schedule A, but needs Review "
+            "because page-level classification evidence is missing or uncertain."
+        )
+    )
+    if not unwritten_classification_default and not re.search(r'\bdefault\b', str(field.status_reason or ''), re.I):
         # An explicit extracted zero is a value. Missing provenance alone does
         # not establish that the parser invented it.
         return False
@@ -238,10 +266,21 @@ class FTWilliamsReviewService:
             if not filing or filing.id != filing_id:
                 raise ValueError("Filing not found")
 
+        from app.services.schedule_a_group_workflow import assert_group_current,prepare_group_reviews
+        await assert_group_current(filing,repo)
+        if filing.schedule_a_grouping_state=='PREPARING':
+            from app.services.schedule_a_group_workflow import create_schedule_a_groups
+            await create_schedule_a_groups(repo,filing_id)
+            filing=await repo.get_filing(filing_id) or filing
+        if filing.schedule_a_group_ids:
+            return await prepare_group_reviews(repo,filing,self,send_queries=send_queries)
+
         from app.services.stored_scalar_review import recheck_stored_scalars
         filing, fields = await recheck_stored_scalars(repo, filing, fields)
         from app.services.schedule_a_source_verification import verify_stored_schedule_a_source
         filing, fields = await verify_stored_schedule_a_source(repo, filing, fields)
+        if filing.schedule_a_group_ids:
+            return await prepare_group_reviews(repo,filing,self,send_queries=send_queries)
         existing_review = self._discard_unsubmitted_auto_new_target_after_source_change(
             existing_review, fields,
         )
@@ -357,6 +396,7 @@ class FTWilliamsReviewService:
                     current_query_payload_base,
                     existing_review,
                     reuse_current_snapshot=reuse_current_snapshot,
+                    source_group_benefit=filing.schedule_a_source_group.benefit if filing.schedule_a_source_group else None,
                 )
                 query_request_xmls.extend(query_result["query_request_xmls"])
                 query_response_xmls.extend(query_result["query_response_xmls"])
@@ -564,7 +604,11 @@ class FTWilliamsReviewService:
             )
         )
         existing_identity = self._identity_from_review(existing_review) if existing_review else {}
-        if not schedule_destination_missing and existing_review and existing_review.ftw_seq_no:
+        fresh_group_unmatched=bool(filing.schedule_a_source_group and send_queries
+            and current_query_complete is True and not current_query_failed and matched_schedule_a is None
+            and existing_review and not existing_review.update_attempted_count and not active_failure
+            and existing_review.status not in {FTWilliamsReviewStatus.UPDATE_SENT,FTWilliamsReviewStatus.UPDATE_FAILED,FTWilliamsReviewStatus.UPDATE_UNKNOWN})
+        if not schedule_destination_missing and not fresh_group_unmatched and existing_review and existing_review.ftw_seq_no:
             existing_identity["ftw_seq_no"] = existing_review.ftw_seq_no
         identity = review_identity_base | existing_identity | self._identity_from_status(matched_schedule_a)
         broker_binding = self._broker_review_binding_identity(identity, create_new_schedule_a,
@@ -687,6 +731,8 @@ class FTWilliamsReviewService:
             plan_lookup=plan_lookup,
         )
 
+        from app.services.schedule_a_group_workflow import source_group_matching_fields
+        matching_fields=source_group_matching_fields(fields,filing.schedule_a_source_group.benefit if filing.schedule_a_source_group else None)
         review = FTWilliamsReview(
             filing_id=filing_id,
             status=(
@@ -720,7 +766,7 @@ class FTWilliamsReviewService:
             plan_year_resolution_begin=(existing_review.plan_year_resolution_begin if plan_year_resolution and existing_review else None),
             plan_year_resolution_end=(existing_review.plan_year_resolution_end if plan_year_resolution and existing_review else None),
             schedule_a_match=(
-                self._schedule_match_payload_preserving_decision(matched_schedule_a, fields, existing_review)
+                self._schedule_match_payload_preserving_decision(matched_schedule_a, matching_fields, existing_review)
                 if matched_schedule_a
                 else automatic_schedule_a_match
                 if automatic_schedule_a_match
@@ -858,6 +904,19 @@ class FTWilliamsReviewService:
         self._mark_broker_review_destination(review, fields)
         decision_counts = self._review_decision_count_updates(review)
         review = review.model_copy(update=decision_counts)
+        validation_history = bool(existing_review and await repo.validation_hold_for_filing(filing_id))
+        if validation_history:
+            # Validation refreshes the comparison, not the historical send.
+            # In particular, legacy NO_CHANGE completions have no receipt or
+            # per-field send results; rebuilding them must not erase history.
+            review = review.model_copy(update={key: deepcopy(getattr(existing_review, key)) for key in (
+                'update_receipt', 'update_attempted_count', 'update_confirmed_count',
+                'update_remaining_count', 'update_results', 'update_retry_count',
+                'update_response_xml', 'update_verification_attempted',
+                'update_verification_success', 'update_verification_mismatches',
+                'update_verification_request_xml', 'update_verification_response_xml',
+                'update_readback_observations',
+            )})
         review = await repo.upsert_ftwilliams_review(review)
         filing_contract_updates = {
             "schedule_a_contract_type": extracted_contract_classification.contract_type,
@@ -874,6 +933,11 @@ class FTWilliamsReviewService:
         filing_contract_updates |= self._review_field_count_updates(fields, classification_relevant_fields)
         filing_contract_updates |= decision_counts
         filing_contract_updates |= self.verified_outcome_summary(review)
+        if validation_history:
+            filing_contract_updates |= {key: getattr(filing, key) for key in (
+                'verified_update_count', 'verified_update_at', 'verified_update_action',
+                'verified_receipt_id', 'approved_at', 'automation_completed_at',
+            )}
         if ftw_contract_classification:
             filing_contract_updates |= {
                 "ftw_schedule_a_contract_type": ftw_contract_classification.contract_type,
@@ -2945,6 +3009,7 @@ class FTWilliamsReviewService:
         existing_review: FTWilliamsReview | None,
         *,
         reuse_current_snapshot: bool = False,
+        source_group_benefit: str | None = None,
     ) -> dict:
         target_year = str(query_payload_base.get("year") or "").strip()
         result = await self._run_current_queries_for_year(
@@ -2952,6 +3017,7 @@ class FTWilliamsReviewService:
             query_payload_base,
             existing_review,
             reuse_current_snapshot=reuse_current_snapshot,
+            source_group_benefit=source_group_benefit,
         )
         expects_form_5500 = any(field.form_type == FormType.FORM_5500 for field in fields)
         expects_schedule_a = any(field.form_type == FormType.SCHEDULE_A for field in fields)
@@ -3008,7 +3074,10 @@ class FTWilliamsReviewService:
         existing_review: FTWilliamsReview | None,
         *,
         reuse_current_snapshot: bool = False,
+        source_group_benefit: str | None = None,
     ) -> dict:
+        from app.services.schedule_a_group_workflow import source_group_matching_fields
+        matching_fields=source_group_matching_fields(fields,source_group_benefit)
         snapshot = await self._current_data_snapshot(
             query_payload_base,
             reuse=reuse_current_snapshot,
@@ -3028,7 +3097,7 @@ class FTWilliamsReviewService:
         existing_create_new = bool((existing_match or {}).get("create_new"))
         tied_schedule_a = False
         if schedule_statuses:
-            schedule_a_candidates = self._schedule_candidate_payloads(schedule_statuses, fields)
+            schedule_a_candidates = self._schedule_candidate_payloads(schedule_statuses, matching_fields)
             schedule_a_records = self._schedule_record_payloads(schedule_statuses)
             manual_sequence = (
                 str((existing_match or {}).get("ftw_seq_no") or "").strip()
@@ -3101,7 +3170,7 @@ class FTWilliamsReviewService:
                     None,
                 )
             elif not existing_create_new:
-                top_matches = self._top_schedule_a_matches(fields, schedule_statuses)
+                top_matches = self._top_schedule_a_matches(matching_fields, schedule_statuses)
                 tied_schedule_a = len(top_matches) > 1
                 if len(top_matches) == 1:
                     matched_schedule_a = top_matches[0]
@@ -5509,7 +5578,7 @@ class FTWilliamsReviewService:
     ) -> list[FTWilliamsComparisonField]:
         from app.services.single_value_policy import restore_single_value_proposal, scalar_issues
         from app.services.schedule_a_scalar_context import normalize_money_proposal
-        from app.services.carrier_spelling import source_verified_carrier_spelling, source_verified_carrier_shorthand
+        from app.services.carrier_spelling import source_verified_carrier_spelling, source_verified_carrier_shorthand, source_verified_carrier_reporter
         for field in fields:
             restore_single_value_proposal(field)
             normalize_money_proposal(field)
@@ -5544,7 +5613,7 @@ class FTWilliamsReviewService:
             proposed_value = extracted_proposed_value if extracted_proposed_value.strip() else current_value
             update_allowed = update_field_ids is None or id(field) in update_field_ids
             update_exclusion_reason = None
-            if not update_allowed and not orphaned_code_default:
+            if not update_allowed and not skip_extracted_default:
                 if field.form_type == FormType.FORM_5500:
                     update_exclusion_reason = self._unsafe_form_5500_field_reason(field, current_values)
                 elif field.form_type == FormType.SCHEDULE_A:
@@ -5584,6 +5653,13 @@ class FTWilliamsReviewService:
                 validation_status = "REVIEW_REQUIRED"
                 validation_message = update_exclusion_reason
                 validation_blocking = True
+            if source_less_zero_default and current_value.strip() and update_tag:
+                try:
+                    self._validated_field_value(field.model_copy(update={"proposed_value": current_value}))
+                except FTWPayloadValidationError as exc:
+                    validation_status = "INVALID"
+                    validation_message = "The current FT Williams value needs review: " + exc.issues[0].reason
+                    validation_blocking = True
             retains_matching_current = (
                 field.form_type == FormType.SCHEDULE_A
                 and field.status == ExtractedFieldStatus.LOW_CONFIDENCE
@@ -5597,7 +5673,10 @@ class FTWilliamsReviewService:
                 ))
                 and not values_meaningfully_different(current_value, field.value, tag=tag)
             )
-            if scalar_blockers and field.status == ExtractedFieldStatus.LOW_CONFIDENCE and not retains_matching_current:
+            if (
+                scalar_blockers and field.status == ExtractedFieldStatus.LOW_CONFIDENCE
+                and not retains_matching_current and not source_less_zero_default
+            ):
                 validation_status = 'REVIEW_REQUIRED'
                 validation_message = '; '.join(scalar_blockers)
                 validation_blocking = True
@@ -5655,10 +5734,12 @@ class FTWilliamsReviewService:
             retained_matching_noop = False
             noop_candidate = extracted_proposed_value.strip() or str(field.value or "").strip()
             verified_carrier_shorthand = tag == "InsCarrierName" and source_verified_carrier_shorthand(field,fields,current_values)
+            verified_carrier_reporter = tag == "InsCarrierName" and source_verified_carrier_reporter(field,fields,current_values)
             if (field.form_type == FormType.SCHEDULE_A and update_tag
                     and tag not in {"InsFailProvideInfoInd", "InsCarrierEIN", "InsContractNum"} and not skip_extracted_default
                     and current_value.strip() and noop_candidate and not invalid_current_value
-                    and (not values_meaningfully_different(current_value, noop_candidate, tag=tag) or verified_carrier_shorthand)):
+                    and (not values_meaningfully_different(current_value, noop_candidate, tag=tag)
+                         or verified_carrier_shorthand or verified_carrier_reporter)):
                 try:
                     # Retaining an already stored value is not approval of its
                     # extraction. Require a valid field format, keep source
@@ -5673,7 +5754,7 @@ class FTWilliamsReviewService:
                     validation_status = "VALID"
                     validation_message = "The existing FT Williams value is retained without a write; extracted source checks remain recorded."
                     validation_blocking = False
-                    if verified_carrier_shorthand:
+                    if verified_carrier_shorthand or verified_carrier_reporter:
                         proposed_value = current_value
             update_included = bool(
                 tag
@@ -5692,6 +5773,10 @@ class FTWilliamsReviewService:
             elif retains_matching_current:
                 decision = FTWFieldDecision.NO_CHANGE
                 decision_reason = (
+                    "The source identifies the stored reporting name as acting on behalf of this legal carrier for the same EIN and contract; existing name retained without a write."
+                    if verified_carrier_reporter else
+                    "The source-supported EIN and contract agree and only generic legal wording differs; existing carrier name retained without a write."
+                    if verified_carrier_shorthand else
                     "The existing FT Williams value already matches; no update or source approval is required."
                     if retained_matching_noop else
                     "The worksheet and FT Williams agree on the dates for the printed policy period. No update is required."
@@ -5700,10 +5785,20 @@ class FTWilliamsReviewService:
             elif not extracted_proposed_value.strip():
                 if current_value.strip():
                     decision = FTWFieldDecision.KEEP_CURRENT
-                    decision_reason = "Extraction is blank, so the current FT Williams value will be preserved."
+                    decision_reason = (
+                        "No source amount was extracted; the automatic zero is omitted and the current "
+                        "FT Williams value is retained without a write."
+                        if source_less_zero_default
+                        else "Extraction is blank, so the current FT Williams value will be preserved."
+                    )
                 else:
                     decision = FTWFieldDecision.SKIP_EMPTY
-                    decision_reason = "Extraction and FT Williams are both blank, so the field will be skipped."
+                    decision_reason = (
+                        "No source amount was extracted; the automatic zero is omitted and the empty "
+                        "field is skipped without a write."
+                        if source_less_zero_default
+                        else "Extraction and FT Williams are both blank, so the field will be skipped."
+                    )
             elif not changed:
                 decision = FTWFieldDecision.NO_CHANGE
                 decision_reason = "The extracted and current FT Williams values match."
@@ -5799,6 +5894,8 @@ class FTWilliamsReviewService:
             if field.status == ExtractedFieldStatus.LOW_CONFIDENCE and scalar_issues(field)[0]:
                 continue
             if field.form_type != form_type:
+                continue
+            if _is_source_less_zero_default(field):
                 continue
             if not resolve_ftw_update_tag(field):
                 continue
@@ -7118,7 +7215,11 @@ class FTWilliamsReviewService:
             and identity_pairs[2][1]
             and identity_pairs[2][0] != identity_pairs[2][1]
         )
-        return contract_conflict or ein_conflict or naic_conflict
+        benefit_tags={'HealthInd','DentalInd','VisionInd','LifeInsurInd','LongTermDisabInd','TempDisabInd'}
+        source_benefits={tag for tag in benefit_tags if self._indicator_is_true(extracted_by_tag.get(tag))}
+        current_benefits={tag for tag in benefit_tags if self._indicator_is_true(query_results.get(tag))}
+        benefit_conflict=bool(source_benefits and current_benefits and source_benefits.isdisjoint(current_benefits))
+        return contract_conflict or ein_conflict or naic_conflict or benefit_conflict
 
     def _merge_schedule_statuses(
         self,

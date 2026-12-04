@@ -34,9 +34,16 @@ def review_targets(review):
 
 
 async def assert_filing_mutations_allowed(filing_id, repo=None):
-    run_id = await (repo or get_repository()).validation_hold_for_filing(filing_id)
+    repo=repo or get_repository()
+    run_id = await repo.validation_hold_for_filing(filing_id)
     if run_id:
         raise ValidationWriteBlocked(f"Validation run {run_id} is evaluation-only; approval and FT Williams writes are suppressed.")
+    filing=await repo.get_filing(filing_id)
+    if filing:
+        if filing.schedule_a_group_ids or filing.schedule_a_grouping_state:
+            raise ValueError('Choose an individual Schedule A group; the combined source package cannot be sent as one schedule.')
+        from app.services.schedule_a_group_workflow import assert_group_current
+        await assert_group_current(filing,repo)
 
 
 async def assert_xml_mutations_allowed(request_xml, repo=None):
@@ -149,11 +156,28 @@ class AutomationValidationService:
         if source_binding(filing) != run.source_bindings.get(filing_id):
             raise ValueError("Source package changed during evaluation; its send hold remains active.")
         decision = FTWAutomationPolicy().evaluate(filing, review, fields)
+        group_results=[]
+        if filing.schedule_a_group_ids:
+            # The frozen scope still contains the original upload. Its
+            # immutable page views are evaluated separately, never counted as
+            # new client packages or combined into one FTW proposal.
+            from app.services.schedule_a_group_workflow import assert_group_current
+            for fid in filing.schedule_a_group_ids:
+                child=await self.repo.get_filing(fid)
+                if not child:raise ValueError('A source group is unavailable for validation.')
+                await assert_group_current(child,self.repo)
+                child_review=await self.repo.get_ftwilliams_review(fid)
+                child_decision=FTWAutomationPolicy().evaluate(child,child_review,await self.repo.list_fields(fid))
+                group_results.append({'filing_id':fid,'original_pages':child.schedule_a_source_group.pages,
+                    'view_sha256':child.schedule_a_source_group.view_sha256,'decision':child_decision.model_dump(mode='json')})
+            from app.services.ftwilliams_automation import FTWAutomationService
+            decision=await FTWAutomationService(repo=self.repo).run(filing_id,review=review)
         result = {"filing_id": filing_id, "writes_suppressed": True, "source_binding": run.source_bindings[filing_id],
                   "decision": decision.model_dump(mode="json"), "review_available": review is not None}
+        if group_results:result['schedule_a_groups']=group_results
         await self.repo.update_validation_run(run_id, {"results." + filing_id: result})
         # This updates operational labels only. The worker's validation branch
         # never calls approve_and_update, creates a copy job or queries FTW.
         from app.services.ftwilliams_automation import FTWAutomationService
-        await FTWAutomationService(repo=self.repo).run(filing_id, review=review)
+        if not group_results:await FTWAutomationService(repo=self.repo).run(filing_id, review=review)
         return result

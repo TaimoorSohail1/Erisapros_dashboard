@@ -335,6 +335,10 @@ def _validate_source_evidence(
     if is_approved_missing_field_default(field):
         return ExtractionValidationResult(validator="source_evidence", status="PASS",
             reason="Value follows the customer-approved missing-value default; no printed value or OCR confidence is claimed.")
+    from app.services.schedule_a_kaiser_statement import supported_kaiser_role
+    kaiser_role = supported_kaiser_role(field)
+    if kaiser_role:
+        return ExtractionValidationResult(validator="source_evidence", status="PASS", reason=kaiser_role)
     from app.services.schedule_a_confirmed_clarifications import has_confirmed_rule
     if field.field_name.strip().lower().startswith("1e.") and has_confirmed_rule(field, "count_from_6a2"):
         from app.services.schedule_a_confirmed_clarifications import WORKSHEET_PROVIDER
@@ -522,6 +526,15 @@ def _validate_persons_covered_semantics(
             return _result("persons_covered_semantics", True,
                 "Client-approved worksheet line 6(a)(2) replaces the printed carrier count. Original PDF evidence is retained but does not override that verified replacement.", field.value)
     extracted = str(field.value or "").replace(",", "").strip()
+    from app.services.schedule_a_lives_column import beginning_ending_counts
+    pairs=set().union(*(beginning_ending_counts(text) for text in
+        [field.source_text or '',*(e.source_text or '' for e in field.evidence)]))
+    if pairs:
+        endings={end for _,end in pairs}
+        valid=len(endings)==1 and extracted in endings
+        return _result('persons_covered_semantics',valid,
+            'Selected the explicitly labelled ending covered-lives count.' if valid
+            else 'Persons covered at policy year end must use the ending count; the beginning count or competing ending counts need source correction.',extracted)
     from app.services.schedule_a_printed_totals import (
         COVERED_EXPOSURES_PROVIDER, COVERED_MEMBERS_PROVIDER, COVERED_TOTAL_PROVIDER,
         covered_member_counts, covered_total, last_month_exposure_count,
@@ -557,6 +570,8 @@ def _validate_persons_covered_semantics(
     from app.services.schedule_a_scalar_context import covered_context
     evidence_text = covered_context(field)
     normalized = re.sub(r"\s+", " ", evidence_text).strip().lower()
+    ending_pattern = r"(?:approximate\s+number\s+of\s+)?(?:persons?|people|lives?)\s+covered\s+at\s+(?:the\s+)?end\s+of\s+(?:the\s+)?(?:policy(?:\s+(?:or\s+)?contract)?|contract|plan)\s+year\s*:?\s*([\d,]+)(?![\d,.])"
+    ending_totals = {match.group(1).replace(",", "") for match in re.finditer(ending_pattern, normalized, re.I)}
     explicit_totals = {
         match.group(1).replace(",", "")
         for pattern in (
@@ -566,7 +581,10 @@ def _validate_persons_covered_semantics(
             r"(?:approximate\s+number\s+of\s+)?employees\s+covered\s+at\s+(?:the\s+)?end\s+of\s+(?:the\s+)?plan\s+year\D{0,24}([\d,]+)",
         )
         for match in re.finditer(pattern, normalized, re.IGNORECASE)
-    }
+    } | ending_totals
+    if ending_totals and len(explicit_totals) != 1:
+        return _result("persons_covered_semantics", False,
+            "Competing printed covered-population totals require source correction.", extracted)
     if re.search(r"\b(?:subscribers?|members?|dependents?)\b", normalized):
         explicit_totals.update(
             match.group(1).replace(",", "")
@@ -758,9 +776,9 @@ def _validate_naic(value: str) -> ExtractionValidationResult:
 def _validate_contract(value: str) -> ExtractionValidationResult:
     clean = re.sub(r"\s+", " ", value).strip()
     looks_like_date = bool(re.fullmatch(r"\d{1,2}[/-]\d{1,2}[/-]\d{2,4}", clean))
-    valid = bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ./_-]{1,79}", clean)) and not looks_like_date
+    valid = bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ,./_-]{1,79}", clean)) and not looks_like_date
     placeholder = clean.casefold().rstrip("#:. ")
-    valid = valid and placeholder not in {
+    placeholders = {
         "contract",
         "contract number",
         "contract/policy number",
@@ -777,6 +795,12 @@ def _validate_contract(value: str) -> ExtractionValidationResult:
         "na",
         "multiple",
     }
+    valid = valid and placeholder not in placeholders
+    if ',' in clean:
+        parts=[part.strip() for part in clean.split(',')]
+        valid=valid and all(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9 ./_-]*',part)
+            and part.casefold().rstrip('#:. ') not in placeholders
+            and not re.fullmatch(r'\d{1,2}[/-]\d{1,2}[/-]\d{2,4}',part) for part in parts)
     return _result("contract_identifier", valid, "Valid contract identifier." if valid else "Value is a heading, date, or invalid contract identifier.", clean)
 
 
@@ -1040,8 +1064,10 @@ def _validate_broker_rows(
                 )
             )
         normalized_name = re.sub(r"\s+", " ", broker_name).strip(" .:-").lower()
+        from app.services.broker_recipient_names import is_missing_recipient_name
+        missing_recipient=is_missing_recipient_name(broker_name)
         name_is_noise = (
-            normalized_name in _BROKER_NOISE_NAMES
+            missing_recipient or normalized_name in _BROKER_NOISE_NAMES
             or bool(re.fullmatch(r"\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?", normalized_name))
             or normalized_name.startswith(("amount of ", "total ", "policy year", "contract year"))
         )
@@ -1049,7 +1075,8 @@ def _validate_broker_rows(
             ExtractionValidationResult(
                 validator="broker_name_semantics",
                 status="ERROR" if name_is_noise else "PASS",
-                reason="Broker name looks like a date, month, heading, or table label." if name_is_noise else "Broker name is semantically plausible.",
+                reason=("Source supplies a missing-name placeholder instead of a named payment recipient. Confirm the actual recipient; no broker was inferred."
+                    if missing_recipient else "Broker name looks like a date, month, heading, or table label." if name_is_noise else "Broker name is semantically plausible."),
             )
         )
         commission_source = str(row.commission_source_text or "").lower()
