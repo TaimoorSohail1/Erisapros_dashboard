@@ -5600,6 +5600,7 @@ class FTWilliamsReviewService:
         from app.services.schedule_a_source_verification import _reviewer_owned
         from app.services.schedule_a_scalar_context import normalize_money_proposal
         from app.services.carrier_spelling import source_verified_carrier_spelling, source_verified_carrier_shorthand, source_verified_carrier_reporter
+        from app.services.schedule_a_policy_aliases import verified_contract_equivalence
         for field in fields:
             restore_single_value_proposal(field)
             normalize_money_proposal(field)
@@ -5645,6 +5646,9 @@ class FTWilliamsReviewService:
                 or schedule_a_contract_type_allows_rule(schedule_a_contract_type, field.mapped_rule_key)
             )
             changed = values_meaningfully_different(current_value, proposed_value, tag=tag) and contract_type_allowed
+            if tag == 'InsContractNum' and verified_contract_equivalence(field,current_value,current_values=current_values):
+                changed = False
+                proposed_value = current_value
             if (
                 field.form_type == FormType.SCHEDULE_A
                 and tag == "InsContractNum"
@@ -7256,6 +7260,11 @@ class FTWilliamsReviewService:
         top_score = max(score for score, _ in eligible)
         return [status for score, status in eligible if score == top_score]
 
+    @staticmethod
+    def _declared_policy_alias_match(fields, current_values):
+        from app.services.schedule_a_policy_aliases import declared_alias_target_match
+        return declared_alias_target_match(fields,current_values)
+
     def _schedule_identity_conflicts(
         self,
         fields: list[ExtractedField],
@@ -7298,6 +7307,7 @@ class FTWilliamsReviewService:
                     current_contract_value,
                 )
                 or self._lincoln_reporting_unit_match(fields, query_results)
+                or self._declared_policy_alias_match(fields, query_results)
             )
         )
         contract_conflict = bool(identity_pairs[0][0] and identity_pairs[0][1] and not contract_matches)
@@ -7436,7 +7446,7 @@ class FTWilliamsReviewService:
             reasons.append("Exact contract")
         elif (
             extracted_contract and current_contract and extracted_contract == current_contract
-        ) or self._lincoln_reporting_unit_match(fields, query_results):
+        ) or self._lincoln_reporting_unit_match(fields, query_results) or self._declared_policy_alias_match(fields, query_results):
             score += 8
             strong_matches += 1
             reasons.append("Contract")
@@ -8014,12 +8024,16 @@ class FTWilliamsReviewService:
             return None
         if self._possible_padded_contract_matches({'contract': contract, 'carrier_ein': carrier_ein}, records):
             return None
+        from app.services.schedule_a_policy_aliases import possible_alias_target
         for status in statuses:
             current = status.query_results or {}
+            if possible_alias_target(fields,current):
+                return None
             current_contract_value = current.get("InsContractNum") or current.get("INS_CONTRACT_NUM")
             contract_matches = (
                 self._normalize_contract(current_contract_value) == normalized_contract
                 or self._grouped_contract_matches_various(contract, current_contract_value)
+                or self._declared_policy_alias_match(fields, current)
             )
             current_ein = self._normalize_ein_digits(
                 current.get("InsCarrierEIN") or current.get("INS_CARRIER_EIN")
