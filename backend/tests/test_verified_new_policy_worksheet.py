@@ -38,6 +38,25 @@ def test_a_proved_separate_new_policy_does_not_borrow_a_carrier_only_worksheet_c
     assert all(c.decision!=FTWFieldDecision.CONFLICT for c in result.values())
 
 
+@pytest.mark.parametrize('current',['CI112725','ci112725'])
+def test_a_saved_matching_policy_does_not_reacquire_the_neighbor_conflict(current):
+    result=compare(fields(),worksheet(),{'InsContractNum':current})
+    policy=result[PREFIX+'1d_contract_policy_number']
+    assert policy.decision==FTWFieldDecision.NO_CHANGE
+    assert not policy.changed and not policy.update_included
+    assert 'different contract' in policy.decision_reason
+    from app.models import FTWilliamsReview
+    service=FTWilliamsReviewService(FakeFTWilliamsService())
+    assert not service._remaining_attempted_keys({service._comparison_field_key(policy)},
+        FTWilliamsReview(filing_id='filing',fields=list(result.values())))
+
+
+def test_the_unrelated_worksheet_exception_does_not_hide_a_current_carrier_conflict():
+    result=compare(fields(),worksheet(),{'InsContractNum':'CI112725','InsCarrierName':'Different Insurance Company'})
+    assert result[PREFIX+'1a_name_of_insurance_company'].decision==FTWFieldDecision.CONFLICT
+    assert result[PREFIX+'1d_contract_policy_number'].decision==FTWFieldDecision.NO_CHANGE
+
+
 @pytest.mark.parametrize('problem',['unproved','wrong_hash','malformed','wrong_contract','wrong_ein','wrong_period','missing_date','worksheet_period','near_suffix','existing_destination','validation_error','different_proposal'])
 def test_unverified_scope_or_an_actual_existing_destination_difference_remains_reviewed(problem):
     rows=fields();summary=worksheet();current={};sha=SHA;policy=rows[2]
