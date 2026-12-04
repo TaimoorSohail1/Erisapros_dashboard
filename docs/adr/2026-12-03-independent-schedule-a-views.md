@@ -557,3 +557,26 @@ already configured customer missing-population default with its explicit
 default evidence; never describe it as a printed zero. Preserve original
 machine candidates in the trace and continue ordinary FTW/destination checks.
 Question 11 behavior remains unchanged.
+
+### Separate source policies and carrier-only worksheet rows
+
+A unique same-carrier worksheet row is a useful lookup fallback, but does not
+prove that a different, independently verified new policy has that row's
+contract number. Suppress this fallback conflict only when the complete annual
+source identity and recipient roster bind the same original source hash, all
+identity fields are machine matched without errors or reviewer ownership, the
+source and worksheet periods agree, and the selected FTW policy has no current
+contract value. Exact-policy worksheet differences, near suffixes, grouped
+contract references, existing FTW policy differences and unknown provenance
+retain ordinary review. The source proof is server-produced, never accepted
+from provider claims. Normal destination, account and send checks still apply.
+
+### Printed attention-label punctuation at the outbound address boundary
+
+Production FTW rejected `ATTN:` at the end of a broker address with error 62;
+replacement rollback restored and verified the original Schedule A records.
+Remove only the colon after the explicit ATTN/ATTENTION address label before
+outbound normalization. Retain every address word and the original source row,
+payment and recipient. This observed format correction does not authorize
+rewriting arbitrary punctuation or changing address ownership. Schema checking
+and actual saved-value readback use the same normalized outbound contract.

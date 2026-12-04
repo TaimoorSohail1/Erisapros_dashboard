@@ -170,11 +170,12 @@ def corroborated_annual_report(content,pages,coverage=None):
 def annual_report_identity(content,pages):
  answer=corroborated_annual_report(content,pages)
  if answer is None:return []
- from app.models import NormalizedExtractionField,SourceEvidence
+ from app.models import NormalizedExtractionField,SourceEvidence,ExtractionValidationResult
  metadata=answer[0]
  pairs=[('1a. Name of Insurance Company',metadata['name'],'Name of Insurance Carrier: '),('1b. Insurance Carrier EIN',metadata['ein'],'EIN: '),('1c. NAIC Code',metadata['naic'],'NAIC Code: '),('1d. Contract/Policy Number',metadata['contract'],'Contract/Policy Number: ')]
  quote=pages[1][1]
- return [NormalizedExtractionField(field_name=label,value=value,candidate_values=[value],confidence=.99,page=2,source_text=quote,evidence=[SourceEvidence(provider='Three complete original annual-report reads',page=2,source_text=quote)]) for label,value,role in pairs]
+ proof=ExtractionValidationResult(validator='complete_native_policy_identity',status='PASS',reason='One complete annual-report policy was corroborated across original native roles, independent physical roles and all native words.',normalized_value=json.dumps({'kind':'complete_annual_report','source_sha256':answer[3].source_sha256,'contract':metadata['contract'],'ein':metadata['ein'],'period':metadata['dates']},sort_keys=True))
+ return [NormalizedExtractionField(field_name=label,value=value,candidate_values=[value],confidence=.99,page=2,source_text=quote,evidence=[SourceEvidence(provider='Three complete original annual-report reads',page=2,source_text=quote)],validation_results=[proof.model_copy(deep=True)]) for label,value,role in pairs]
 
 
 def _population_default(content,pages):
