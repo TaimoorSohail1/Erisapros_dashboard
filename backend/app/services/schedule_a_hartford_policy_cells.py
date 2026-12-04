@@ -1,7 +1,8 @@
 """Read insurer identity from a scanned, labelled four-column policy grid.
 
 Whole-page column-aware OCR and two physical-cell segmentation modes must
-agree. This is scalar source evidence; no broker, count or payment is approved.
+agree. Covered-lives recovery separately requires the same selected maximum
+across three complete, policy-owned count-column reads. Payments stay separate.
 """
 import csv
 from io import BytesIO,StringIO
@@ -45,7 +46,7 @@ def read_hartford_policy_cells(content):
         reader=PdfReader(BytesIO(content))
         if (not 1<=len(reader.pages)<=6 or reader.trailer['/Root'].get('/AcroForm')
                 or any(p.get('/Annots') or (p.extract_text() or '').strip() for p in reader.pages)):return []
-        started=time.monotonic();records=[];packet=[]
+        started=time.monotonic();records=[];packet=[];populations=[]
         with tempfile.TemporaryDirectory(prefix='hartford-policy-cells-') as temporary:
             folder=Path(temporary);source=folder/'source.pdf';source.write_bytes(content)
             def run(args,timeout=30):
@@ -60,7 +61,8 @@ def read_hartford_policy_cells(content):
                 raw=run([ocr,str(prefix.with_suffix('.jpg')),'stdout','--psm','4','tsv'],60)
                 words=[w for w in csv.DictReader(StringIO(raw),delimiter='\t') if w.get('level')=='5' and w.get('text','').strip()]
                 packet.append(' '.join(w['text'] for w in words))
-                if 'nameofinsurancecarrier' not in _key(packet[-1]):continue
+                if ('nameofinsurancecarrier' not in _key(packet[-1])
+                        and not ('approximate' in _key(packet[-1]) and 'livescovered' in _key(packet[-1]))):continue
                 binary=image.convert('L').point(lambda v:0 if v<160 else 255).filter(ImageFilter.MinFilter(11)).tobytes()
                 line=re.compile(b'\x00{'+str(int(width*.65)).encode()+b',}')
                 horizontal=_centers([y for y in range(height) if line.search(binary[y*width:(y+1)*width])])
@@ -76,6 +78,16 @@ def read_hartford_policy_cells(content):
                     if len(vertical)!=5:continue
                     bounds=[(left+12,top+12,right-12,middle-12) for left,right in zip(vertical,vertical[1:])]
                     other_headers=[whole_words(box) for box in bounds]
+                    from app.services.schedule_a_hartford_population_cells import HEADERS as POPULATION_HEADERS,read_population_grid
+                    if list(map(_header_key,other_headers))==list(map(_header_key,POPULATION_HEADERS)):
+                        try:
+                            population=read_population_grid(image,whole_words,horizontal,top,vertical,run,ocr,folder)
+                        except (ValueError,ArithmeticError):
+                            # An unread population amount must not discard separately
+                            # corroborated carrier identity cells.
+                            population=None
+                        if population:populations.append((page_number,population))
+                        continue
                     if list(map(_header_key,other_headers))!=list(map(_header_key,HEADERS)):continue
                     headers=[];reads=[]
                     for column,(left,right) in enumerate(zip(vertical,vertical[1:])):
@@ -90,7 +102,17 @@ def read_hartford_policy_cells(content):
         if ('annualstatementofpremiumsandproducercompensation' not in text or 'hartford' not in text or len(records)!=1):return []
         page,values=records[0]
         quote='; '.join(label+': '+value for label,value in zip(HEADERS,values))
-        return [NormalizedExtractionField(field_name=label,value=value,candidate_values=[value],confidence=.99,page=page,
+        fields=[NormalizedExtractionField(field_name=label,value=value,candidate_values=[value],confidence=.99,page=page,
             source_text=quote,evidence=[SourceEvidence(provider='Whole-page and physical-cell optical identity reads',page=page,source_text=quote)])
             for label,value in zip(LABELS,values)]
+        if len(populations)==1 and populations[0][1]['contracts']=={values[3]}:
+            page,population=populations[0];count=population['value']
+            quote=('Highest lives-covered count selected: '+count+'\nCounts in covered-lives column: '
+                +', '.join(population['readings'][0])+'\nPolicy Number: '+values[3]
+                +'\nApproximate # of Lives Covered\nIndependent complete count reads: '
+                +' | '.join(', '.join(values) for values in population['readings']))
+            fields.append(NormalizedExtractionField(field_name='1e. Persons Covered (End of Policy Year)',value=count,
+                candidate_values=[count],confidence=.99,page=page,source_text=quote,
+                evidence=[SourceEvidence(provider='Three complete policy-owned optical covered-lives columns',page=page,source_text=quote)]))
+        return fields
     except Exception:return []

@@ -102,6 +102,7 @@ def corroborated_benefit_identity(content,pages):
 
 def benefit_identity_candidate(field):
     from app.services.schedule_a_source_verification import _reviewer_owned
+    from app.services.schedule_a_population_recovery import population_candidate
     return (field.mapped_rule_key in LABELS and field.form_type==FormType.SCHEDULE_A
         and field.source_document_type==DocumentType.SCHEDULE_A and not _reviewer_owned(field)
         and field.proposed_value in ('',field.value)
@@ -109,6 +110,7 @@ def benefit_identity_candidate(field):
             or (field.status==ExtractedFieldStatus.MISSING and not field.value.strip())
             or (field.status==ExtractedFieldStatus.LOW_CONFIDENCE and (
                 field.status_reason in {LEGACY_REASON,LEGACY_MISSING_QUOTE}
+                or (field.mapped_rule_key=='schedule_a_part_i_1e_persons_covered_end_of_policy_year' and population_candidate(field))
                 or (not field.validation_results and re.fullmatch(r'Confidence \d+% is below the \d+% review threshold\.',field.status_reason or ''))
                 or any(v.status=='ERROR' and v.validator in {'candidate_conflict','source_value_conflict','contract_identifier','persons_covered_semantics'} for v in field.validation_results)))))
 
@@ -146,7 +148,7 @@ def benefit_identity_updates(content,pages,fields):
         updates.append((field,field.model_copy(update={'value':native.value,'proposed_value':'' if blocked else native.value,
             'page':native.page,'source_text':native.source_text,'confidence':.99,'validation_results':validations,
             'status':ExtractedFieldStatus.LOW_CONFIDENCE if blocked else ExtractedFieldStatus.MATCHED,
-            'status_reason':field.status_reason if blocked else 'Carrier and master-policy roles verified against both complete native source reads; form labels and coverage counts excluded.',
+            'status_reason':field.status_reason if blocked else 'Labelled Schedule A policy roles verified against independent source reads.',
             'updated_at':datetime.utcnow()},deep=True)))
     return updates
 
