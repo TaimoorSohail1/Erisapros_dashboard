@@ -807,6 +807,19 @@ class MongoRepository(Repository):
                 "status": 1,
                 "created_at": 1,
                 "updated_at": 1,
+                # Group overview and parent counters consume these values.
+                # Omitting them constructs default disabled/empty Filing
+                # models and makes existing, ready children look unavailable.
+                "schedule_a_parent_filing_id": 1,
+                "schedule_a_source_group": 1,
+                "automation_status": 1,
+                "automation_reasons": 1,
+                "decision_required_count": 1,
+                "blocked_field_count": 1,
+                "will_update_count": 1,
+                "kept_current_count": 1,
+                "skipped_empty_count": 1,
+                "unchanged_count": 1,
             },
         ).to_list(len(object_ids))
         return [from_mongo(doc, Filing) for doc in docs]
