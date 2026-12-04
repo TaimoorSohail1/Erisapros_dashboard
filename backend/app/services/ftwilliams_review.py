@@ -6240,7 +6240,7 @@ class FTWilliamsReviewService:
         summary = self._matching_plan_worksheet_summary(fields, summaries)
         if not summary:
             return
-        if self._verified_separate_new_policy(fields,comparisons,summary,verified_source_sha256):
+        if self._verified_separate_source_policy(fields,comparisons,summary,verified_source_sha256):
             policy=next(c for c in comparisons if c.rule_key=='schedule_a_part_i_1d_contract_policy_number')
             policy.decision_reason=(f'{policy.decision_reason or ""} The independently verified source policy is a different contract from the carrier-only worksheet row; normal destination and account checks still apply.').strip()
             return
@@ -6353,12 +6353,14 @@ class FTWilliamsReviewService:
             return None
         return getattr(roster,'source_sha256',None) if broker_roster_is_complete(rows,roster) else None
 
-    def _verified_separate_new_policy(self,fields,comparisons,summary,source_sha256):
+    def _verified_separate_source_policy(self,fields,comparisons,summary,source_sha256):
         """Do not turn a carrier-only neighbor into a new policy's authority.
 
         This does not choose a destination, approve a field or suppress an FTW
-        conflict. An existing policy value, near policy, different year or
+        conflict. A different existing policy, near policy, different year or
         unverified source continues through the ordinary worksheet checks.
+        The verified source policy must remain unrelated to the neighboring
+        worksheet row after it has been created and queried back from FTW.
         """
         if not re.fullmatch(r'[a-f0-9]{64}',str(source_sha256 or '')):return False
         keys=['1a_name_of_insurance_company','1b_insurance_carrier_ein','1d_contract_policy_number',
@@ -6376,7 +6378,9 @@ class FTWilliamsReviewService:
             selected.append(field)
         carrier,ein,policy,begin,end=selected
         comparison=next((c for c in comparisons if c.rule_key==policy.mapped_rule_key),None)
-        if comparison is None or str(comparison.current_value or '').strip():return False
+        if comparison is None:return False
+        current=self._normalize_contract(comparison.current_value or '')
+        if current and current!=self._normalize_contract(policy.value):return False
         reference=str(self._summary_attr(summary,'account_number') or '').strip()
         if not reference or re.search(r'[/,;]',reference):return False
         first,second=self._normalize_contract(policy.value),self._normalize_contract(reference)

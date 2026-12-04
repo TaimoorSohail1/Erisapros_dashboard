@@ -566,7 +566,9 @@ contract number. Suppress this fallback conflict only when the complete annual
 source identity and recipient roster bind the same original source hash, all
 identity fields are machine matched without errors or reviewer ownership, the
 source and worksheet periods agree, and the selected FTW policy has no current
-contract value. Exact-policy worksheet differences, near suffixes, grouped
+contract value or already matches the verified source contract. Keep this proof
+after creation/readback; the unrelated neighbor must not regain authority merely
+because the new policy was saved. Exact-policy worksheet differences, near suffixes, grouped
 contract references, existing FTW policy differences and unknown provenance
 retain ordinary review. The source proof is server-produced, never accepted
 from provider claims. Normal destination, account and send checks still apply.
