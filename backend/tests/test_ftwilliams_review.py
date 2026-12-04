@@ -5421,6 +5421,12 @@ class FTWilliamsReviewFlowTests(unittest.TestCase):
         self.assertIsNone(final_checks_failed.error_message)
 
     def test_retry_reconciles_an_already_applied_update_without_sending_a_noop_payload(self):
+        self._run_reconciled_noop_retry(prior_attempt=True)
+
+    def test_preflight_failure_reconciles_matching_current_data_without_a_send_receipt(self):
+        self._run_reconciled_noop_retry(prior_attempt=False)
+
+    def _run_reconciled_noop_retry(self, *, prior_attempt):
         class NoopRetryFTWilliamsService(FakeFTWilliamsService):
             def __init__(self):
                 super().__init__()
@@ -5480,10 +5486,10 @@ class FTWilliamsReviewFlowTests(unittest.TestCase):
         failed.active_failure = True
         failed.active_failure_reason = "Earlier read-back verification used an ambiguous broker identity."
         failed.update_access_status = "GRANTED"
-        failed.update_attempted_count = 1
+        failed.update_attempted_count = 1 if prior_attempt else 0
         failed.update_confirmed_count = 0
-        failed.update_remaining_count = 1
-        failed.update_verification_attempted = True
+        failed.update_remaining_count = 1 if prior_attempt else 0
+        failed.update_verification_attempted = prior_attempt
         failed.update_verification_success = False
         failed.update_verification_mismatches = [{"form": "DOLScheduleAData", "tag": "InsCarrierName"}]
         failed.update_results = [
@@ -5496,6 +5502,9 @@ class FTWilliamsReviewFlowTests(unittest.TestCase):
                 "status": "NEEDS_CORRECTION",
             }
         ]
+        if not prior_attempt:
+            failed.update_verification_mismatches = []
+            failed.update_results = []
         run_async(repo.upsert_ftwilliams_review(failed))
         run_async(repo.update_filing(filing.id, {"status": FilingStatus.FAILED}))
 
@@ -5512,11 +5521,13 @@ class FTWilliamsReviewFlowTests(unittest.TestCase):
         self.assertTrue(reconciled.update_verification_attempted)
         self.assertTrue(reconciled.update_verification_success)
         self.assertEqual(reconciled.update_verification_mismatches, [])
-        self.assertEqual(reconciled.update_attempted_count, 1)
-        self.assertEqual(reconciled.update_confirmed_count, 1)
+        self.assertEqual(reconciled.update_attempted_count, 1 if prior_attempt else 0)
+        self.assertEqual(reconciled.update_confirmed_count, 1 if prior_attempt else 0)
         self.assertEqual(reconciled.update_remaining_count, 0)
         self.assertFalse(reconciled.active_failure)
         self.assertIsNone(reconciled.error_message)
+        if not prior_attempt:
+            self.assertIsNone(reconciled.update_receipt)
 
     def test_ambiguous_ftw_update_preserves_last_valid_schedule_snapshot(self):
         class AmbiguousUpdateFTWilliamsService(FakeFTWilliamsService):
