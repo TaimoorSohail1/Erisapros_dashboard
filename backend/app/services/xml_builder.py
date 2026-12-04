@@ -5,7 +5,7 @@ import re
 import xml.etree.ElementTree as ET
 from app.config import get_settings
 from app.ftw_credentials import replace_ftw_xml_key
-from app.models import ExtractedField, FieldPriority, FormType
+from app.models import ExtractedField, ExtractedFieldStatus, FieldPriority, FormType
 from app.services.ftwilliams_contract import (
     FTWFieldValidationIssue,
     FTWPayloadValidationError,
@@ -921,6 +921,19 @@ def _schedule_a_identity_matches_current(
             return False
         if carrier_identifier:
             has_carrier_identifier_match = True
+    carrier_fields = [field for field in fields if field.form_type == FormType.SCHEDULE_A
+        and field.mapped_rule_key == "schedule_a_part_i_1a_name_of_insurance_company"]
+    if has_carrier_identifier_match and len(carrier_fields) == 1:
+        carrier = carrier_fields[0]
+        from app.services.carrier_spelling import source_verified_carrier_spelling
+        if str(carrier.proposed_value or "").strip() and (
+            carrier.status == ExtractedFieldStatus.EDITED
+            or source_verified_carrier_spelling(carrier, fields, current_values)
+        ):
+            # Comparison has an actual, authorized name correction. Canonical
+            # preservation must not silently replace it with the old spelling,
+            # then report a successful payload but an unconfirmed field.
+            return False
     return has_carrier_identifier_match
 
 
