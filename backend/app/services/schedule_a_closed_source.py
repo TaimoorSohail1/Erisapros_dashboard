@@ -63,6 +63,9 @@ def closed_native_roster(content, pages, coverage):
     from app.services.schedule_a_role_labelled_letter import corroborated_insurance_letter
     letter=corroborated_insurance_letter(content,pages,coverage)
     if letter is not None:return letter[1],letter[3]
+    from app.services.schedule_a_parallel_packet import corroborated_parallel_packet
+    parallel_rows,parallel_proof=corroborated_parallel_packet(content,pages,coverage)
+    if parallel_proof is not None:return parallel_rows,parallel_proof
     from app.services.schedule_a_guardian_tables import corroborated_guardian_tables
     recipients,proof=corroborated_guardian_tables(content,pages,coverage)
     if proof is not None:
