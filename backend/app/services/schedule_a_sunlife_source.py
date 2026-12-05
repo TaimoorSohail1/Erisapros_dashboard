@@ -142,6 +142,10 @@ async def zero_payment_destination_review(filing,fields,records,sequence,*,creat
     if len(selected)!=1:return hold('Select one confirmed Schedule A destination for the zero-payment source.')
     from app.services.schedule_a_broker_matching import current_schedule_a_broker_rows,_current_broker_row
     from app.services.schedule_a_broker_roster import _money
+    for tag,value in (selected[0].get('query_results') or {}).items():
+        if str(tag).casefold() in {'insbrokercommtotamt','insbrokerfeestotamt'} and str(value or '').strip():
+            if _money(value) is None or Decimal(_money(value))!=0:
+                return hold('The source has no named broker payments, but current FT Williams category totals differ or are unclear. Current brokers are preserved.')
     for current in current_schedule_a_broker_rows(selected[0]):
         if any(str(value or '').strip() and not re.fullmatch(
                 r'(?:Name|AddressLine1|AddressLine2|City|State|ProvinceOrState|ZipCode|PostalCode|CommPdAmt|FeesPdAmt|FeesPdText|Code|ForeignAddy)(?:XX|\d{1,2})',str(tag))

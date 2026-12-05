@@ -89,7 +89,7 @@ def zero_case():
     return content,packet,filing,fields
 
 
-@pytest.mark.parametrize('fault',[None,'positive_current','unknown_current','incomplete_query','changed_source','unverified_source','different_policy','missing_target','unknown_vendor_field','storage_unavailable'])
+@pytest.mark.parametrize('fault',[None,'positive_current','unknown_current','incomplete_query','changed_source','unverified_source','different_policy','missing_target','unknown_vendor_field','storage_unavailable','positive_header'])
 def test_zero_source_preserves_only_verified_zero_current_payments(fault):
     content,packet,filing,fields=zero_case()
     records=[{'ftw_seq_no':'1','query_subparts':{'Broker':[{'NameXX':'CURRENT BROKER','CommPdAmtXX':'0','FeesPdAmtXX':'0'}]}}]
@@ -99,6 +99,7 @@ def test_zero_source_preserves_only_verified_zero_current_payments(fault):
     if fault=='different_policy':fields[0].value='OTHER'
     if fault=='missing_target':records=[]
     if fault=='unknown_vendor_field':records[0]['query_subparts']['Broker'][0]['NewPaymentXX']='25'
+    if fault=='positive_header':records[0]['query_results']={'InsBrokerFeesTotAmt':'25'}
     before=deepcopy(records)
     with patch('app.services.storage.StorageService.load_pdf',side_effect=RuntimeError('storage unavailable') if fault=='storage_unavailable' else None,return_value=b'changed' if fault=='changed_source' else content),\
          patch('app.services.extractor.extract_pdf_layout_text_pages',return_value=[(1,'source')]),\
