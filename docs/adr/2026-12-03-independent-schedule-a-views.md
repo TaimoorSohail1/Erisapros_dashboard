@@ -7,6 +7,15 @@ packets, using both segmentation modes. Both must independently consume the
 full payment flow and agree on contract, carrier EIN, NAIC, policy period,
 recipient/address, organization code and every physical benefit or fee cell.
 Equal aggregate totals alone do not corroborate different detail allocations.
+Image-only Lincoln reporting packets can additionally use complete lossless
+page reads with position-owned monetary cells reread in two segmentation
+modes. A zero is never inferred from a failed subtotal: every cell, recipient
+subtotal and printed category total must reconcile. Original page dimensions
+are retained. Legible monetary values agreed by both complete-page reads at
+the same source cell are preserved when a cropped variant is unreadable; any
+different readable number remains a conflict. A complete valid policy identity agreed by the original reads
+is preserved when an alternative segmentation produces an invalid reporting
+unit; any different valid identifier or unclear monetary glyph retains review.
 Only complete known footer URLs and bounded section-caption OCR variants are
 layout. Additional names, payments, unknown text, missing pages or conflicting
 readings retain review. A legacy single-mode read triggers a fresh original
