@@ -11,7 +11,9 @@ Image-only Lincoln reporting packets can additionally use complete lossless
 page reads with position-owned monetary cells reread in two segmentation
 modes. A zero is never inferred from a failed subtotal: every cell, recipient
 subtotal and printed category total must reconcile. Original page dimensions
-are retained. A complete valid policy identity agreed by the original reads
+are retained. Legible monetary values agreed by both complete-page reads at
+the same source cell are preserved when a cropped variant is unreadable; any
+different readable number remains a conflict. A complete valid policy identity agreed by the original reads
 is preserved when an alternative segmentation produces an invalid reporting
 unit; any different valid identifier or unclear monetary glyph retains review.
 Only complete known footer URLs and bounded section-caption OCR variants are

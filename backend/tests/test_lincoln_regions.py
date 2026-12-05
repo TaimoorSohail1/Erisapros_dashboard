@@ -1,7 +1,7 @@
 import copy
 from unittest.mock import patch
 import pytest
-from app.services.schedule_a_lincoln_regions import corrected_page, corroborated_scanned_lincoln, _pixel_size
+from app.services.schedule_a_lincoln_regions import corrected_page, corroborated_scanned_lincoln, _pixel_size, _paired_full_values
 
 
 def record(original='$60.00', first='$0.00', second='$0.00'):
@@ -64,3 +64,36 @@ def test_scanned_page_dimensions_are_preserved_instead_of_forced_to_letter():
 @pytest.mark.parametrize('size', [(0, 792), (-1, 792), (float('nan'), 792), (612, float('inf')), (5000, 5000)])
 def test_unbounded_or_invalid_rasters_stay_held(size):
     with pytest.raises(ValueError): _pixel_size(*size)
+
+
+def packet_records(original='$0.00', crop='SO.00'):
+    return [{'page': p, 'psm': m, **(record(original=original, first=crop, second=crop)
+            if p == 2 else {'page_pixels': [5100, 6600], 'words': [], 'cells': []})}
+        for p in (1, 2) for m in (4, 6)]
+
+
+@pytest.mark.parametrize('original,crop,expected', [('$0.00', 'SO.00', '$0.00'), ('$60.00', 'S60.00', '$60.00')])
+def test_complete_agreed_page_cells_survive_unreadable_crop_variants(original, crop, expected):
+    records = packet_records(original, crop); agreement = _paired_full_values(records)
+    for row in records[2:]:
+        assert corrected_page(row, verified_full_cells=agreement[(2, row['psm'])]) == 'Totals: ' + expected
+
+
+def test_a_different_readable_crop_is_still_a_conflict():
+    records = packet_records(); records[2]['cells'][0]['reads'][0]['text'] = '$60.00'
+    agreement = _paired_full_values(records)
+    with pytest.raises(ValueError): corrected_page(records[2], verified_full_cells=agreement[(2, 4)])
+
+
+@pytest.mark.parametrize('offset', [(0, 200), (200, 0)])
+def test_equal_amounts_in_different_physical_rows_or_columns_are_not_agreement(offset):
+    records = packet_records(); word = records[3]['words'][1]
+    word['box'] = [word['box'][0] + offset[0], word['box'][1] + offset[1], word['box'][2] + offset[0], word['box'][3] + offset[1]]
+    agreement = _paired_full_values(records)
+    assert agreement[(2, 4)] == agreement[(2, 6)] == {}
+    with pytest.raises(ValueError): corrected_page(records[2], verified_full_cells=agreement[(2, 4)])
+
+
+def test_full_context_different_readable_numbers_are_not_declared_agreed():
+    records = packet_records(); records[3]['words'][1]['text'] = '$60.00'
+    assert _paired_full_values(records)[(2, 4)] == {}

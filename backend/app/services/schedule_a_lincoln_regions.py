@@ -49,7 +49,41 @@ def _words(path):
         return result
 
 
-def corrected_page(record):
+def _paired_full_values(records):
+    """Agree on a monetary cell by its source position, never by totals."""
+    from decimal import Decimal
+    result = {(r['page'], r['psm']): {} for r in records}
+
+    def same_cell(left, right):
+        a, b = left['box'], right['box']
+        # A skipped currency glyph can shorten the left edge of one word.
+        # Preserve the same baseline and final digit; a neighboring column
+        # or row cannot qualify merely because its amount happens to match.
+        return (max(abs(a[1] - b[1]), abs(a[3] - b[3]), abs(a[2] - b[2])) <= 2
+            and abs(a[0] - b[0]) <= max(a[3] - a[1], b[3] - b[1]))
+
+    for page in (1, 2):
+        left, right = [next(r for r in records if r['page'] == page and r['psm'] == mode) for mode in (4, 6)]
+        a = [(i, w) for i, w in enumerate(left['words']) if _CANDIDATE.fullmatch(w['text'])]
+        b = [(i, w) for i, w in enumerate(right['words']) if _CANDIDATE.fullmatch(w['text'])]
+        for index, word in a:
+            candidates = [(j, other) for j, other in b if same_cell(word, other)]
+            if len(candidates) != 1:
+                continue
+            other_index, other = candidates[0]
+            if len([w for _, w in a if same_cell(w, other)]) != 1:
+                continue
+            literals = [w['text'].strip() for w in (word, other)]
+            if not all(_LITERAL.fullmatch(value) for value in literals):
+                continue
+            values = [Decimal(value.replace('$', '').replace(',', '').strip()) for value in literals]
+            if values[0] == values[1]:
+                result[(page, 4)][index] = values[0]
+                result[(page, 6)][other_index] = values[0]
+    return result
+
+
+def corrected_page(record, *, verified_full_cells=None):
     """Rebuild lines only from position-owned, independently reread cash cells."""
     from decimal import Decimal
     words = record['words']
@@ -74,11 +108,20 @@ def corrected_page(record):
         for value in values:
             literal = value.get('text', '').strip()
             if not _LITERAL.fullmatch(literal):
-                raise ValueError('Unclear monetary glyph remains')
+                parsed.append(None)
+                continue
             parsed.append(Decimal(literal.replace('$', '').replace(',', '').strip()))
-        if parsed[0] != parsed[1]:
-            raise ValueError('Independent monetary cells disagree')
-        replacements[index] = '$' + format(parsed[0], '.2f')
+        agreed = (verified_full_cells or {}).get(index)
+        if agreed is not None:
+            if any(value is not None and value != agreed for value in parsed):
+                raise ValueError('A readable monetary cell contradicts the complete page reads')
+            replacements[index] = '$' + format(agreed, '.2f')
+        else:
+            if None in parsed:
+                raise ValueError('Unclear monetary glyph remains')
+            if parsed[0] != parsed[1]:
+                raise ValueError('Independent monetary cells disagree')
+            replacements[index] = '$' + format(parsed[0], '.2f')
     groups = OrderedDict()
     for index, word in enumerate(words):
         text = replacements.get(index, word['text'])
@@ -196,13 +239,14 @@ def corroborated_scanned_lincoln(content, source_reads, *, bundle=None):
         from app.services.schedule_a_closed_source import _PDFIUM_LOCK
         with _PDFIUM_LOCK, pdfium.PdfDocument(content) as physical:
             dimensions = [_pixel_size(physical[p].get_width(), physical[p].get_height()) for p in range(2)]
+        full_values = _paired_full_values(records)
         packets = []; identities = []
         for mode in (4, 6):
             selected = sorted((r for r in records if r['psm'] == mode), key=lambda r: r['page'])
             if any(r.get('dpi') != 600 or r.get('page_pixels') != dimensions[r['page'] - 1]
                    or not re.fullmatch(r'[a-f0-9]{64}', r.get('raster_sha256', '')) for r in selected):
                 return None
-            pages = [(r['page'], corrected_page(r)) for r in selected]
+            pages = [(r['page'], corrected_page(r, verified_full_cells=full_values[(r['page'], r['psm'])])) for r in selected]
             retained = sorted((r['page'], r['text']) for r in source_reads
                 if r.get('source_sha256') == digest and r.get('psm') == mode
                 and type(r.get('page')) is int and isinstance(r.get('text'), str))
@@ -268,11 +312,12 @@ def corroborated_scanned_lincoln(content, source_reads, *, bundle=None):
                 source_text=(row.commission_source_text if category == 'Commissions' else row.fee_source_text))
                 for category, items in [('Commissions', row.commission_rows), ('Fees', row.fee_rows)]
                 for index, item in enumerate(items)]
-        mark_closed_roster(rows, 'Two complete lossless source packets and independently reread physical monetary cells agree; every recipient subtotal and printed category total reconciles.')
+        mark_closed_roster(rows, 'Two complete lossless source packets agree on position-owned monetary cells; independent crops recover unreadable cells. Any different readable number remains held. Every recipient subtotal and printed category total reconciles.')
         coverage = {'source_sha256': digest, 'page_count': 2, 'pages': _broker_page_coverage(pages),
             'source_contract': identities[0][0], 'source_carrier_ein': identities[0][1],
             'source_policy_period': list(identities[0][4]), 'source_read_modes': [4, 6],
             'source_money_cell_modes': [6, 7],
+            'full_context_agreed_money_cells': sum(len(values) for values in full_values.values()),
             'optical_geometry_sha256': hashlib.sha256(json.dumps(bundle, sort_keys=True, separators=(',', ':')).encode()).hexdigest()}
         return pages, rows, coverage, ClosedSourceProof(digest, _fingerprint(rows),
             hashlib.sha256(json.dumps(coverage, sort_keys=True, separators=(',', ':')).encode()).hexdigest())
