@@ -709,3 +709,14 @@ unrelated update. This is directional: a new explicit extension, differing
 extensions, differing primary ZIPs and any other component changes remain
 meaningful. Standalone ZIP fields and malformed/short postal identifiers are
 not made equivalent by this rule. Original worksheet values remain unchanged.
+
+### Distinct date roles in a combined policy From/To cell
+
+A complete one-page native coverage grid may print both dates in its `Policy
+from/to` row. Require exactly one ordered set of insurer, EIN, NAIC, contract,
+persons-covered and combined-period roles, together with complete independent
+PDFium character ownership. Unaccounted forms, annotations, images, duplicate
+roles, invalid dates and periods exceeding the configured twelve-month bound
+do not qualify. Recover only the two scalar dates under the existing source
+hash/CAS and reviewer protections. This proves no broker roster or destination,
+and it never copies dates from FT Williams or the plan worksheet.
