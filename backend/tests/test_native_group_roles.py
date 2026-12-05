@@ -54,3 +54,28 @@ def test_physical_source_review_keeps_overlong_printed_naic_in_preparing_views()
     apply_source_business_review(result,[(1,'c) NAIC CODE: 000-69019')])
     assert field.value=='000-69019' and field.decision=='REVIEW_REQUIRED'
     assert any(v.validator=='business_rule_confirmation' and v.status=='ERROR' for v in field.validation_results)
+
+
+def test_shared_name_is_recovered_before_the_first_group_binding_without_choosing_a_count():
+    import asyncio,hashlib
+    from app.models import Filing,ExtractedField,ExtractedFieldStatus,FormType,DocumentType
+    from app.repositories import MemoryRepository
+    from app.services.schedule_a_source_verification import verify_stored_schedule_a_source
+    async def run():
+        content,_,_=report();repo=MemoryRepository()
+        parent=await repo.create_filing(Filing(file_name='original.pdf',content_type='application/pdf',file_size=len(content),s3_key='original',
+            package_documents=[{'document_type':'SCHEDULE_A','file_name':'original.pdf','s3_key':'original','source_sha256':hashlib.sha256(content).hexdigest()}]))
+        def field(key,value):
+            return ExtractedField(filing_id=parent.id,normalized_field_name=key,source_field_name=key,mapped_rule_key=key,
+                form_type=FormType.SCHEDULE_A,source_document_type=DocumentType.SCHEDULE_A,value=value,proposed_value='',
+                status=ExtractedFieldStatus.LOW_CONFIDENCE,status_reason='Extraction requires review; automatic proposal withheld. Multiple source candidates disagree for this field.')
+        fields=await repo.add_fields([field('schedule_a_part_i_1a_name_of_insurance_company','HEREBY CERTIFIES THAT THIS INFORMATION IS COMPLETE AND ACCURATE'),
+            field('schedule_a_part_i_1e_persons_covered_end_of_policy_year','999')])
+        count_before=fields[1].model_dump()
+        with patch('app.services.storage.StorageService.load_pdf',return_value=content):
+            saved,after=await verify_stored_schedule_a_source(repo,parent,fields)
+        assert len(saved.schedule_a_group_ids)==2
+        assert after[0].value=='Standard Insurance Company' and after[0].status==ExtractedFieldStatus.MATCHED
+        assert after[1].model_dump()==count_before
+        assert any(a.event=='shared_insurer_source_role_recovered' for a in await repo.list_audit_logs(parent.id))
+    asyncio.run(run())
