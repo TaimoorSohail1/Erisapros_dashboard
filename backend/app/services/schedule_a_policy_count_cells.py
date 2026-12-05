@@ -31,7 +31,7 @@ def policy_count_values(cells):
     return ein,naic,contract,count.replace(',',''),start,end
 
 
-def native_policy_count(content,pages):
+def native_policy_count(content,pages,*,include_identity=False):
     if (not 1<=len(pages)<=12
             or not any(re.search(r'Name\s+of\s+insurance\s+carrier',text,re.I) for _,text in pages)
             or not any(re.search(r'\bEIN\s+NAIC\s+Code\s+Contract\s+or\b',re.sub(r'\s+',' ',text),re.I) for _,text in pages)):return []
@@ -70,6 +70,11 @@ def native_policy_count(content,pages):
         page,(ein,naic,contract,count,start,end)=records[0]
         quote=('Counts in covered-lives column: '+count+'\nEIN: '+ein+'\nNAIC Code: '+naic+'\nContract or identification number: '+contract
             +'\nApproximate number of persons covered at end of policy or contract year: '+count+'\nFrom: '+start+'\nTo: '+end)
-        return [NormalizedExtractionField(field_name='1e. Persons Covered (End of Policy Year)',value=count,candidate_values=[count],confidence=.99,page=page,source_text=quote,
-            evidence=[SourceEvidence(provider='Schedule A covered-lives column',page=page,source_text=quote)])]
+        roles=[('1e. Persons Covered (End of Policy Year)',count)]
+        if include_identity:
+            roles=[('1b. Insurance Carrier EIN',ein),('1c. NAIC Code',naic),('1d. Contract/Policy Number',contract),*roles,
+                ('1f. Policy Year Beginning Date',start),('1g. Policy Year Ending Date',end)]
+        return [NormalizedExtractionField(field_name=label,value=value,candidate_values=[value],confidence=.99,page=page,source_text=quote,
+            evidence=[SourceEvidence(provider='Schedule A covered-lives column' if label.startswith('1e.') else 'Independent native policy-grid identity cells',page=page,source_text=quote)])
+            for label,value in roles]
     except Exception:return []

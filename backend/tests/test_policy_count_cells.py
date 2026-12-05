@@ -52,6 +52,44 @@ def test_disagreeing_independent_cell_read_remains_unapproved(monkeypatch):
     assert native_policy_count(content,extract_pdf_layout_text_pages(content))==[]
 
 
+def test_complete_independent_grid_can_prove_identity_roles_without_a_parser_label_quote():
+    from app.models import ExtractedField,ExtractedFieldStatus,FormType,DocumentType,ExtractionValidationResult
+    from app.services.schedule_a_benefit_identity import benefit_identity_updates
+    content=document();pages=extract_pdf_layout_text_pages(content)
+    field=ExtractedField(filing_id='test',source_field_name='1b. Insurance Carrier EIN',normalized_field_name='carrier_ein',
+        mapped_rule_key='schedule_a_part_i_1b_insurance_carrier_ein',form_type=FormType.SCHEDULE_A,source_document_type=DocumentType.SCHEDULE_A,
+        value='13-5581829',source_text='MetLife standard Schedule A OCR parser',status=ExtractedFieldStatus.LOW_CONFIDENCE,
+        validation_results=[ExtractionValidationResult(validator='source_value_conflict',status='ERROR',reason='Available text disagrees.')])
+    before=field.model_dump();updated=benefit_identity_updates(content,pages,[field])[0][1]
+    assert updated.status==ExtractedFieldStatus.MATCHED and updated.value==updated.proposed_value=='13-5581829'
+    assert 'EIN: 13-5581829' in updated.source_text and field.model_dump()==before
+    assert not any(v.status=='ERROR' for v in updated.validation_results)
+
+
+@pytest.mark.parametrize('protection',['edited','keep_current','business'])
+def test_policy_grid_identity_does_not_override_reviewer_or_business_decisions(protection):
+    from app.models import ExtractedField,ExtractedFieldStatus,FormType,DocumentType,ExtractionValidationResult
+    from app.services.schedule_a_benefit_identity import benefit_identity_updates
+    content=document();field=ExtractedField(filing_id='test',source_field_name='1b. Insurance Carrier EIN',normalized_field_name='carrier_ein',
+        mapped_rule_key='schedule_a_part_i_1b_insurance_carrier_ein',form_type=FormType.SCHEDULE_A,source_document_type=DocumentType.SCHEDULE_A,
+        value='13-5581829',status=ExtractedFieldStatus.LOW_CONFIDENCE,
+        validation_results=[ExtractionValidationResult(validator='source_value_conflict',status='ERROR',reason='Available text disagrees.')])
+    if protection=='edited':field.status=ExtractedFieldStatus.EDITED
+    if protection=='keep_current':field.keep_current_context='Confirmed by reviewer'
+    if protection=='business':field.validation_results.append(ExtractionValidationResult(validator='business_rule_confirmation',status='ERROR',reason='Confirm the target.'))
+    result=benefit_identity_updates(content,extract_pdf_layout_text_pages(content),[field])
+    if protection!='business':assert result==[]
+    else:assert result[0][1].status==ExtractedFieldStatus.LOW_CONFIDENCE and not result[0][1].proposed_value
+
+
+def test_duplicate_or_disagreeing_grid_cannot_release_any_identity_field(monkeypatch):
+    content=document(True)
+    assert native_policy_count(content,extract_pdf_layout_text_pages(content),include_identity=True)==[]
+    monkeypatch.setattr('app.services.schedule_a_sunlife_period._agree_cells',lambda *args:False)
+    content=document()
+    assert native_policy_count(content,extract_pdf_layout_text_pages(content),include_identity=True)==[]
+
+
 def test_combined_old_source_holds_can_be_replaced_only_after_complete_role_proof():
     from app.models import ExtractedField,ExtractedFieldStatus,FormType,DocumentType
     from app.services.schedule_a_benefit_identity import benefit_identity_updates

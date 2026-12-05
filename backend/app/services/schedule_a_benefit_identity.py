@@ -119,7 +119,7 @@ def _corroborated_benefit_identity(content,pages):
     # Established statement readers account for detailed benefit tables that
     # can supersede a placeholder count in a generic Part I grid.
     from app.services.schedule_a_policy_count_cells import native_policy_count
-    count=native_policy_count(content,pages)
+    count=native_policy_count(content,pages,include_identity=True)
     if count:return count
     selected=_labelled_identity(pages)
     if selected is None:return []
