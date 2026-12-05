@@ -591,3 +591,21 @@ outbound normalization. Retain every address word and the original source row,
 payment and recipient. This observed format correction does not authorize
 rewriting arbitrary punctuation or changing address ownership. Schema checking
 and actual saved-value readback use the same normalized outbound contract.
+
+### Complete Lincoln primary roles accompany broker recovery
+
+A successful broker-only recovery does not verify the outgoing scalar values.
+Complete lossless Lincoln packets must also compare their labelled premium
+charge in both page modes, retaining monetary-cell disagreement checks. Bind
+any scalar repair to the same original source hash, policy identity, page
+coverage and complete reconciled roster proof. Never use current FTW amounts
+to choose the source amount. Preserve unrelated validation holds and all
+reviewer-owned field values.
+
+When both complete source reads agree on a separately printed zero reporting
+unit and the cover independently names its policy base, retain the unit in
+source evidence and write the policy base as the contract identifier. Never
+trim arbitrary trailing zeros, a nonzero unit or an unseparated ambiguous
+identifier. A cached scalar proof applies only to its exact source hash and
+repaired value. Source canaries must verify actual outbound policy and premium
+XML as well as broker category totals and preserved sibling schedules.

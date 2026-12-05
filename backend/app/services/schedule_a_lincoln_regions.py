@@ -240,7 +240,7 @@ def corroborated_scanned_lincoln(content, source_reads, *, bundle=None):
         with _PDFIUM_LOCK, pdfium.PdfDocument(content) as physical:
             dimensions = [_pixel_size(physical[p].get_width(), physical[p].get_height()) for p in range(2)]
         full_values = _paired_full_values(records)
-        packets = []; identities = []
+        packets = []; identities = []; scalar_roles = []
         for mode in (4, 6):
             selected = sorted((r for r in records if r['psm'] == mode), key=lambda r: r['page'])
             if any(r.get('dpi') != 600 or r.get('page_pixels') != dimensions[r['page'] - 1]
@@ -299,8 +299,20 @@ def corroborated_scanned_lincoln(content, source_reads, *, bundle=None):
                     or set(re.findall(r'\b(\d{2}/\d{2}/\d{4})\s+(\d{2}/\d{2}/\d{4})\b', fresh_header[0])) != set(periods)):
                 return None
             identities.append((contract, eins[0], naics[0], company, periods[0]))
+            # The cover identifies the policy separately from the zero unit
+            # printed after it on the reporting worksheet. Do not derive a
+            # shorter identifier by trimming an unseparated numeric string.
+            split_contract = contracts[0].split()
+            base = split_contract[0] if len(split_contract) == 2 and split_contract[1] == '00000' else None
+            from app.services.schedule_a_lincoln_primary import PREMIUM_PATTERN
+            premium = PREMIUM_PATTERN.findall(pages[1][1])
+            if len(premium) > 1:
+                return None
+            scalar_roles.append({'policy_base': base, 'reporting_unit': '00000' if base else None,
+                'contract_reporting_quote': '(d) Contract or identification number: ' + base + ' 00000' if base else None,
+                'premium_charges': premium[0].replace('$', '').replace(',', '') if premium else None})
             packets.extend({'page': p, 'psm': mode, 'text': text, 'source_sha256': digest} for p, text in pages)
-        if identities[0] != identities[1] or any(len({r['raster_sha256'] for r in records if r['page'] == p}) != 1 for p in (1, 2)):
+        if identities[0] != identities[1] or scalar_roles[0] != scalar_roles[1] or any(len({r['raster_sha256'] for r in records if r['page'] == p}) != 1 for p in (1, 2)):
             return None
         pages, rows = _read_scanned_lincoln_broker_roster(packets, digest, 2)
         if not rows:
@@ -315,6 +327,7 @@ def corroborated_scanned_lincoln(content, source_reads, *, bundle=None):
         mark_closed_roster(rows, 'Two complete lossless source packets agree on position-owned monetary cells; independent crops recover unreadable cells. Any different readable number remains held. Every recipient subtotal and printed category total reconciles.')
         coverage = {'source_sha256': digest, 'page_count': 2, 'pages': _broker_page_coverage(pages),
             'source_contract': identities[0][0], 'source_carrier_ein': identities[0][1],
+            'lincoln_primary_roles': scalar_roles[0],
             'source_policy_period': list(identities[0][4]), 'source_read_modes': [4, 6],
             'source_money_cell_modes': [6, 7],
             'full_context_agreed_money_cells': sum(len(values) for values in full_values.values()),
