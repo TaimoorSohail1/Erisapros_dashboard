@@ -63,6 +63,9 @@ def closed_native_roster(content, pages, coverage):
     from app.services.schedule_a_hartford_native_packet import corroborated_hartford_native_packet
     hartford_rows,hartford_proof=corroborated_hartford_native_packet(content,pages,coverage)
     if hartford_proof is not None:return hartford_rows,hartford_proof
+    from app.services.schedule_a_aflac_payments import corroborated_aflac_payments
+    earnings_rows,earnings_proof=corroborated_aflac_payments(content,pages,coverage)
+    if earnings_proof is not None:return earnings_rows,earnings_proof
     from app.services.schedule_a_role_labelled_letter import corroborated_insurance_letter
     letter=corroborated_insurance_letter(content,pages,coverage)
     if letter is not None:return letter[1],letter[3]
