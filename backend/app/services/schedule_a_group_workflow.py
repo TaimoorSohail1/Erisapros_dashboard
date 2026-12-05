@@ -192,6 +192,9 @@ async def create_schedule_a_groups(repo,filing_id,*,content=None,pages=None):
         evidence={**(evidence or {}),'local_ocr_source_reads':reads}
     pages,independent=completed
     groups=corroborated_partition(pages,independent)
+    if not groups:
+        from app.services.schedule_a_source_groups import corroborated_native_group_roles
+        groups=await asyncio.to_thread(corroborated_native_group_roles,content,pages,independent)
     if len(groups)<2:return []
     parent_review=await repo.get_ftwilliams_review(parent.id)
     if parent_review and (parent_review.active_failure or parent_review.update_attempted_count
@@ -249,6 +252,11 @@ async def create_schedule_a_groups(repo,filing_id,*,content=None,pages=None):
                 original_labels=dict(independent)
                 labelled_pages=[(i+1,original_labels[p]) for i,p in enumerate(group.pages)]
                 attach_final_field_evidence(normalized,[*literal_pages,*labelled_pages])
+                from app.services.schedule_a_source_review import apply_source_business_review
+                # A flattened layout can hide the printed long NAIC next to
+                # its label. Reapply source-fact holds using the corroborated
+                # physical pages before first saving a preparing child's fields.
+                apply_source_business_review(normalized,labelled_pages)
                 normalized.classification_signals=sorted(set(normalized.classification_signals) | set(
                     await asyncio.to_thread(extract_schedule_a_classification_signals,view,name)))
                 raw=dict(normalized.raw or {})
