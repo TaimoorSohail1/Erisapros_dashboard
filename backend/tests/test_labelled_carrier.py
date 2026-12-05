@@ -2,7 +2,7 @@ from io import BytesIO
 from unittest.mock import patch
 import pytest
 from pypdf import PdfReader,PdfWriter
-from pypdf.generic import DictionaryObject,NameObject,ArrayObject,BooleanObject
+from pypdf.generic import DictionaryObject,NameObject,ArrayObject,BooleanObject,TextStringObject
 from test_parallel_packet import Canvas
 from app.services.extractor import extract_pdf_layout_text_pages
 from app.services.schedule_a_labelled_carrier import labelled_primary_carrier
@@ -92,15 +92,22 @@ def test_different_glyphs_or_positions_are_not_a_duplicate_print(fault):
     with patch('app.services.schedule_a_closed_source.native_source_words_agree',return_value=False):assert read(b)==[]
 
 
-@pytest.mark.parametrize('form',['empty','active','unknown_property'])
+@pytest.mark.parametrize('form',['empty','active','unknown_property','invalid_fields_type'])
 def test_only_an_empty_structural_form_container_is_allowed(form):
     writer=PdfWriter();writer.append(PdfReader(BytesIO(standard())))
     fields=[] if form!='active' else [writer._add_object(DictionaryObject({NameObject('/T'):NameObject('/Unknown')}))]
     root=DictionaryObject({NameObject('/Fields'):ArrayObject(fields)})
     if form=='unknown_property':root[NameObject('/NeedAppearances')]=BooleanObject(True)
+    if form=='invalid_fields_type':root[NameObject('/Fields')]=TextStringObject('')
     writer._root_object[NameObject('/AcroForm')]=writer._add_object(root);output=BytesIO();writer.write(output)
     result=read(output.getvalue())
     assert bool(result)==(form=='empty')
+
+
+def test_native_engine_failure_preserves_other_extraction_fallbacks():
+    with patch('pypdfium2.PdfDocument',side_effect=RuntimeError('Unreadable native source')):
+        assert read(standard())==[] and read(shelter())==[]
+        assert not overprinted_native_source_agrees(shelter('overprint'),1)
 
 
 def test_independent_carrier_cell_disagreement_blocks_recovery():

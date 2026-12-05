@@ -69,4 +69,4 @@ def overprinted_native_source_agrees(content,page_count):
                     if not overprinted_page_agrees(p,tp,p.height):return False
                 finally:tp.close()
         return True
-    except (ValueError,TypeError,KeyError,IndexError,OSError):return False
+    except (ValueError,TypeError,KeyError,IndexError,OSError,RuntimeError):return False

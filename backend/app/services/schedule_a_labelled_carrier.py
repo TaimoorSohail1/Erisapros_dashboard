@@ -83,10 +83,12 @@ def labelled_primary_carrier(content,pages):
     standard=bool(re.search(r'\ba\)\s*CARRIER:',_flat(packet),re.I) and re.search(r'\b(?:The Standard|Standard Insurance Company)\b',packet,re.I))
     shelter=bool(re.search(r'ShelterPoint\s+Life\s+Insurance\s+Company',packet,re.I) and re.search(r'NAME\s+OF\s+INSURANCE\s+CARRIER',packet,re.I))
     if not standard and not shelter:return []
+    if (standard and len(pages) not in {2,4,6,8,10}) or (shelter and len(pages)!=1):return []
     try:
         import pdfplumber
         import pypdfium2 as pdfium
         from pypdf import PdfReader
+        from pypdf.generic import ArrayObject
         from app.services.schedule_a_closed_source import _PDFIUM_LOCK,native_source_words_agree
         from app.services.schedule_a_pdf_annotations import has_unaccounted_annotations
         _require(standard!=shelter and [n for n,_ in pages]==list(range(1,len(pages)+1)),'Ambiguous source family or pages')
@@ -95,7 +97,7 @@ def labelled_primary_carrier(content,pages):
         if form:form=form.get_object()
         # Some flattened reports retain an empty /Fields container. This has
         # no widgets or values; unknown form properties and live fields fail.
-        empty_form=not form or (set(form)=={'/Fields'} and not list(form['/Fields']))
+        empty_form=not form or (set(form)=={'/Fields'} and isinstance(form['/Fields'],ArrayObject) and not form['/Fields'])
         _require(len(reader.pages)==len(pages) and empty_form
             and not has_unaccounted_annotations(reader.pages),'Unaccounted interactive source content')
         agreed=native_source_words_agree(content,len(pages))
@@ -114,4 +116,4 @@ def labelled_primary_carrier(content,pages):
         page,name,quote=result
         return [NormalizedExtractionField(field_name='1a. Name of Insurance Company',value=name,candidate_values=[name],
             confidence=.99,page=page,source_text=quote,evidence=[SourceEvidence(provider='Independent labelled carrier cells',page=page,source_text=quote)])]
-    except (ValueError,TypeError,KeyError,IndexError,OSError,PdfReadError):return []
+    except (ValueError,TypeError,KeyError,IndexError,OSError,RuntimeError,PdfReadError):return []
