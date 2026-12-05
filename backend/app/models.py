@@ -674,6 +674,8 @@ class ScheduleASourceGroupSummary(BaseModel):
 
 
 class Filing(BaseModel):
+    # Server-derived original-source binding; never an empty-roster replacement.
+    schedule_a_zero_payment_source: dict | None = None
     schedule_a_parent_filing_id: str | None = None
     schedule_a_source_group: ScheduleASourceGroupContext | None = None
     schedule_a_group_ids: list[str] = Field(default_factory=list)

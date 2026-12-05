@@ -174,6 +174,11 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
                 from app.services.schedule_a_group_workflow import create_schedule_a_groups
                 groups=await create_schedule_a_groups(repo,filing.id,content=content,pages=pages)
                 if groups:return await repo.get_validation_filing(filing.id),fields
+        from app.services.schedule_a_sunlife_packet import read_sunlife_packet
+        sunlife=await asyncio.to_thread(read_sunlife_packet,content,pages)
+        if sunlife is not None:
+            from app.services.schedule_a_sunlife_source import verify_sunlife_source
+            return await verify_sunlife_source(repo,filing,fields,sunlife)
         literal_updates = recover_parser_field_quotes(parser_fields, pages)
         if int((evidence or {}).get('semantic_resolution',{}).get('group_count') or 0)<=1:
             literal_updates += await asyncio.to_thread(population_updates,content,pages,fields)

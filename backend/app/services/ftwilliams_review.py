@@ -630,6 +630,10 @@ class FTWilliamsReviewService:
         )
         if not schedule_a_broker_rows and filing.schedule_a_broker_roster is None:
             broker_roster = None  # No broker replacement is proposed by a legacy field-only review.
+        if filing.schedule_a_zero_payment_source:
+            from app.services.schedule_a_sunlife_source import zero_payment_destination_review
+            broker_roster=await zero_payment_destination_review(filing,fields,schedule_a_records,identity.get('ftw_seq_no'),
+                create_new=create_new_schedule_a,current_complete=current_query_complete,fallback=broker_roster)
         broker_match_complete = broker_roster is None or broker_roster.mode == "REPLACE"
         broker_match_blocked = not broker_match_complete
         if broker_match_blocked:
@@ -1158,7 +1162,8 @@ class FTWilliamsReviewService:
         error_message = review.error_message
         current_query_success = review.current_query_success
         current_query_complete = review.current_query_complete
-        schedule_a_broker_rows = self._normalized_schedule_a_broker_rows(filing.schedule_a_broker_rows or review.schedule_a_broker_rows)
+        schedule_a_broker_rows = self._normalized_schedule_a_broker_rows(filing.schedule_a_broker_rows if filing.schedule_a_zero_payment_source
+            else filing.schedule_a_broker_rows or review.schedule_a_broker_rows)
         schedule_a_worksheet_summaries = self._normalized_schedule_a_worksheet_summaries(filing.schedule_a_worksheet_summaries or review.schedule_a_worksheet_summaries)
 
         if not payload.create_new and configured and self._has_current_query_inputs(query_identity):
@@ -1253,6 +1258,10 @@ class FTWilliamsReviewService:
             create_new=payload.create_new, broker_roster=broker_roster)
         if not schedule_a_broker_rows and filing.schedule_a_broker_roster is None:
             broker_roster = None
+        if filing.schedule_a_zero_payment_source:
+            from app.services.schedule_a_sunlife_source import zero_payment_destination_review
+            broker_roster=await zero_payment_destination_review(filing,fields,schedule_a_records,payload.ftw_seq_no,
+                create_new=payload.create_new,current_complete=current_query_complete,fallback=broker_roster)
         broker_match_complete = broker_roster is None or broker_roster.mode == "REPLACE"
         broker_match_blocked = not broker_match_complete
         if broker_match_blocked:
