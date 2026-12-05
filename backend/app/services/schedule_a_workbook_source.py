@@ -200,10 +200,12 @@ async def verify_stored_workbook_source(repo,filing,fields,document):
     answer=await asyncio.to_thread(closed_workbook_roster,content)
     if not answer:
         updates=await asyncio.to_thread(workbook_population_updates,content,fields)
+        from app.services.schedule_a_workbook_carrier import workbook_carrier_updates
+        updates+=await asyncio.to_thread(workbook_carrier_updates,content,fields)
         if not updates:return filing,fields
         saved=await repo.save_source_verification(filing,updates,{})
         if not saved:return (await repo.get_filing(filing.id)) or filing,await repo.list_fields(filing.id)
-        await repo.add_audit(AuditLog(filing_id=filing.id,event='stored_workbook_population_verified',message='Policy-owned member count verified independently of unresolved broker-list proof; broker list and source binding retained.',details={'source_sha256':document['source_sha256']}))
+        await repo.add_audit(AuditLog(filing_id=filing.id,event='stored_workbook_population_verified',message='Independent workbook scalar roles verified; unresolved broker, allocation and source-binding decisions retained.',details={'source_sha256':document['source_sha256'],'recovered_rule_keys':[old.mapped_rule_key for old,new in updates]}))
         by_id={old.id:new for old,new in updates}
         return saved,[by_id.get(f.id,f) for f in fields]
     contract,rows,proof,coverage=answer
