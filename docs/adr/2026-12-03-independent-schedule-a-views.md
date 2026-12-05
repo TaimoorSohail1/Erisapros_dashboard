@@ -698,3 +698,14 @@ New schedules still require normal unique policy/destination checks. Source
 verification never changes manual fields, Keep Current, confirmed broker lists,
 account/year restrictions, Question 11 policy or prior receipts. Use the
 repository's source/field preimage transaction when saving recovered values.
+
+### Retain existing ZIP+4 when the source supplies the same ZIP5
+
+For a combined sponsor address, a source five-digit ZIP does not require a
+write when the complete normalized street, unit, city, state and primary ZIP
+agree with the current address. Retain FT Williams' more specific ZIP+4;
+do not trim it from the stored value or repack address components during an
+unrelated update. This is directional: a new explicit extension, differing
+extensions, differing primary ZIPs and any other component changes remain
+meaningful. Standalone ZIP fields and malformed/short postal identifiers are
+not made equivalent by this rule. Original worksheet values remain unchanged.

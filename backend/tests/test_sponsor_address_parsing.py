@@ -10,10 +10,27 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.models import ExtractedField, FieldPriority, FormType
 from app.services.ftwilliams_contract import FTWPayloadValidationError
 from app.services.ftwilliams_review import FTWilliamsReviewService
-from app.services.xml_builder import build_single_document_update_xml
+from app.services.xml_builder import build_single_document_update_xml, update_values_for_form
 
 
 class SponsorAddressParsingTests(unittest.TestCase):
+    def test_source_zip_five_does_not_repack_current_zip_plus_four_during_other_update(self):
+        source = '10631 Vinedale Street, Sun Valley, CA 91352'
+        field = self.field(source)
+        current = {'SDAddressLine1': '10631 VINEDALE STREET', 'SDCity': 'SUN VALLEY',
+                   'SDState': 'CA', 'SDZipCode': '91352-2825', 'SDName': 'OLD SPONSOR'}
+        original = current.copy()
+        other = field.model_copy(update={'mapped_rule_key': 'form_5500_part_i_1d_plan_sponsor_name',
+                                         'value': 'NEW SPONSOR', 'proposed_value': 'NEW SPONSOR'})
+        actual = update_values_for_form([field, other], FormType.FORM_5500, current_values=current)
+        self.assertEqual(actual, {'SDName': 'NEW SPONSOR'})
+        self.assertEqual(current, original)
+        self.assertEqual(field.value, source)
+        self.assertEqual(field.proposed_value, source)
+        comparison = FTWilliamsReviewService()._comparison_fields([field], current, {}, update_fields=[field])
+        self.assertEqual(comparison[0].decision.value, 'NO_CHANGE')
+        self.assertFalse(comparison[0].changed)
+
     def field(self, value):
         return ExtractedField(
             filing_id="local-address-test",

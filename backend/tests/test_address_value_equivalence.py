@@ -19,7 +19,6 @@ def test_unique_street_suffix_formatting_is_not_a_sponsor_address_conflict(suffi
     '566 S SAN PEDRO ST SUITE 2 LOS ANGELES CA 90013-2102',
     '566 S SAN PEDRO ST SAN DIEGO CA 90013-2102',
     '566 S SAN PEDRO ST LOS ANGELES CA 90014-2102',
-    '566 S SAN PEDRO ST LOS ANGELES CA 90013',
 ])
 def test_actual_address_components_are_never_discarded(other):
     assert values_meaningfully_different(
@@ -40,3 +39,34 @@ def test_zip_plus_four_without_hyphen_preserves_existing_and_suffix_equivalence(
     assert values_meaningfully_different(
         '12764 EXAMPLE COURT, TEST TOWN VA 12345-6789',
         f'12764 EXAMPLE {suffix} TEST TOWN VA 123456788', tag='PlanSponsorAddress')
+
+
+@pytest.mark.parametrize('current,source', [
+    ('10631 VINEDALE STREET, SUN VALLEY CA 91352-2825', '10631 Vinedale Street, Sun Valley, CA 91352'),
+    ('566 S. SAN PEDRO STREET, LOS ANGELES CA 90013-2102', '566 S SAN PEDRO ST LOS ANGELES CA 90013'),
+    ('12764 EXAMPLE COURT, TEST TOWN VA 123456789', '12764 EXAMPLE CT TEST TOWN VA 12345'),
+    ('10 Main St St Louis MO 63101-1234', '10 Main St St Louis MO 63101'),
+])
+def test_source_zip_five_retains_more_specific_current_address_without_a_write(current, source):
+    assert not values_meaningfully_different(current, source, tag='PlanSponsorAddress')
+    # Explicit new postal detail remains a proposed change in the other direction.
+    assert values_meaningfully_different(source, current, tag='PlanSponsorAddress')
+
+
+@pytest.mark.parametrize('source', [
+    '567 S SAN PEDRO ST LOS ANGELES CA 90013',
+    '566 S SAN PEDRO ST SUITE 2 LOS ANGELES CA 90013',
+    '566 S SAN PEDRO ST SAN DIEGO CA 90013',
+    '566 S SAN PEDRO ST LOS ANGELES NY 90013',
+    '566 S SAN PEDRO ST LOS ANGELES CA 90014',
+    '566 S SAN PEDRO ST LOS ANGELES CA 9001',
+    '566 S SAN PEDRO ST LOS ANGELES CA 90013210',
+])
+def test_retaining_current_postal_extension_never_hides_other_components(source):
+    assert values_meaningfully_different(
+        '566 S. SAN PEDRO STREET, LOS ANGELES CA 90013-2102', source, tag='PlanSponsorAddress')
+
+
+def test_postal_extension_retention_is_address_only_and_does_not_pad_zip_digits():
+    assert values_meaningfully_different('02129-1234', '2129', tag='PlanSponsorAddress')
+    assert values_meaningfully_different('91352-2825', '91352', tag='SDZipCode')

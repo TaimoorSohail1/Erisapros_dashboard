@@ -432,6 +432,8 @@ def values_meaningfully_different(
         current_address = _normalize_address_compare(current)
         proposed_address = _normalize_address_compare(proposed)
         if current_address and proposed_address:
+            if _retains_current_postal_extension(current, proposed, current_address, proposed_address):
+                return False
             return current_address != proposed_address
     if tag == "InsFailProvideInfoInd":
         current_indicator = _one_two_indicator_value(current)
@@ -504,6 +506,25 @@ def _normalize_carrier_name_compare(value: str) -> str:
     if has_legal_suffix and len(words) > 1 and words[-1] == "ins":
         words[-1] = "insurance"
     return "".join(words)
+
+
+def _retains_current_postal_extension(
+    current: str, proposed: str, current_address: str, proposed_address: str,
+) -> bool:
+    """A ZIP5 source need not replace an otherwise identical current ZIP+4.
+
+    Direction matters: new source detail or conflicting explicit extensions
+    remain changes. Only the verified trailing extension is omitted from this
+    comparison; neither source values nor outbound address parts are rewritten.
+    """
+    postal = re.compile(r'\b([A-Z]{2})[ ,]+(\d{5})(?:-?(\d{4}))?$', re.I)
+    stored = postal.search(current.strip())
+    source = postal.search(proposed.strip())
+    return bool(
+        stored and source and stored[3] and not source[3]
+        and stored[1].casefold() == source[1].casefold() and stored[2] == source[2]
+        and current_address[:-4] == proposed_address
+    )
 
 
 def _normalize_address_compare(value: str) -> str:
