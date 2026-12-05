@@ -171,6 +171,22 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
             # establish multiple schedules inside its own physical pages.
             scanned_group_check = source_group_errors and not any(text.strip() for _, text in pages)
             if scanned_group_check or potential_mixed_packet(pages) or len(partition_schedule_a_pages(pages))>1:
+                if not filing.schedule_a_group_ids and filing.schedule_a_grouping_state not in {'PREPARING','READY'}:
+                    # A complete shared-insurer proof remains useful on the
+                    # overview. Recover only that legal-name role before the
+                    # first group field binding; never pick a policy or count
+                    # from a multi-benefit packet or mutate an existing binding.
+                    shared_names=await asyncio.to_thread(benefit_identity_updates,content,pages,
+                        [f for f in fields if f.mapped_rule_key=='schedule_a_part_i_1a_name_of_insurance_company'])
+                    if shared_names:
+                        saved=await repo.save_source_verification(filing,shared_names,{})
+                        if not saved:
+                            return (await repo.get_filing(filing.id)) or filing,await repo.list_fields(filing.id)
+                        filing=saved;by_id={old.id:new for old,new in shared_names}
+                        fields=[by_id.get(f.id,f) for f in fields]
+                        await repo.add_audit(AuditLog(filing_id=filing.id,event='shared_insurer_source_role_recovered',
+                            message='The independently verified shared insurer name was recovered before the first source-group binding.',
+                            details={'source_sha256':source_sha,'recovered_rule_keys':[old.mapped_rule_key for old,new in shared_names]}))
                 from app.services.schedule_a_group_workflow import create_schedule_a_groups
                 groups=await create_schedule_a_groups(repo,filing.id,content=content,pages=pages)
                 if groups:return await repo.get_validation_filing(filing.id),fields

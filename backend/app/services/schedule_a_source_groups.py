@@ -10,6 +10,7 @@ import base64
 import hashlib
 import json
 import re
+from pypdf.errors import PdfReadError
 
 VIEW_PREFIX='source-view-v1:'
 
@@ -111,6 +112,8 @@ def partition_schedule_a_pages(pages):
         if len(contracts)>1:return []
         benefits={re.sub(r'\s+',' ',v).strip().upper() for v in re.findall(r'(?im)\b7[.)]\s*BENEFIT\s+TYPE\s*:[ \t]*([^\n]+)',text)}
         benefits.update(re.sub(r'\s+',' ',v).strip().upper() for v in re.findall(r'(?im)^\s*Policy\s+Type\s*:[ \t]*([^\n]+)',text))
+        benefits.update(re.sub(r'\s+',' ',v).strip().upper() for v in re.findall(
+            r'(?im)^[ \t]*1[.)][ \t]*COVERAGE[ \t]*-[ \t]*([^\r\n \t][^\r\n]*)',text))
         group_pages=tuple(range(first,last+1))
         groups.append(SourceScheduleGroup(f'pages-{first}-{last}',group_pages,
             next(iter(contracts),None),next(iter(benefits)) if len(benefits)==1 else None))
@@ -121,6 +124,42 @@ def corroborated_partition(primary,independent):
     first,second=partition_schedule_a_pages(primary),partition_schedule_a_pages(independent)
     identities = lambda pages: [(page, _carrier_header(text)) for page, text in pages if _carrier_header(text)]
     return first if first and first==second and identities(primary)==identities(independent) else []
+
+
+def corroborated_native_group_roles(content,primary,independent):
+    """Fill omitted layout-reader roles only after a complete native proof.
+
+    Standard flattened paired reports may place populated header values in
+    separate text objects that pypdf's layout output omits. Exact page boundaries
+    and every explicit original role must still agree. No conflicting value is
+    replaced, and this proof never approves payments or an FTW destination.
+    """
+    first,second=partition_schedule_a_pages(primary),partition_schedule_a_pages(independent)
+    if len(first)<2 or len(first)!=len(second) or [g.pages for g in first]!=[g.pages for g in second]:return []
+    if any(not b.contract_number or not b.benefit or
+            (a.contract_number is not None and a.contract_number!=b.contract_number) or
+            (a.benefit is not None and a.benefit!=b.benefit) for a,b in zip(first,second)):return []
+    try:
+        from app.services.extractor import extract_pdf_layout_text_pages
+        from app.services.schedule_a_labelled_carrier import labelled_primary_carrier
+        if extract_pdf_layout_text_pages(content)!=primary:return []
+        carrier=labelled_primary_carrier(content,primary)
+        if len(carrier)!=1 or carrier[0].value!='Standard Insurance Company':return []
+        import pdfplumber
+        import pypdfium2 as pdfium
+        from app.services.schedule_a_closed_source import _PDFIUM_LOCK
+        from app.services.schedule_a_pdf_source import source_page
+        from app.services.schedule_a_native_word_geometry import character_geometry_agrees
+        with _PDFIUM_LOCK,pdfplumber.open(BytesIO(content)) as doc,pdfium.PdfDocument(content) as peer:
+            actual=[(i+1,source_page(p).extract_text(layout=True,x_density=2,y_density=3) or '') for i,p in enumerate(doc.pages)]
+            if actual!=independent or len(peer)!=len(doc.pages):return []
+            for i,page in enumerate(doc.pages):
+                other=peer[i];tp=other.get_textpage()
+                try:
+                    if not character_geometry_agrees(page,tp,other.get_height()):return []
+                finally:tp.close();other.close()
+        return second
+    except (ValueError,TypeError,KeyError,IndexError,OSError,RuntimeError,PdfReadError):return []
 
 
 def potential_mixed_packet(pages):

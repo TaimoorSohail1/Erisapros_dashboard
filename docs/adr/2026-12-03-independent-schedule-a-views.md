@@ -720,3 +720,21 @@ roles, invalid dates and periods exceeding the configured twelve-month bound
 do not qualify. Recover only the two scalar dates under the existing source
 hash/CAS and reviewer protections. This proves no broker roster or destination,
 and it never copies dates from FT Williams or the plan worksheet.
+
+### Omitted native header values in paired benefit reports
+
+The Standard's flattened paired reports can expose populated header values to
+PDFium and pdfplumber while pypdf layout output retains only their labels.
+Fill omitted contract/benefit group roles only when page boundaries agree,
+every explicit original role agrees, both supplied packets bind to re-read
+original bytes, the existing complete insurer/logo/certification proof passes,
+and independent character ownership covers every native page. Read an inline
+`1) COVERAGE -` benefit only on that physical line; an empty label must not
+consume the following carrier row. This proves group metadata, not a roster or
+destination. Existing reviewer, source-binding, lease and receipt guards remain.
+
+Before first saving preparing child fields, reapply source business holds using
+the corroborated physical pages. A populated long NAIC beside its printed label
+must remain the literal identifier under review, even if a legacy parser has
+already shortened it. Keep each group's covered count and financial evidence
+with its own immutable page view; never merge populations or payment ownership.
