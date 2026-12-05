@@ -74,6 +74,7 @@ class FakeAutomationReviewService:
         selected.schedule_a_match = {
             "create_new": True,
             "source": "NEW_SCHEDULE_A",
+            "contract": payload.contract,
             "schedule_desc": payload.schedule_desc or payload.carrier,
         }
         return selected
@@ -1093,7 +1094,7 @@ class FTWAutomationPolicyTests(unittest.TestCase):
         self.assertEqual(updated.automation_bring_forward_before_record_ids, [])
         self.assertEqual(updated.automation_bring_forward_new_record_ids, ["1"])
 
-    def test_bring_forward_requery_automatically_adds_new_when_no_record_matches(self):
+    def test_bring_forward_requery_preserves_hold_when_source_policy_number_is_missing(self):
         filing, safe_review, extracted, settings = self.safe_case()
         settings.ftw_automation_bring_forward_enabled = True
         settings.ftw_automation_auto_send_enabled = False
@@ -1145,9 +1146,9 @@ class FTWAutomationPolicyTests(unittest.TestCase):
 
         decision = run_async(service.run(saved_filing.id, review=missing_review))
 
-        self.assertEqual(decision.status, FTWAutomationStatus.SAFE_TO_SEND)
-        self.assertEqual(len(review_service.schedule_match_calls), 1)
-        self.assertTrue(review_service.schedule_match_calls[0]["payload"].create_new)
+        self.assertEqual(decision.status, FTWAutomationStatus.ACTION_NEEDED)
+        self.assertFalse(review_service.schedule_match_calls)
+        self.assertFalse(review_service.send_calls)
 
     def test_submitted_bring_forward_is_not_clicked_twice_when_requery_is_delayed(self):
         filing, missing_review, extracted, settings = self.safe_case()
@@ -1562,7 +1563,7 @@ class FTWAutomationPolicyTests(unittest.TestCase):
 
         self.assertIn("AMERICAN SECURITIES LLC HEALTH AND WELFARE PLAN", page_text)
 
-    def test_zero_identity_candidates_are_automatically_added_as_new(self):
+    def test_zero_identity_candidates_do_not_create_a_new_record_without_source_policy_number(self):
         filing, review, extracted, settings = self.safe_case()
         settings.ftw_automation_auto_send_enabled = False
         settings.ftwlink_schedule_a_single_record_only = False
@@ -1596,9 +1597,9 @@ class FTWAutomationPolicyTests(unittest.TestCase):
 
         decision = run_async(service.run(saved_filing.id, review=review))
 
-        self.assertEqual(decision.status, FTWAutomationStatus.SAFE_TO_SEND)
-        self.assertEqual(len(review_service.schedule_match_calls), 1)
-        self.assertTrue(review_service.schedule_match_calls[0]["payload"].create_new)
+        self.assertEqual(decision.status, FTWAutomationStatus.ACTION_NEEDED)
+        self.assertFalse(review_service.schedule_match_calls)
+        self.assertFalse(review_service.send_calls)
 
     def test_same_carrier_with_different_confirmed_contract_is_automatically_added_as_new(self):
         filing, review, extracted, settings = self.safe_case()

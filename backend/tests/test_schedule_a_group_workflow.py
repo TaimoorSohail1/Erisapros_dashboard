@@ -103,12 +103,17 @@ def test_actual_automation_continues_both_eligible_siblings_around_a_conflict():
             reviews[child.id]=review
             await repo.upsert_ftwilliams_review(review)
         class PerGroupReviews(FakeAutomationReviewService):
+            async def prepare_review(self,filing_id,**kwargs):
+                self.review=reviews[filing_id]
+                return await super().prepare_review(filing_id,**kwargs)
             async def approve_and_update(self,filing_id,**kwargs):
                 self.review=reviews[filing_id]
                 return await super().approve_and_update(filing_id,**kwargs)
         fake=PerGroupReviews(reviews[children[0].id])
         result=await FTWAutomationService(repo=repo,settings=settings,review_service=fake).run(parent.id)
         assert [c['filing_id'] for c in fake.send_calls]==[children[0].id,children[2].id]
+        assert [c['filing_id'] for c in fake.query_calls]==[c.id for c in children]
+        assert all(c['send_queries'] and c['reuse_current_snapshot'] is False for c in fake.query_calls)
         assert result.status==FTWAutomationStatus.ACTION_NEEDED
         assert (await repo.get_filing(children[0].id)).automation_status==FTWAutomationStatus.COMPLETED
         assert (await repo.get_filing(children[1].id)).automation_status==FTWAutomationStatus.ACTION_NEEDED
