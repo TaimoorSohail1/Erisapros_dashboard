@@ -121,6 +121,11 @@ def test_recovery_does_not_admit_a_widget_or_unknown_annotation():
     assert read(output.getvalue())==[]
 
 
+def test_unavailable_native_pdf_cannot_interrupt_an_existing_ocr_fallback():
+    pages=[(1,'SCHEDULE A EARNINGS REPORT\nName of Insurance Carrier\nAFLAC')]
+    assert native_primary_carrier(b'%PDF-scanned',pages)==[]
+
+
 def test_competing_complete_readers_do_not_choose_one_carrier():
     from app.services.schedule_a_benefit_identity import corroborated_benefit_identity
     from app.models import NormalizedExtractionField

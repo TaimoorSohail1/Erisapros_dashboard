@@ -6,6 +6,7 @@ role. Independent physical cells and complete native words must agree.
 from io import BytesIO
 import hashlib
 import re
+from pypdf.errors import PdfReadError
 
 from app.models import NormalizedExtractionField,SourceEvidence
 
@@ -108,4 +109,4 @@ def native_primary_carrier(content,pages):
         return [NormalizedExtractionField(field_name='1a. Name of Insurance Company',value=value,
             candidate_values=[value],confidence=.99,page=page,source_text=quote,
             evidence=[SourceEvidence(provider='Independent physical primary carrier role',page=page,source_text=quote)])]
-    except (ValueError,TypeError,KeyError,IndexError,OSError):return []
+    except (ValueError,TypeError,KeyError,IndexError,OSError,PdfReadError):return []
