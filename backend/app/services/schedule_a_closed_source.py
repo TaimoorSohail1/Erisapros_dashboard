@@ -57,6 +57,10 @@ def closed_native_roster(content, pages, coverage):
     attest_blank_pages(content,pages,coverage)
     if not coverage.get('pages') or not all(p.get('readable') for p in coverage['pages']):
         return [], None
+    from app.services.schedule_a_principal_packet import corroborated_principal_packet
+    principal_rows, principal_proof = corroborated_principal_packet(content, pages, coverage)
+    if principal_proof is not None:
+        return principal_rows, principal_proof
     from app.services.schedule_a_omaha_payments import corroborated_omaha_payments
     omaha_rows,omaha_proof=corroborated_omaha_payments(content,pages,coverage)
     if omaha_proof is not None:return omaha_rows,omaha_proof
