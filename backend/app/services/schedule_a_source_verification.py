@@ -234,6 +234,9 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
                         scanned = await asyncio.to_thread(corroborated_scanned_guardian_portal, content, reads)
                     if scanned is None:
                         scanned = await asyncio.to_thread(corroborated_kaiser_statement, content, reads)
+            if scanned is None:
+                from app.services.schedule_a_lincoln_regions import corroborated_scanned_lincoln
+                scanned = await asyncio.to_thread(corroborated_scanned_lincoln, content, reads)
             if reads:
                 evidence = dict(evidence or {'document_worksheet_summaries': [], 'extraction_stages': []})
                 evidence['local_ocr_source_reads'] = reads
