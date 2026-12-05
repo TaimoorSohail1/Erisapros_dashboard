@@ -3158,12 +3158,12 @@ def parse_plan_worksheet_text(
 
     beginning_total = regex_first(
         compact,
-        [r"Total number of participants at the beginning of the plan year\s+(?:\[[^\]]*\]\s*)?([0-9,]+)\s+6\(a\)\(1\)"],
+        [r"Total number of participants at the beginning of the plan year\s+(?:\[[^\]]*\]\s*)?([0-9,]+)\s+(?:6\(a\)\(1\)|6(?=\s+Total number of active participants on the first day))"],
         flags=re.IGNORECASE,
     )
     active_beginning = regex_first(
         compact,
-        [r"6\(a\)\(1\)\s+Total number of active participants on the first day of the plan year\s+(?:\[[^\]]*\]\s*)?([0-9,]+)\s+6\(a\)\(2\)"],
+        [r"(?:6\(a\)\(1\)|\b6)\s+Total number of active participants on the first day of the plan year\s+(?:\[[^\]]*\]\s*)?([0-9,]+)\s+6\(a\)\(2\)"],
         flags=re.IGNORECASE,
     )
     active_end = regex_first(
@@ -3204,7 +3204,7 @@ def parse_plan_worksheet_text(
         ('11. Total participants at beginning of year', beginning_total,
          r'Total number of participants at the beginning of the plan year'),
         ('13. Active participants at beginning', active_beginning,
-         r'6\(a\)\(1\)\s+Total number of active participants on the first day of the plan year'),
+         r'(?:6\(a\)\(1\)|\b6)\s+Total number of active participants on the first day of the plan year'),
     ):
         present = re.search(source_pattern, compact, re.I)
         if value is None and present:

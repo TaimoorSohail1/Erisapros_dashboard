@@ -609,3 +609,20 @@ trim arbitrary trailing zeros, a nonzero unit or an unseparated ambiguous
 identifier. A cached scalar proof applies only to its exact source hash and
 repaired value. Source canaries must verify actual outbound policy and premium
 XML as well as broker category totals and preserved sibling schedules.
+
+### Recover native intake participant answer cells by their labels
+
+Some original intake forms number the active beginning-of-year row `6`, while
+others use `6(a)(1)`. Neither number nor the preceding bracketed footnote is
+the participant answer. Accept both numbering layouts only with the complete
+role label. For existing missing fields, require two native OOXML readers to
+agree on the three physical cells: ordinal, label and explicit whole-number
+answer. Reject duplicate labels, hidden or revised text, ambiguous answers,
+struck answers, unsupported body artwork and mismatched original file hashes.
+
+This proof covers the two participant answer roles only. It does not attest
+to the whole broker list or use current FTW counts as source evidence. Store
+the original hash and physical table/row/cell evidence. Repair only missing,
+unowned worksheet fields with an atomic preimage check; preserve other
+validation errors, manual decisions, original packages and archived parents.
+The deferred Schedule A question 11 is unrelated and remains unchanged.
