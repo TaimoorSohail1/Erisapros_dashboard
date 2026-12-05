@@ -276,6 +276,8 @@ class FTWilliamsReviewService:
         if filing.schedule_a_group_ids:
             return await prepare_group_reviews(repo,filing,self,send_queries=send_queries)
 
+        from app.services.worksheet_participant_source import recover_stored_participants
+        filing, fields = await recover_stored_participants(repo, filing, fields)
         from app.services.stored_scalar_review import recheck_stored_scalars
         filing, fields = await recheck_stored_scalars(repo, filing, fields)
         from app.services.schedule_a_source_verification import verify_stored_schedule_a_source
