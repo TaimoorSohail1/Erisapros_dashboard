@@ -57,6 +57,9 @@ def closed_native_roster(content, pages, coverage):
     attest_blank_pages(content,pages,coverage)
     if not coverage.get('pages') or not all(p.get('readable') for p in coverage['pages']):
         return [], None
+    from app.services.schedule_a_omaha_payments import corroborated_omaha_payments
+    omaha_rows,omaha_proof=corroborated_omaha_payments(content,pages,coverage)
+    if omaha_proof is not None:return omaha_rows,omaha_proof
     from app.services.schedule_a_annual_report import corroborated_annual_report
     annual=corroborated_annual_report(content,pages,coverage)
     if annual is not None:return annual[1],annual[3]
