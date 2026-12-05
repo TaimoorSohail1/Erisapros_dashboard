@@ -141,6 +141,9 @@ def _corroborated_benefit_identity(content,pages):
 def corroborated_benefit_identity(content,pages):
     from app.services.schedule_a_native_carrier import native_primary_carrier
     primary=native_primary_carrier(content,pages)
+    if not primary:
+        from app.services.schedule_a_labelled_carrier import labelled_primary_carrier
+        primary=labelled_primary_carrier(content,pages)
     fields=_corroborated_benefit_identity(content,pages)
     if not primary:return fields
     names={f.field_name for f in primary}
