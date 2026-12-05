@@ -6,7 +6,7 @@ from app.models import NormalizedExtractionField,SourceEvidence
 
 
 def labelled_group_count(pages):
-    if not pages or [n for n,_ in pages]!=list(range(1,len(pages)+1)) or len(pages)>3:return None
+    if not pages or [n for n,_ in pages]!=list(range(1,len(pages)+1)) or len(pages)>30:return None
     text=re.sub(r'\s+',' ',' '.join(t for _,t in pages))
     patterns=[r'SCHEDULE A EARNINGS REPORT',r'\bAFLAC\b',
         r'Group Number\s+Total Premium Collected\s+Group Covered Count\s+([A-Z0-9][A-Z0-9/-]*)\s+\$([\d,]+\.\d{2})\s+(\d+)(?![\d,.])',
