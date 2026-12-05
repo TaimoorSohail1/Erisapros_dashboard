@@ -87,7 +87,14 @@ def _source_identity_matches(fields, coverage):
         if f.mapped_rule_key == 'schedule_a_part_i_1d_contract_policy_number' and f.value.strip()}
     eins = {normalize(f.value) for f in fields
         if f.mapped_rule_key == 'schedule_a_part_i_1b_insurance_carrier_ein' and f.value.strip()}
-    return (contracts == {normalize(coverage['source_contract'])}
+    source_contracts = {normalize(coverage['source_contract'])}
+    roles = coverage.get('lincoln_primary_roles') or {}
+    if (roles.get('reporting_unit') == '00000' and roles.get('policy_base')
+            and coverage['source_contract'] == roles['policy_base'] + '00000'
+            and coverage.get('source_read_modes') == [4, 6]
+            and coverage.get('source_money_cell_modes') == [6, 7]):
+        source_contracts.add(normalize(roles['policy_base']))
+    return (len(contracts) == 1 and contracts.issubset(source_contracts)
         and (not coverage.get('source_carrier_ein') or eins == {normalize(coverage['source_carrier_ein'])}))
 
 
@@ -129,6 +136,11 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
     from app.services.schedule_a_benefit_identity import benefit_identity_candidate,benefit_identity_updates
     identity_fields=[f for f in fields if benefit_identity_candidate(f)]
     period_fields = [f for f in fields if _period_candidate(f)]
+    from app.services.schedule_a_lincoln_primary import candidate as lincoln_primary_candidate, scalar_updates as lincoln_primary_updates
+    lincoln_hint = any(f.mapped_rule_key == 'schedule_a_part_i_1a_name_of_insurance_company'
+        and re.search(r'\bLincoln\b.*\b(?:Life|Annuity)\b', f.value or '', re.I) for f in fields)
+    lincoln_fields = [f for f in fields if lincoln_primary_candidate(f, source_sha) and (lincoln_hint
+        or re.search(r'Contract or identification number.*\s00000\b', f.source_text or '', re.I))]
     from app.services.schedule_a_kaiser_statement import (kaiser_scalar_candidate, kaiser_scalar_updates,
         corroborated_kaiser_statement, kaiser_needs_second_read)
     kaiser_fields = [f for f in fields if kaiser_scalar_candidate(f) and re.search(r'\bKaiser\b', f.source_text or '', re.I)]
@@ -141,7 +153,7 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
             for field in fields for v in field.validation_results)
     needs_group_check=bool(not filing.schedule_a_parent_filing_id and (
         len(filing.schedule_a_worksheet_summaries)>1 or source_group_errors))
-    if not missing and not needs_roster and not parser_fields and not population_fields and not needs_group_check and not period_fields and not kaiser_fields and not identity_fields and not annual_population_fields:
+    if not missing and not needs_roster and not parser_fields and not population_fields and not needs_group_check and not period_fields and not kaiser_fields and not identity_fields and not annual_population_fields and not lincoln_fields:
         return filing, fields
     # Evidence must be tied to these exact bytes, never merely the same filename.
     evidence = await repo.source_verification_evidence(filing.id, document['file_name'], source_sha)
@@ -186,7 +198,7 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
                 details={'source_sha256':source_sha, 'recovered_rule_keys':[old.mapped_rule_key for old,new in literal_updates],
                     'literal_quote_count':sum(bool(new.source_text) for old,new in literal_updates),
                     'missing_quote_count':sum(not new.source_text for old,new in literal_updates)}))
-        if not missing and not needs_roster and not period_fields and not kaiser_fields:
+        if not missing and not needs_roster and not period_fields and not kaiser_fields and not lincoln_fields:
             return filing, fields
         if (not getattr(filing.schedule_a_broker_roster,'reviewer_confirmation',None)
                 and not any(v.validator.startswith('reviewer_') and v.status=='PASS' for r in filing.schedule_a_broker_rows for v in r.validation_results)
@@ -205,7 +217,7 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
         coverage, native_proof, independent, unbound_payment_mismatch = {}, None, None, False
         carried_disputed = None
         period_updates = []
-        if ((needs_roster or period_fields or kaiser_fields) and not any(text.strip() for _, text in pages)
+        if ((needs_roster or period_fields or kaiser_fields or lincoln_fields) and not any(text.strip() for _, text in pages)
                 and not any(v.validator.startswith('reviewer_') and v.status == 'PASS'
                     for row in filing.schedule_a_broker_rows for v in row.validation_results)):
             from app.services.schedule_a_payee_blocks import corroborated_scanned_payee_blocks
@@ -243,7 +255,9 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
             if scanned is not None:
                 if _source_identity_matches(fields, scanned[2]):
                     _, independent, coverage, native_proof = scanned
-                    period_updates = _recover_period_roles(fields, scanned, source_sha) + kaiser_scalar_updates(fields, scanned, source_sha)
+                    period_updates = (_recover_period_roles(fields, scanned, source_sha)
+                        + kaiser_scalar_updates(fields, scanned, source_sha)
+                        + lincoln_primary_updates(fields, scanned, source_sha))
         if ((needs_roster or kaiser_fields) and any(text.strip() for _, text in pages)
                 and any(re.search(r'Kaiser Foundation Health Plan', text, re.I) for _, text in pages)
                 and not any(v.validator.startswith('reviewer_') and v.status == 'PASS'
