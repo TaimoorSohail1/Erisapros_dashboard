@@ -60,6 +60,9 @@ def closed_native_roster(content, pages, coverage):
     from app.services.schedule_a_omaha_payments import corroborated_omaha_payments
     omaha_rows,omaha_proof=corroborated_omaha_payments(content,pages,coverage)
     if omaha_proof is not None:return omaha_rows,omaha_proof
+    from app.services.schedule_a_metlife_native_packet import corroborated_metlife_native_packet
+    metlife_rows,metlife_proof=corroborated_metlife_native_packet(content,pages,coverage)
+    if metlife_proof is not None:return metlife_rows,metlife_proof
     from app.services.schedule_a_annual_report import corroborated_annual_report
     annual=corroborated_annual_report(content,pages,coverage)
     if annual is not None:return annual[1],annual[3]
