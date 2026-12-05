@@ -668,3 +668,33 @@ unconfirmed create proposal with no contract also remains held. Preserve an
 explicit confirmed destination decision. A multi-group report with no single
 master policy number needs that genuine source/target clarification, even
 when its recipient roster and participant counts are verified.
+
+## Complete Sun Life packets and zero-payment preservation
+
+Read every physical account, insurer, covered-person, policy-date, premium,
+commission, bonus and additional-payment cell. Require complete original PDF
+coverage and independent glyph geometry. Three fixed decorative public-letter
+bullets are accounted for separately; all other cover words still agree and
+have a checked public or typed metadata role. A table border can intersect
+glyph ink in this form, so cell ownership uses word centers after complete
+glyph agreement. Check every top-level and nested cell, account for every
+remaining word, and reject unknown images, embedded content or annotations.
+
+Combine repeated payment blocks only for the same exact name, full address
+and printed organization code. Preserve physical component identities. Base
+commissions reconcile to the printed commission total. Bonuses and additional
+payments are recipient-owned fees under the existing customer rule; their sum
+is derived from classified cells, not falsely described as a printed fee
+total. Retain historical bonus-period and prorating footnotes as printed.
+
+A complete statement with zero commissions and no named payment blocks does
+not authorize an empty replacement roster. Save a server-derived source hash
+binding, remove unconfirmed extraction-only payees, and reverify the original
+source before each destination preview. A complete current query may proceed
+as a field-only update when the selected broker list is empty or every current
+commission and fee is explicitly zero. Preserve all current broker identities.
+Positive, missing or unrecognized current payment fields remain review holds.
+New schedules still require normal unique policy/destination checks. Source
+verification never changes manual fields, Keep Current, confirmed broker lists,
+account/year restrictions, Question 11 policy or prior receipts. Use the
+repository's source/field preimage transaction when saving recovered values.
