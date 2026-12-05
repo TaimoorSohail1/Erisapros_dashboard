@@ -648,3 +648,23 @@ unowned carrier/TIN, group identifier and premium roles; preserve nonblank
 values, manual decisions and unrelated errors. A reporting period alone does
 not establish the policy beginning/ending dates. Broker replacement still
 requires exact source group and carrier-EIN binding and atomic persistence.
+
+### Refresh grouped destinations after acquiring the shared plan lease
+
+A parent's pending child previews can all predate the first child's successful
+update. New-record broker previews bind the entire current Schedule A set, so
+that sibling write correctly invalidates their old snapshot. Refresh each
+pending child with an uncached vendor query after acquiring both its filing
+lease and the shared plan lease, then evaluate the fresh review. Retain the
+normal final pre-send refresh and snapshot comparison. Actual concurrent
+target changes and invalidated reviewer confirmations still stop the update.
+If the refreshed plan identity differs, release the original leases and stop
+before sending. A caller that omits its review must still acquire the plan
+lease using the stored review.
+
+Carrier identity alone does not establish a policy identity. Automatic new
+record selection requires a trusted source policy number; a pre-existing
+unconfirmed create proposal with no contract also remains held. Preserve an
+explicit confirmed destination decision. A multi-group report with no single
+master policy number needs that genuine source/target clarification, even
+when its recipient roster and participant counts are verified.

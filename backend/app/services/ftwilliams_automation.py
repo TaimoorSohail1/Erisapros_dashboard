@@ -205,6 +205,10 @@ class FTWAutomationPolicy:
             reasons.append("The Schedule A contract type is not safely confirmed.")
         if not review.schedule_a_broker_match_complete:
             reasons.append("One or more broker rows need a matching decision.")
+        selected_target = review.schedule_a_match or {}
+        if (selected_target.get('create_new') and not selected_target.get('new_target_confirmed')
+                and not str(selected_target.get('contract') or '').strip()):
+            reasons.append("A source-supported contract/policy number is missing for the proposed new Schedule A.")
         if any(
             str(row.decision or "").strip().upper() == "REVIEW_REQUIRED"
             or any(
@@ -568,6 +572,7 @@ class FTWAutomationService:
                 ["Another automation worker is already processing this filing."],
                 "WAIT_FOR_ACTIVE_RUN",
             )
+        review = review or await self.repo.get_ftwilliams_review(filing_id)
         plan_key = self._plan_lease_key(review)
         plan_lease_acquired = False
         try:
@@ -593,6 +598,27 @@ class FTWAutomationService:
                         ["Another automation worker is updating this FT Williams plan year."],
                         "WAIT_FOR_ACTIVE_RUN",
                     )
+            if filing and filing.schedule_a_parent_filing_id and filing.automation_status != FTWAutomationStatus.COMPLETED:
+                # A parent's previews can all predate its first child's write.
+                # Refresh each child after obtaining the shared plan lease;
+                # its own normal pre-send query still detects later changes.
+                try:
+                    refreshed = await self.review_service.prepare_review(
+                        filing_id, send_queries=True, reuse_current_snapshot=False,
+                    )
+                except Exception as exc:
+                    return await self._stop_safely(
+                        filing_id, run_id=filing.automation_run_id or lease_id,
+                        reason=f"The Schedule A group's current data could not be refreshed: {exc}",
+                        next_action="RETRY_AFTER_CURRENT_QUERY", audit_event="FTW_GROUP_CURRENT_REFRESH_FAILED",
+                    )
+                if self._plan_lease_key(refreshed) != plan_key:
+                    return await self._stop_safely(
+                        filing_id, run_id=filing.automation_run_id or lease_id,
+                        reason="The Schedule A group's plan identity changed during refresh. Re-evaluate the confirmed destination before updating.",
+                        next_action="RETRY_AFTER_CURRENT_QUERY", audit_event="FTW_GROUP_PLAN_IDENTITY_CHANGED",
+                    )
+                review = refreshed
             return await self._run_with_process_lock(filing_id, review=review)
         finally:
             if plan_key and plan_lease_acquired:
@@ -981,6 +1007,8 @@ class FTWAutomationService:
         if carrier_field is None:
             return review
         contract_field = self._trusted_identity_field(fields, "InsContractNum", threshold)
+        if contract_field is None:
+            return review
         strong_candidates = [
             candidate
             for candidate in review.schedule_a_candidates
