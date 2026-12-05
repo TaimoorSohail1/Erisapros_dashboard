@@ -93,6 +93,9 @@ def _labelled_identity(pages):
 
 
 def _corroborated_benefit_identity(content,pages):
+    from app.services.schedule_a_policy_pair_cells import native_policy_pair_dates
+    pair=native_policy_pair_dates(content,pages)
+    if pair:return pair
     from app.services.schedule_a_aflac_population import aflac_population
     aflac=aflac_population(content,pages)
     if aflac:return aflac
