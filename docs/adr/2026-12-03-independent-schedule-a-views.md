@@ -626,3 +626,25 @@ the original hash and physical table/row/cell evidence. Repair only missing,
 unowned worksheet fields with an atomic preimage check; preserve other
 validation errors, manual decisions, original packages and archived parents.
 The deferred Schedule A question 11 is unrelated and remains unchanged.
+
+### Complete Allied commission ledgers retain dates and aggregate precision
+
+Recognize the complete one-sheet monthly commission layout only when every
+populated cell belongs to an explicit issuer, broker, group, period, payment,
+total or population role. Compare raw OOXML cells to workbook values, decoding
+serial dates with the original workbook epoch. Check all twelve payment
+months, their following commission/check dates, every commission formula,
+both aggregate formula caches and explicit two-decimal currency formats.
+Calculate the aggregate from original premium values and commission formulas;
+never sum individually rounded monthly amounts to replace the displayed total.
+The cache and independent aggregate must agree at displayed precision.
+
+Reject extra recipients/categories, unknown sheets/artwork, missing caches,
+hidden or struck data, unsupported formats and outside-period payments. A
+2012 payment printed within a 2025 ledger remains a source discrepancy.
+Zero fees are derived only from this closed commission-only statement, with
+that distinction retained in evidence. Source labels can recover missing,
+unowned carrier/TIN, group identifier and premium roles; preserve nonblank
+values, manual decisions and unrelated errors. A reporting period alone does
+not establish the policy beginning/ending dates. Broker replacement still
+requires exact source group and carrier-EIN binding and atomic persistence.
