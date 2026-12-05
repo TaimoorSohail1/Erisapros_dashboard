@@ -199,6 +199,9 @@ async def verify_stored_workbook_source(repo,filing,fields,document):
     if hashlib.sha256(content).hexdigest()!=document.get('source_sha256'):return filing,fields
     answer=await asyncio.to_thread(closed_workbook_roster,content)
     if not answer:
+        from app.services.schedule_a_allied_ledger import allied_ledger
+        answer=await asyncio.to_thread(allied_ledger,content)
+    if not answer:
         updates=await asyncio.to_thread(workbook_population_updates,content,fields)
         from app.services.schedule_a_workbook_carrier import workbook_carrier_updates
         updates+=await asyncio.to_thread(workbook_carrier_updates,content,fields)
@@ -209,9 +212,18 @@ async def verify_stored_workbook_source(repo,filing,fields,document):
         by_id={old.id:new for old,new in updates}
         return saved,[by_id.get(f.id,f) for f in fields]
     contract,rows,proof,coverage=answer
-    contracts={re.sub(r'[^a-z0-9]','',f.value.lower()) for f in fields if f.mapped_rule_key=='schedule_a_part_i_1d_contract_policy_number' and f.value}
+    updates=[]
+    if coverage.get('complete_ledger'):
+        from app.services.schedule_a_allied_ledger import missing_ledger_scalar_updates
+        updates=missing_ledger_scalar_updates(fields,coverage)
+        recovered={old.id:new for old,new in updates}
+        effective=[recovered.get(f.id,f) for f in fields]
+        eins={re.sub(r'\D','',f.value) for f in effective if f.mapped_rule_key=='schedule_a_part_i_1b_insurance_carrier_ein' and f.value}
+        if eins!={re.sub(r'\D','',coverage['carrier_ein'])}:return filing,fields
+    else:effective=fields
+    contracts={re.sub(r'[^a-z0-9]','',f.value.lower()) for f in effective if f.mapped_rule_key=='schedule_a_part_i_1d_contract_policy_number' and f.value}
     if contracts!={re.sub(r'[^a-z0-9]','',contract.lower())}:return filing,fields
-    updates=await asyncio.to_thread(workbook_population_updates,content,fields,verified=answer)
+    updates+=await asyncio.to_thread(workbook_population_updates,content,fields,verified=answer)
     if protected_roster:
         if not updates:return filing,fields
         saved=await repo.save_source_verification(filing,updates,{})
