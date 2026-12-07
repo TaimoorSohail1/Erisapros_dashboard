@@ -1169,6 +1169,7 @@ def schedule_a_replacement_data_gaps(
     require_exact_payment_controls: bool = False,
     schedule_a_broker_rows: list | None = None,
     replace_broker_roster: bool = False,
+    merge_broker_roster: bool = False,
 ) -> list[str]:
     if not xml:
         return ["Schedule A replacement XML is missing"]
@@ -1205,7 +1206,7 @@ def schedule_a_replacement_data_gaps(
                 if str(indicator.text or "").strip() != expected_indicator:
                     gaps.append(f"sequence {sequence} changed field {indicator_tag}")
         expected_fields = current_values_for_schedule_a_update(current_values)
-        if replace_broker_roster and selected_sequence and sequence == selected_sequence:
+        if (replace_broker_roster or merge_broker_roster) and selected_sequence and sequence == selected_sequence:
             expected_fields.pop("InsBrokerCommTotAmt", None)
             expected_fields.pop("InsBrokerFeesTotAmt", None)
         actual_fields = {
@@ -1224,12 +1225,15 @@ def schedule_a_replacement_data_gaps(
             current_values,
             query_subparts=record.get("query_subparts") or {},
         )
-        if replace_broker_roster and selected_sequence and sequence == selected_sequence:
-            expected_brokers = schedule_a_broker_multipart_rows({},
+        if (replace_broker_roster or merge_broker_roster) and selected_sequence and sequence == selected_sequence:
+            expected_brokers = schedule_a_broker_multipart_rows(
+                current_values if merge_broker_roster else {},
+                query_subparts=(record.get("query_subparts") or {}) if merge_broker_roster else {},
                 overrides=schedule_a_broker_update_values(schedule_a_broker_rows or []),
-                preserve_zero_compensation=True)
-            expected_brokers = _without_superseded_unpaid_broker_placeholders(
-                expected_brokers, schedule_a_broker_rows)
+                preserve_zero_compensation=True,preserve_all_current=merge_broker_roster)
+            if not merge_broker_roster:
+                expected_brokers = _without_superseded_unpaid_broker_placeholders(
+                    expected_brokers, schedule_a_broker_rows)
             for tag, expected_total in _replacement_broker_totals(expected_brokers).items():
                 if actual_fields.get(tag) != expected_total:
                     gaps.append(f"sequence {sequence} missing or incorrect replacement total {tag}")
@@ -1253,7 +1257,7 @@ def schedule_a_replacement_data_gaps(
             gaps.append(
                 f"sequence {sequence} has {len(actual_brokers)} broker row(s) for {len(expected_brokers)} current row(s)"
             )
-        if selected_sequence and sequence == selected_sequence:
+        if selected_sequence and sequence == selected_sequence and not merge_broker_roster:
             # The selected Schedule A is intentionally sorted by total payment
             # before send. Validate that every vendor broker field survives the
             # replacement by occurrence count rather than by its former row
@@ -1285,7 +1289,10 @@ def schedule_a_replacement_data_gaps(
             for tag in sorted(expected_broker):
                 if tag not in actual_broker or (expected_broker[tag] and not actual_broker[tag]):
                     gaps.append(f"sequence {sequence} missing broker row {index + 1} field {tag}")
-            if selected_sequence and sequence != selected_sequence:
+            # Automatic merges retain the fresh roster's positions. Compare
+            # their intended overrides and every untouched vendor attribute;
+            # a line reflow is allowed, but an omitted explicit clear is not.
+            if selected_sequence and (sequence != selected_sequence or merge_broker_roster):
                 for tag in sorted(set(expected_broker) & set(actual_broker)):
                     if actual_broker[tag] != str(expected_broker[tag] or "").strip():
                         gaps.append(f"sequence {sequence} changed broker row {index + 1} field {tag}")

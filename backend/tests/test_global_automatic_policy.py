@@ -82,6 +82,28 @@ def record(brokers):
             'query_subparts': {'Broker': brokers}}
 
 
+@pytest.mark.parametrize('corruption',[None,'omit_clear','omit_vendor_field','drop_zero_row','change_preserved_amount'])
+def test_merge_preservation_guard_checks_intended_changes_and_each_untouched_row(corruption):
+    import xml.etree.ElementTree as ET
+    from app.services.xml_builder import build_schedule_a_records_update_xml,schedule_a_replacement_data_gaps
+    current=record([
+        {'NameXX':'ONE LLC','AddressLine1XX':'123 MAIN ST','AddressLine2XX':'SUITE 100',
+         'CommPdAmtXX':'90','FeesPdAmtXX':'5','NewVendorFieldXX':'preserve'},
+        {'NameXX':'ZERO LLC','CommPdAmtXX':'0','FeesPdAmtXX':'0','OtherVendorFieldXX':'unchanged'},
+    ])
+    rows=[ScheduleABrokerRow(name='ONE LLC',address_line_1='123 MAIN ST SUITE 100',address_line_2='',
+        city='BOSTON',state='MA',zip_code='02110',commission_total='100',fee_total='5',decision='AUTO_ACCEPTED'),None]
+    xml=build_schedule_a_records_update_xml([current],'1',[],year='2025',schedule_a_broker_rows=rows,merge_broker_roster=True)
+    root=ET.fromstring(xml);parent=root.find('.//DOLSubPartData');brokers=parent.findall('Broker')
+    if corruption=='omit_clear':brokers[0].remove(brokers[0].find('AddressLine2XX'))
+    if corruption=='omit_vendor_field':brokers[0].remove(brokers[0].find('NewVendorFieldXX'))
+    if corruption=='drop_zero_row':parent.remove(brokers[1])
+    if corruption=='change_preserved_amount':brokers[1].find('CommPdAmtXX').text='99'
+    gaps=schedule_a_replacement_data_gaps([current],ET.tostring(root,encoding='unicode'),matched_ftw_seq_no='1',
+        schedule_a_broker_rows=rows,merge_broker_roster=True)
+    assert bool(gaps)==bool(corruption),gaps
+
+
 def test_automatic_broker_merge_updates_one_and_preserves_unmentioned_rows_and_vendor_fields():
     svc = FTWilliamsReviewService()
     current = record([{'NameXX': 'ONE LLC', 'CommPdAmtXX': '90', 'FeesPdAmtXX': '4', 'NewVendorFieldXX': 'preserve'},

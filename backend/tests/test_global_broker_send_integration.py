@@ -68,6 +68,29 @@ class AutomaticBrokerSendTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(refreshed.broker_update_verified)
         self.assertFalse(refreshed.broker_updates_pending)
 
+    async def test_automatic_merge_accepts_address_line_reflow_and_preserves_other_vendor_rows(self):
+        self.vendor.brokers['2']['Broker'][0].update(AddressLine1XX='123 MAIN STREET',AddressLine2XX='SUITE 100',
+            CityXX='BOSTON',StateXX='MA',ZipCodeXX='02110')
+        self.vendor.brokers['2']['Broker'][1].update(AddressLine2XX='BILLING DEPARTMENT',OtherVendorFieldXX='untouched')
+        preserved=deepcopy(self.vendor.brokers['2']['Broker'][1:])
+        source=self.row.model_copy(deep=True,update={'address_line_1':'123 MAIN STREET SUITE 100',
+            'address_line_2':'','city':'BOSTON','state':'MA','zip_code':'02110'})
+        await self.repo.update_filing(self.filing.id,{'schedule_a_broker_rows':[source]})
+        fresh=await self.service.prepare_review(self.filing.id,send_queries=True)
+        selected_record=next(record for record in fresh.schedule_a_records if str(record['ftw_seq_no'])=='2')
+        self.assertEqual(selected_record['query_subparts']['Broker'][0]['AddressLine2XX'],'SUITE 100')
+        self.assertIsNone(self.service._missing_schedule_a_records_for_safe_send(fresh))
+        result=await self.service.send_approved_update(self.filing.id,
+            FTWilliamsSendUpdateRequest(selected_field_ids=[],include_broker_updates=True))
+        self.assertTrue(result.update_verification_success,result.error_message)
+        saved=self.vendor.brokers['2']['Broker']
+        selected=next(r for r in saved if r['NameXX']=='MERCER LLC')
+        self.assertEqual(selected['AddressLine1XX'],'123 MAIN STREET SUITE 100')
+        self.assertEqual(selected.get('AddressLine2XX'),'')
+        self.assertEqual(selected['NewVendorFieldXX'],'preserve')
+        self.assertEqual(saved[1:],preserved)
+        self.assertTrue(result.broker_update_verified)
+
     async def test_wire_name_length_normalization_does_not_add_duplicate_brokers_on_repeat(self):
         row = ScheduleABrokerRow(name='A VERY LONG BROKER RECIPIENT LEGAL BUSINESS NAME LLC',
                                  commission_total='100', fee_total='0')
