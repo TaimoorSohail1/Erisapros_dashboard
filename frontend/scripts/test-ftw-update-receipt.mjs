@@ -26,3 +26,40 @@ assert.match(styles, /\.ftw-update-receipt-details/, "The receipt field evidence
 assert.match(qaHarness, /scenario === "verified-update"/, "Visual QA must include a read-only verified update receipt scenario.");
 
 console.log("Verified FT Williams update receipt contracts passed.");
+
+// Render the actual workflow dialog: a verified partial submission must not be
+// described as failed verification or full filing completion.
+const {default: React} = await import('react');
+const {renderToStaticMarkup} = await import('react-dom/server');
+const {runInNewContext} = await import('node:vm');
+const {default: ts} = await import('typescript');
+const icons = await import('lucide-react');
+const ast = ts.createSourceFile('review.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+const names = ['isVerifiedFTWilliamsUpdate','isVerifiedFTWilliamsSubmission','WorkflowDetailDialog','WorkflowStatus','WorkflowActivity'];
+const selected = ast.statements.filter(node=>ts.isFunctionDeclaration(node)&&names.includes(node.name?.text));
+const runtime = ts.transpileModule(selected.map(node=>node.getText(ast)).join('\n'),{
+  compilerOptions:{jsx:ts.JsxEmit.React,target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None},
+}).outputText;
+const components=runInNewContext(`${runtime}\n({WorkflowDetailDialog,isVerifiedFTWilliamsUpdate})`,{
+  React,...icons,useRef:React.useRef,useState:React.useState,useDialogFocus(){},
+  textValue:value=>value==null?'':String(value),scheduleACreationIdentity:()=>({}),
+  formatScheduleAMatch:()=>'',ftwEditCheckOutcome:()=>null,
+});
+const verified={status:'UPDATE_SENT',update_verification_attempted:true,update_verification_success:true,
+  update_access_status:'GRANTED',update_attempted_count:5,update_confirmed_count:5,update_remaining_count:0};
+function dialog(review){return renderToStaticMarkup(React.createElement(components.WorkflowDetailDialog,{
+  filing:{file_name:'Case.pdf',ftw_review:review},step:'FTW_UPDATE',scheduleCandidates:[],
+  actionRequiredCount:2,foundCount:28,totalFields:32,willUpdateCount:0,ftwCurrentLoaded:true,
+}));}
+const partial=dialog({...verified,update_progress:'PARTIAL',decision_required_count:2});
+assert.match(partial,/Selected updates verified/);
+assert.match(partial,/filing incomplete/);
+assert.doesNotMatch(partial,/verification needs attention|Update not yet verified|>Update verified</);
+assert.equal(components.isVerifiedFTWilliamsUpdate({...verified,update_progress:'PARTIAL'}),false);
+const complete=dialog({...verified,update_progress:'COMPLETE'});
+assert.match(complete,/>Update verified</);
+assert.doesNotMatch(complete,/filing incomplete/);
+const failed=dialog({...verified,update_progress:'PENDING',update_verification_success:false});
+assert.match(failed,/verification needs attention/);
+assert.doesNotMatch(failed,/Selected updates verified/);
+console.log('Partial submission dialog distinguishes verified writes from filing completion.');

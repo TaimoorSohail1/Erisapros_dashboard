@@ -2563,6 +2563,7 @@ function WorkflowDetailDialog({
   };
   const review = filing.ftw_review || null;
   const updateVerified = isVerifiedFTWilliamsUpdate(review);
+  const submissionVerified = isVerifiedFTWilliamsSubmission(review);
   const attempted = review?.update_attempted_count || 0;
   const confirmed = review?.update_confirmed_count || 0;
   const remaining = review?.update_remaining_count || 0;
@@ -2614,7 +2615,7 @@ function WorkflowDetailDialog({
     EXTRACTION: `${foundCount} of ${totalFields} fields extracted`,
     FTW_LOADED: selectedScheduleLabel,
     REVIEW: actionRequiredCount ? `${actionRequiredCount} field${actionRequiredCount === 1 ? "" : "s"} still require action` : "Review complete",
-    FTW_UPDATE: updateVerified ? `${confirmed} field${confirmed === 1 ? "" : "s"} verified` : "Update not yet verified",
+    FTW_UPDATE: submissionVerified ? `${confirmed} field${confirmed === 1 ? "" : "s"} verified${updateVerified ? "" : " · filing incomplete"}` : "Update not yet verified",
   };
 
   function handleScheduleChange(index: string) {
@@ -2778,8 +2779,8 @@ function WorkflowDetailDialog({
           {step === "FTW_UPDATE" ? (
             <>
               <WorkflowStatus
-                tone={updateVerified ? "success" : review?.status === "UPDATE_UNKNOWN" || ftwReadyToSend ? "warning" : "neutral"}
-                label={updateVerified ? "Update verified" : review?.update_access_status === "GRANTED" ? "Accepted · verification needs attention" : review?.status === "UPDATE_UNKNOWN" ? "Verification required" : ftwReadyToSend ? "Ready to send" : "Choose selected changes"}
+                tone={updateVerified ? "success" : submissionVerified || review?.status === "UPDATE_UNKNOWN" || ftwReadyToSend ? "warning" : "neutral"}
+                label={updateVerified ? "Update verified" : submissionVerified ? "Selected updates verified · filing incomplete" : review?.update_access_status === "GRANTED" ? "Accepted · verification needs attention" : review?.status === "UPDATE_UNKNOWN" ? "Verification required" : ftwReadyToSend ? "Ready to send" : "Choose selected changes"}
               />
               <p className="workflow-explanation">After sending, ERISAPros refreshes FT Williams and verifies every returned value automatically.</p>
               <WorkflowActivity items={[
