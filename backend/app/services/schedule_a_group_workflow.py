@@ -40,10 +40,23 @@ def _has_reviewer_choice(field):
                for v in field.validation_results))
 
 
-def parent_field_binding(fields):
-    payload=[f.model_dump(mode='json',exclude={'id','filing_id','created_at','updated_at'}) for f in fields]
+def parent_field_binding(fields,*,include_processing_metadata=False):
+    # This persisted binding predates automatic-selection annotations. Adding
+    # their model defaults must not invalidate an unchanged original packet.
+    # Values, evidence and reviewer choices remain part of the bound payload.
+    excluded={'id','filing_id','created_at','updated_at'}
+    if not include_processing_metadata:
+        excluded|={'selected_source','selected_source_field_id','processing_warnings'}
+    payload=[f.model_dump(mode='json',exclude=excluded) for f in fields]
     payload.sort(key=lambda v:json.dumps(v,sort_keys=True))
     return hashlib.sha256(json.dumps(payload,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
+
+def _parent_field_binding_matches(fields,binding):
+    # Accept the short-lived full-schema binding too, without rewriting its
+    # source context or relaxing any source/value/reviewer comparison.
+    return binding in {parent_field_binding(fields),
+        parent_field_binding(fields,include_processing_metadata=True)}
 
 
 def group_documents(documents,selected,*,name,key,sha,size):
@@ -114,7 +127,7 @@ async def assert_group_current(filing,repo,*,require_ready=True):
     if (not context or not parent or parent.schedule_a_parent_filing_id
             or parent.status in {FilingStatus.DELETED,FilingStatus.SUPERSEDED,FilingStatus.REJECTED}
             or source_binding(parent)!=context.parent_source_binding
-            or parent_field_binding(await repo.list_fields(parent.id))!=context.parent_field_binding
+            or not _parent_field_binding_matches(await repo.list_fields(parent.id),context.parent_field_binding)
             or filing.id not in parent.schedule_a_group_ids):
         raise ValueError('The original source or parent reviewer choices changed; recheck its Schedule A groups before updating.')
     if require_ready and (not context.ready or parent.schedule_a_grouping_state!='READY'):
