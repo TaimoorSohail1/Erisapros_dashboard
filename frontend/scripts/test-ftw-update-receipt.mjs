@@ -57,6 +57,19 @@ assert.match(partial,/Selected updates verified/);
 assert.match(partial,/filing incomplete/);
 assert.doesNotMatch(partial,/verification needs attention|Update not yet verified|>Update verified</);
 assert.equal(components.isVerifiedFTWilliamsUpdate({...verified,update_progress:'PARTIAL'}),false);
+const refreshedPartial={...verified,status:'CURRENT_QUERIED',update_progress:'PARTIAL',
+  current_query_success:true,current_query_complete:true,year:'2025',ftw_seq_no:'4',
+  update_receipt:{receipt_id:'existing-verified',year:'2025',ftw_seq_no:'4',action:'SCHEDULE_A_CREATED'}};
+assert.match(dialog(refreshedPartial),/Selected updates verified/,
+  'A fresh query that preserves successful readback must retain credit for verified partial writes.');
+assert.doesNotMatch(dialog(refreshedPartial),/verification needs attention|Update not yet verified/);
+assert.equal(components.isVerifiedFTWilliamsUpdate({...refreshedPartial,update_progress:'COMPLETE'}),false,
+  'Historical verified writes cannot establish completion of a refreshed comparison.');
+for(const override of [
+  {active_failure:true},{current_query_success:false},{current_query_complete:false},
+  {update_receipt:null},{year:'2026'},{ftw_seq_no:'8'},
+  {status:'UPDATE_UNKNOWN'},{update_verification_success:false},
+])assert.doesNotMatch(dialog({...refreshedPartial,...override}),/Selected updates verified/);
 const complete=dialog({...verified,update_progress:'COMPLETE'});
 assert.match(complete,/>Update verified</);
 assert.doesNotMatch(complete,/filing incomplete/);
