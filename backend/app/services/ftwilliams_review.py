@@ -2148,7 +2148,9 @@ class FTWilliamsReviewService:
                 or review.schedule_a_broker_roster.destination_ready is False)
         unresolved_plan_year = int(bool(review.plan_year_conflict and not review.plan_year_resolution))
         return {
-            "decision_required_count": field_conflicts + unresolved_brokers + unresolved_plan_year,
+            # A blocked source value is an operator decision just like a
+            # conflict. blocked_field_count remains a subset for diagnostics.
+            "decision_required_count": field_conflicts + blocked_fields + unresolved_brokers + unresolved_plan_year,
             "blocked_field_count": blocked_fields,
             "will_update_count": sum(
                 1 for field in fields if field.decision == FTWFieldDecision.WILL_UPDATE

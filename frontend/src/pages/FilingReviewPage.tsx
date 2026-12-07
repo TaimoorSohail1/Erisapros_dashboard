@@ -1890,7 +1890,7 @@ function FTWUpdateSuccessNotice({
         <div><dt>Updated</dt><dd>{review.will_update_count || confirmed}</dd></div>
         <div><dt>Kept current</dt><dd>{review.kept_current_count || 0}</dd></div>
         <div><dt>Skipped</dt><dd>{review.skipped_empty_count || 0}</dd></div>
-        <div><dt>Conflicts</dt><dd>{review.decision_required_count || 0}</dd></div>
+        <div><dt>Decisions needed</dt><dd>{review.decision_required_count || 0}</dd></div>
       </dl>
       <div className="ftw-update-receipt-actions" aria-label="FT Williams update evidence actions">
         {planUrl ? (
