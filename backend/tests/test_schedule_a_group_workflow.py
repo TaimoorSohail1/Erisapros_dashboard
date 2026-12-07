@@ -9,6 +9,44 @@ from app.services.schedule_a_group_workflow import create_schedule_a_groups,asse
 from test_schedule_a_source_groups import pdf_bytes,packet
 
 
+@pytest.mark.parametrize('saved_schema',['before_policy_metadata','with_policy_metadata'])
+def test_existing_group_bindings_survive_additive_processing_metadata_but_not_parent_choices(saved_schema):
+    import json
+    from app.models import ScheduleASourceGroupContext
+    from app.services.automation_validation import source_binding
+    async def run():
+        repo=MemoryRepository()
+        parent=await repo.create_filing(Filing(file_name='packet.pdf',content_type='application/pdf',file_size=100,s3_key='original',
+            schedule_a_grouping_state='READY'))
+        fields=await repo.add_fields([ExtractedField(filing_id=parent.id,source_field_name='Plan name',normalized_field_name='plan_name',
+            value='Original plan',proposed_value='Original plan',form_type=FormType.FORM_5500)])
+        excluded={'id','filing_id','created_at','updated_at'}
+        if saved_schema=='before_policy_metadata':excluded|={'selected_source','selected_source_field_id','processing_warnings'}
+        payload=[f.model_dump(mode='json',exclude=excluded) for f in fields]
+        payload.sort(key=lambda value:json.dumps(value,sort_keys=True))
+        binding=hashlib.sha256(json.dumps(payload,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+        child=await repo.create_filing(Filing(file_name='view.pdf',content_type='application/pdf',file_size=80,s3_key='view',
+            schedule_a_parent_filing_id=parent.id,schedule_a_source_group=ScheduleASourceGroupContext(
+                group_key='life',original_source_key='original',original_source_sha256='a'*64,original_file_name='packet.pdf',
+                pages=[1,2],view_sha256='b'*64,parent_source_binding=source_binding(parent),parent_field_binding=binding,ready=True)))
+        parent=await repo.update_filing(parent.id,{'schedule_a_group_ids':[child.id]})
+        await assert_group_current(child,repo)
+        # Compatibility must never make the binding insensitive to a real edit.
+        await repo.update_field(parent.id,fields[0].id,'Reviewer choice',status=ExtractedFieldStatus.EDITED)
+        with pytest.raises(ValueError,match='source or parent reviewer choices changed'):
+            await assert_group_current(child,repo)
+    asyncio.run(run())
+
+
+def test_group_binding_tracks_source_and_choices_instead_of_processing_annotations():
+    from app.services.schedule_a_group_workflow import parent_field_binding
+    field=ExtractedField(filing_id='parent',source_field_name='Name',normalized_field_name='name',value='Source',proposed_value='Source')
+    annotated=field.model_copy(update={'selected_source':'SCHEDULE_A','selected_source_field_id':'source-id',
+        'processing_warnings':['Worksheet differs; Schedule A takes priority.']},deep=True)
+    assert parent_field_binding([field])==parent_field_binding([annotated])
+    assert parent_field_binding([field])!=parent_field_binding([field.model_copy(update={'keep_current_context':'reviewer-choice'})])
+
+
 def test_legacy_group_year_lookup_uses_bound_parent_without_rewriting_source_or_choices():
     from app.services.ftwilliams_review import FTWilliamsReviewService
     from types import SimpleNamespace
