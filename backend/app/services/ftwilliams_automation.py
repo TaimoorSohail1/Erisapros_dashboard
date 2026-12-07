@@ -197,8 +197,6 @@ class FTWAutomationPolicy:
             reasons.append("The FT Williams client, plan, and year are not confirmed.")
         if not review.plan_lookup or review.plan_lookup.status != FTWilliamsPlanLookupStatus.MATCHED:
             reasons.append("The FT Williams plan lookup is not uniquely matched.")
-        if review.ftw_editable is not True:
-            reasons.append("FT Williams has not confirmed that the filing is editable.")
         if review.plan_year_conflict and not review.plan_year_resolution:
             reasons.append("The plan-year conflict needs a user decision.")
         if self._contract_type_mismatch_requires_decision(review) or not review.schedule_a_contract_type_confirmed:
@@ -258,6 +256,11 @@ class FTWAutomationPolicy:
         ]
         changed_forms = {field.form_type for field in changed_fields}
         broker_updates_needed = self._broker_updates_needed(review)
+        # A verified no-op performs no vendor write. Edit permission is a
+        # prerequisite for scalar or broker changes, not for recording that
+        # the freshly queried destination already has the verified values.
+        if (changed_fields or broker_updates_needed) and review.ftw_editable is not True:
+            reasons.append("FT Williams has not confirmed that the filing is editable.")
         if broker_updates_needed:
             changed_forms.add(FormType.SCHEDULE_A)
         if FormType.FORM_5500 in changed_forms and not review.update_xml_5500:
@@ -313,6 +316,10 @@ class FTWAutomationPolicy:
 
     @staticmethod
     def _broker_updates_needed(review: FTWilliamsReview) -> bool:
+        roster = review.schedule_a_broker_roster
+        if (roster and roster.mode == 'REPLACE' and roster.state == 'VERIFIED_EMPTY'
+                and roster.existing_count > 0 and roster.replacement_count == 0):
+            return True
         rows = list(review.schedule_a_broker_rows or [])
         for match in review.schedule_a_broker_matches or []:
             if not match.resolved:
