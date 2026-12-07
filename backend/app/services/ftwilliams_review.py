@@ -286,11 +286,16 @@ class FTWilliamsReviewService:
         filing, fields = await verify_stored_schedule_a_source(repo, filing, fields)
         if filing.schedule_a_group_ids:
             return await prepare_group_reviews(repo,filing,self,send_queries=send_queries)
-        existing_review = self._discard_unsubmitted_auto_new_target_after_source_change(
-            existing_review, fields,
-        )
         original_fields = list(fields)
         automatic_field_state = self._automatic_field_state(fields)
+        from app.services.source_contract_formatting import normalize_source_contract_fields,refresh_restored_automatic_proposal
+        selected_target=existing_review.schedule_a_match if existing_review else None
+        explicit_new_target=bool(selected_target and selected_target.get('create_new')
+            and (selected_target.get('new_target_confirmed') or selected_target.get('source') in {'MANUAL','NEW_SCHEDULE_A'}))
+        if not explicit_new_target and filing.automation_status != 'COMPLETED':
+            fields=normalize_source_contract_fields(fields)
+            existing_review=refresh_restored_automatic_proposal(existing_review,fields)
+        existing_review = self._discard_unsubmitted_auto_new_target_after_source_change(existing_review,fields)
 
         query_payload_base = self._query_payload_base()
         configured = bool(self.ftwilliams.status()["configured"])
@@ -1721,7 +1726,10 @@ class FTWilliamsReviewService:
 
     @staticmethod
     def _possible_padded_contract_matches(selected, records):
-        """A zero suffix is a review hint, never permission to trim an ID."""
+        """Related zero/suffix forms are target hints, never permission to trim an ID."""
+        source=str(selected.get('contract') or '').strip()
+        suffix_list=re.fullmatch(r'([A-Za-z0-9]+(?:-[A-Za-z0-9]+)+)(?:[ \t]+\d{1,4})+',source)
+        listed_base=FTWilliamsReviewService._contract_text(suffix_list[1]).lstrip('0') if suffix_list else None
         contract = FTWilliamsReviewService._contract_text(selected.get('contract')).lstrip('0')
         contract_core = contract.rstrip('0')
         ein = re.sub(r'\D', '', str(selected.get('carrier_ein') or ''))
@@ -1732,7 +1740,7 @@ class FTWilliamsReviewService:
             values = record.get("query_results") or {}
             record_ein = re.sub(r"\D", "", str(values.get("InsCarrierEIN") or ""))
             other = FTWilliamsReviewService._contract_text(values.get("InsContractNum")).lstrip("0")
-            if record_ein == ein and other != contract and other.rstrip("0") == contract_core:
+            if record_ein == ein and other != contract and (other.rstrip("0") == contract_core or other==listed_base):
                 possible_matches.append(record)
         return possible_matches
 

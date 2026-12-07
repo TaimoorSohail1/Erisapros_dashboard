@@ -142,6 +142,62 @@ class AutomaticBrokerSendTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(refreshed.ftw_seq_no,created)
         self.assertFalse(refreshed.broker_updates_pending)
 
+    async def test_restored_new_policy_uses_printed_base_without_appending_zero_reporting_unit(self):
+        from app.models import FTWilliamsReview
+        base='000010123450';raw=base+'00000'
+        for key,value in [('schedule_a_part_i_1a_name_of_insurance_company','The Lincoln National Life Insurance Company'),
+                          ('schedule_a_part_i_1b_insurance_carrier_ein','35-0472300'),
+                          ('schedule_a_part_i_1d_contract_policy_number',raw)]:
+            self.fields[key].value=self.fields[key].proposed_value=value
+        policy=self.fields['schedule_a_part_i_1d_contract_policy_number']
+        policy.source_document_type='SCHEDULE_A';policy.page=2
+        policy.source_text=f'(d) Contract or identification number: {base} 00000'
+        await self.repo.replace_fields(self.filing.id,list(self.fields.values()))
+        await self.repo.upsert_ftwilliams_review(FTWilliamsReview(filing_id=self.filing.id,status='UPDATE_FAILED',
+            update_attempted_count=1,schedule_a_restore_success=True,schedule_a_match={
+                'create_new':True,'source':'AUTO_NEW_SCHEDULE_A','schedule_desc':'LINCOLN',
+                'contract':raw,'carrier_ein':'35-0472300'}))
+        fresh=await self.service.prepare_review(self.filing.id,send_queries=True)
+        self.assertEqual(fresh.schedule_a_match['contract'],base)
+        self.assertIn(f'<InsContractNum>{base}</InsContractNum>',fresh.update_xml_schedule_a)
+        before=deepcopy(self.vendor.schedules)
+        result=await self.service.send_approved_update(self.filing.id,FTWilliamsSendUpdateRequest(
+            selected_field_ids=[c.field_id for c in fresh.fields if c.update_included and c.changed
+                and c.decision=='WILL_UPDATE'],include_broker_updates=True))
+        self.assertTrue(result.update_verification_success,result.error_message)
+        created=next(seq for seq in self.vendor.schedules if seq not in before)
+        self.assertEqual(self.vendor.schedules[created]['InsContractNum'],base)
+        for seq in before:self.assertEqual(self.vendor.schedules[seq],before[seq])
+        refreshed=await self.service.prepare_review(self.filing.id,send_queries=True)
+        self.assertEqual(refreshed.ftw_seq_no,created)
+        stored=next(f for f in await self.repo.list_fields(self.filing.id)
+            if f.mapped_rule_key=='schedule_a_part_i_1d_contract_policy_number')
+        self.assertEqual(stored.value,raw)
+        self.assertEqual(stored.proposed_value,base)
+        self.assertEqual(stored.source_text,policy.source_text)
+
+    async def test_policy_format_correction_preserves_completed_and_explicit_new_target_choices(self):
+        from app.models import FTWilliamsReview
+        for mode in ['COMPLETED','MANUAL','CONFIRMED']:
+            with self.subTest(mode=mode):
+                raw='00001012345000000'
+                for key,value in [('schedule_a_part_i_1a_name_of_insurance_company','The Lincoln National Life Insurance Company'),
+                                  ('schedule_a_part_i_1b_insurance_carrier_ein','35-0472300'),
+                                  ('schedule_a_part_i_1d_contract_policy_number',raw)]:
+                    self.fields[key].value=self.fields[key].proposed_value=value
+                policy=self.fields['schedule_a_part_i_1d_contract_policy_number']
+                policy.source_document_type='SCHEDULE_A';policy.page=2
+                policy.source_text='(d) Contract or identification number: 000010123450 00000'
+                await self.repo.replace_fields(self.filing.id,list(self.fields.values()))
+                await self.repo.update_filing(self.filing.id,{'automation_status':'COMPLETED' if mode=='COMPLETED' else 'DISABLED'})
+                await self.repo.upsert_ftwilliams_review(FTWilliamsReview(filing_id=self.filing.id,schedule_a_match={
+                    'create_new':True,'source':'MANUAL' if mode=='MANUAL' else 'AUTO_NEW_SCHEDULE_A',
+                    'new_target_confirmed':mode=='CONFIRMED','contract':raw,'carrier_ein':'35-0472300'}))
+                await self.service.prepare_review(self.filing.id,send_queries=False)
+                stored=next(f for f in await self.repo.list_fields(self.filing.id)
+                    if f.mapped_rule_key=='schedule_a_part_i_1d_contract_policy_number')
+                self.assertEqual(stored.proposed_value,raw)
+
     async def test_automation_sends_independent_fields_and_brokers_and_keeps_real_conflict_open(self):
         from app.config import get_settings
         from app.models import FTWilliamsQueryResponse, FTWilliamsStatusItem
