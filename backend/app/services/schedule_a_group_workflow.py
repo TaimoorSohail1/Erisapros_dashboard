@@ -97,6 +97,29 @@ def source_group_matching_fields(fields,benefit):
         xml_tag=tags[0],value='1',proposed_value='1',form_type=FormType.SCHEDULE_A)]
 
 
+def source_group_eligible_statuses(statuses,benefit,review,year,*,verified_sequence=None):
+    """Unknown benefit flags cannot silently bind a different source group.
+
+    A receipt for this child's actual Schedule A write establishes its own
+    destination even when FTW omits benefit flags. This is matching context,
+    never manufactured vendor data or a new extraction value.
+    """
+    tags={f.xml_tag for f in source_group_matching_fields([],benefit)}
+    if len(tags)!=1:return statuses
+    from app.services.ftwilliams_review import FTWilliamsReviewService as Review
+    benefit_tags={'HealthInd','DentalInd','VisionInd','LifeInsurInd','LongTermDisabInd','TempDisabInd'}
+    receipt=review.update_receipt if review else None
+    own_sequence=str(verified_sequence or '') or (str(receipt.ftw_seq_no or '') if (receipt and 'SCHEDULE_A' in receipt.action
+        and receipt.year==str(year) and review.update_verification_success is True) else '')
+    eligible=[]
+    for status in statuses:
+        current={tag for tag in benefit_tags if Review._indicator_is_true(status.query_results.get(tag))}
+        if (current and not tags.isdisjoint(current)) or (not current and own_sequence
+                and str(status.ftw_seq_no or '')==own_sequence):
+            eligible.append(status)
+    return eligible
+
+
 async def preserve_shared_current_choices(repo,parent,parent_review,child,child_review,parent_fields,child_fields):
     """Carry only verified choices for the same shared Form 5500 target."""
     if not parent_review or not child_review:return
