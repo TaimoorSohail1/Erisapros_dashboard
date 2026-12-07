@@ -9,11 +9,53 @@ from app.services.schedule_a_group_workflow import create_schedule_a_groups,asse
 from test_schedule_a_source_groups import pdf_bytes,packet
 
 
+def test_legacy_group_year_lookup_uses_bound_parent_without_rewriting_source_or_choices():
+    from app.services.ftwilliams_review import FTWilliamsReviewService
+    from types import SimpleNamespace
+    async def run():
+        repo=MemoryRepository();content=pdf_bytes([t for _,t in packet()])
+        parent=await repo.create_filing(Filing(file_name='p.pdf',content_type='application/pdf',file_size=len(content),
+            s3_key='original',package_documents=[{'document_type':'SCHEDULE_A','file_name':'p.pdf',
+            's3_key':'original','source_sha256':hashlib.sha256(content).hexdigest(),'filing_year':'2025'}]))
+        with patch('app.services.storage.StorageService.load_pdf',return_value=content):
+            children=await create_schedule_a_groups(repo,parent.id)
+        child=children[0]
+        legacy=[{k:v for k,v in document.items() if k!='filing_year'} for document in child.package_documents]
+        child=await repo.update_filing(child.id,{'package_documents':legacy})
+        before=child.model_dump(mode='json')
+        service=FTWilliamsReviewService(SimpleNamespace())
+        with patch('app.services.ftwilliams_review.get_repository',return_value=repo),\
+             patch('app.services.ftwilliams_review.get_settings',return_value=SimpleNamespace(ftwlink_sandbox_year='2026')):
+            assert service._extract_plan_lookup_identifiers([],child)['year']=='2026'
+            await repo.upsert_ftwilliams_review(FTWilliamsReview(filing_id=child.id,year='2026'))
+            assert (await service._plan_lookup_identifiers([],child))['year']=='2025'
+            lookup=await service._prepare_plan_lookup(child,[],send_queries=False,configured=False)
+            assert lookup.year=='2025'
+            assert (await repo.get_filing(child.id)).model_dump(mode='json')==before
+            assert (await repo.get_ftwilliams_review(child.id)).year=='2026', 'Lookup must not itself modify the stored review'
+            await repo.upsert_ftwilliams_review(FTWilliamsReview(filing_id=child.id,year='2026',schedule_a_match={'source':'MANUAL'}))
+            with pytest.raises(ValueError,match='preserve its choices'):
+                await service._plan_lookup_identifiers([],child)
+            await repo.upsert_ftwilliams_review(FTWilliamsReview(filing_id=child.id,year='2026',update_attempted_count=1))
+            with pytest.raises(ValueError,match='preserve its choices'):
+                await service._plan_lookup_identifiers([],child)
+            await repo.upsert_ftwilliams_review(FTWilliamsReview(filing_id=child.id,year='2026'))
+            edited=ExtractedField(filing_id=child.id,source_field_name='Reviewed',normalized_field_name='reviewed',
+                value='User choice',proposed_value='User choice',status=ExtractedFieldStatus.EDITED)
+            with pytest.raises(ValueError,match='preserve its choices'):
+                await service._plan_lookup_identifiers([edited],child)
+            changed=[{**d,'source_sha256':'0'*64} for d in parent.package_documents]
+            await repo.update_filing(parent.id,{'package_documents':changed})
+            with pytest.raises(ValueError,match='original source or parent reviewer choices changed'):
+                await service._plan_lookup_identifiers([],child)
+    asyncio.run(run())
+
+
 def test_group_creation_is_nested_retryable_and_never_overwrites_parent_or_reviewer_edits():
     async def run():
         repo=MemoryRepository();content=pdf_bytes([t for _,t in packet()]);sha=hashlib.sha256(content).hexdigest()
         document={'document_type':'SCHEDULE_A','file_name':'packet.pdf','s3_key':'original','source_sha256':sha,
-            'sharefile_item_id':'intake-original','package_key':'original-package'}
+            'sharefile_item_id':'intake-original','package_key':'original-package','filing_year':'2025'}
         parent=await repo.create_filing(Filing(file_name='packet.pdf',content_type='application/pdf',file_size=len(content),s3_key='original',package_documents=[document],dashboard_client_name='Example client'))
         fields=await repo.add_fields([ExtractedField(filing_id=parent.id,source_field_name='Employer name',normalized_field_name='employer',form_type=FormType.FORM_5500,value='Example sponsor',proposed_value='Example sponsor',status=ExtractedFieldStatus.EDITED)])
         before_fields=[f.model_dump() for f in fields];before_documents=list(parent.package_documents)
@@ -25,6 +67,8 @@ def test_group_creation_is_nested_retryable_and_never_overwrites_parent_or_revie
         assert (await repo.get_filing(parent.id)).package_documents==before_documents
         assert [f.model_dump() for f in await repo.list_fields(parent.id)]==before_fields
         assert all(c.schedule_a_parent_filing_id==parent.id and c.schedule_a_source_group.ready for c in children)
+        from app.services.ftwilliams_review import FTWilliamsReviewService
+        assert all(FTWilliamsReviewService()._filing_year_from_filing(c, []) == '2025' for c in children)
         assert [c.schedule_a_source_group.pages for c in children]==[[1,2],[3,4],[5,6]]
         first=children[0];old=await repo.list_fields(first.id)
         chosen=next(f for f in old if f.form_type==FormType.SCHEDULE_A)

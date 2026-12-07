@@ -32,10 +32,12 @@ def _roles(lines):
     start,end=[datetime.strptime(token.strip(),'%m/%d/%Y') for token in selected[-1][1].split('-')]
     from app.services.schedule_a_policy_period import _maximum_inclusive_period_end
     if start>end or end>_maximum_inclusive_period_end(start):return None
-    return [start.strftime('%m/%d/%Y'),end.strftime('%m/%d/%Y')],selected[-1][2]
+    return {'period':[start.strftime('%m/%d/%Y'),end.strftime('%m/%d/%Y')],
+        'quote':selected[-1][2],'carrier':selected[0][1],'ein':selected[1][1],
+        'naic':selected[2][1],'contract':selected[3][1],'persons':selected[4][1]}
 
 
-def native_policy_pair_dates(content,pages):
+def native_policy_pair_roles(content,pages):
     if len(pages)!=1 or pages[0][0]!=1 or not re.search(r'Policy\s+from/to',pages[0][1],re.I):return []
     try:
         import pdfplumber
@@ -62,9 +64,15 @@ def native_policy_pair_dates(content,pages):
                 # the displayed labels and values cannot qualify by a vote.
                 if not character_geometry_agrees(page,tp,peer.get_height()):return []
             finally:tp.close();peer.close()
-        values,quote=answer
-        return [NormalizedExtractionField(field_name=label,value=value,candidate_values=[value],confidence=.99,
+        return answer
+    except (ValueError,TypeError,KeyError,IndexError,OSError,RuntimeError,PdfReadError):return None
+
+
+def native_policy_pair_dates(content,pages):
+    answer=native_policy_pair_roles(content,pages)
+    if not answer:return []
+    values,quote=answer['period'],answer['quote']
+    return [NormalizedExtractionField(field_name=label,value=value,candidate_values=[value],confidence=.99,
             page=1,source_text=quote,evidence=[SourceEvidence(provider='Independent physical policy From/To row',
                 page=1,source_text=quote)]) for label,value in zip(
                     ['1f. Policy Year Beginning Date','1g. Policy Year Ending Date'],values)]
-    except (ValueError,TypeError,KeyError,IndexError,OSError,RuntimeError,PdfReadError):return []

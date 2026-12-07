@@ -582,7 +582,7 @@ class FTWilliamsReviewService:
                 fields,
                 FormType.SCHEDULE_A,
                 schedule_a_current,
-                has_structured_schedule_a_brokers=bool(schedule_a_broker_rows),
+                has_structured_schedule_a_brokers=bool(schedule_a_broker_rows) or filing.schedule_a_broker_roster is not None,
             ),
             extracted_contract_classification.contract_type,
             rules=published_rules,
@@ -600,7 +600,7 @@ class FTWilliamsReviewService:
         )
         self._mark_plan_worksheet_conflicts(comparison_fields, fields, schedule_a_worksheet_summaries,
             verified_source_sha256=self._complete_roster_source_sha256(schedule_a_broker_rows,filing.schedule_a_broker_roster))
-        self._mark_structured_broker_comparisons(comparison_fields, schedule_a_broker_rows)
+        self._mark_structured_broker_comparisons(comparison_fields, schedule_a_broker_rows, roster=filing.schedule_a_broker_roster)
         include_5500_update = not bring_forward_required and self._should_build_update_payload(send_queries, form_5500_current)
         include_schedule_a_update = not bring_forward_required and (
             self._should_build_update_payload(send_queries, schedule_a_current) or (
@@ -976,7 +976,7 @@ class FTWilliamsReviewService:
         if not filing:
             raise ValueError("Filing not found")
         fields = [field for field in await repo.list_fields(filing_id) if not is_retired_field(field)]
-        identifiers = self._extract_plan_lookup_identifiers(fields, filing)
+        identifiers = await self._plan_lookup_identifiers(fields, filing)
         company_employer_id = identifiers.get("company_employer_id")
         plan_number = identifiers.get("plan_number")
         if not company_employer_id or not plan_number:
@@ -1299,7 +1299,7 @@ class FTWilliamsReviewService:
                 fields,
                 FormType.SCHEDULE_A,
                 schedule_a_current,
-                has_structured_schedule_a_brokers=bool(schedule_a_broker_rows),
+                has_structured_schedule_a_brokers=bool(schedule_a_broker_rows) or filing.schedule_a_broker_roster is not None,
             ),
             extracted_contract_classification.contract_type,
             rules=published_rules,
@@ -1314,7 +1314,7 @@ class FTWilliamsReviewService:
         )
         self._mark_plan_worksheet_conflicts(comparison_fields, fields, schedule_a_worksheet_summaries,
             verified_source_sha256=self._complete_roster_source_sha256(schedule_a_broker_rows,filing.schedule_a_broker_roster))
-        self._mark_structured_broker_comparisons(comparison_fields, schedule_a_broker_rows)
+        self._mark_structured_broker_comparisons(comparison_fields, schedule_a_broker_rows, roster=filing.schedule_a_broker_roster)
         include_5500_update = self._should_build_update_payload(review.current_query_sent, form_5500_current)
         include_schedule_a_update = self._should_build_update_payload(review.current_query_sent, schedule_a_current) or (
             payload.create_new and review.current_query_sent
@@ -2144,7 +2144,8 @@ class FTWilliamsReviewService:
             }
         )
         if review.schedule_a_broker_roster:
-            unresolved_brokers = int(review.schedule_a_broker_roster.mode != "REPLACE")
+            unresolved_brokers = int(review.schedule_a_broker_roster.mode != "REPLACE"
+                or review.schedule_a_broker_roster.destination_ready is False)
         unresolved_plan_year = int(bool(review.plan_year_conflict and not review.plan_year_resolution))
         return {
             "decision_required_count": field_conflicts + unresolved_brokers + unresolved_plan_year,
@@ -2266,7 +2267,7 @@ class FTWilliamsReviewService:
         send_queries: bool,
         configured: bool,
     ) -> FTWilliamsPlanLookup:
-        identifiers = self._extract_plan_lookup_identifiers(fields, filing)
+        identifiers = await self._plan_lookup_identifiers(fields, filing)
         lookup = FTWilliamsPlanLookup(**identifiers)
         repo = get_repository()
         recovered_mapping: FTWilliamsPlanMapping | None = None
@@ -2513,7 +2514,7 @@ class FTWilliamsReviewService:
         configured: bool,
     ) -> FTWilliamsPlanLookup:
         """Single-flight identical plan lookups during bulk automatic intake."""
-        identifiers = self._extract_plan_lookup_identifiers(fields, filing)
+        identifiers = await self._plan_lookup_identifiers(fields, filing)
         settings = get_settings()
         key = (
             str(settings.ftwlink_endpoint_url or ""),
@@ -4992,7 +4993,7 @@ class FTWilliamsReviewService:
                 fields,
                 FormType.SCHEDULE_A,
                 review.schedule_a_current_values or {},
-                has_structured_schedule_a_brokers=bool(review.schedule_a_broker_rows),
+                has_structured_schedule_a_brokers=bool(review.schedule_a_broker_rows) or review.schedule_a_broker_roster is not None,
             )
             comparisons = self._comparison_fields(
                 fields,
@@ -5008,7 +5009,7 @@ class FTWilliamsReviewService:
                 review.schedule_a_worksheet_summaries,
                 verified_source_sha256=self._complete_roster_source_sha256(review.schedule_a_broker_rows,review.schedule_a_broker_roster),
             )
-            self._mark_structured_broker_comparisons(comparisons, review.schedule_a_broker_rows)
+            self._mark_structured_broker_comparisons(comparisons, review.schedule_a_broker_rows, roster=review.schedule_a_broker_roster)
             rebuilt = review.model_copy(update={"fields":comparisons})
             self._apply_preserved_current_decisions(None,original_fields,rebuilt)
         field_issues = [
@@ -6030,8 +6031,8 @@ class FTWilliamsReviewService:
             "schedule_a_part_i_3e_organizational_code",
         }
 
-    def _mark_structured_broker_comparisons(self, comparisons: list[FTWilliamsComparisonField], rows: list) -> None:
-        if not rows:
+    def _mark_structured_broker_comparisons(self, comparisons: list[FTWilliamsComparisonField], rows: list, *, roster=None) -> None:
+        if not rows and roster is None:
             return
         broker_rules = {
             "schedule_a_part_i_3a_name_of_agent_broker_person",
@@ -6044,6 +6045,7 @@ class FTWilliamsReviewService:
             if comparison.rule_key in broker_rules and not comparison.update_included:
                 comparison.update_exclusion_reason = (
                     "Managed as the verified source broker list that replaces the selected Schedule A roster."
+                    if rows else "Managed in the Schedule A broker rows; roster completeness and payment review still apply."
                 )
                 comparison.validation_status = "VALID"
                 comparison.validation_message = comparison.update_exclusion_reason
@@ -8102,6 +8104,34 @@ class FTWilliamsReviewService:
             if candidate not in existing:
                 return candidate
         raise ValueError("No unique eight-character Schedule A description is available.")
+
+    async def _plan_lookup_identifiers(self, fields: list[ExtractedField], filing=None) -> dict:
+        identifiers = self._extract_plan_lookup_identifiers(fields, filing)
+        if not filing or not filing.schedule_a_parent_filing_id:
+            return identifiers
+        if any(document.get("filing_year") for document in filing.package_documents):
+            return identifiers
+        # Legacy child views omitted filing-year metadata. Recover only the
+        # still-bound original upload's year, not the policy's ending year or
+        # a deployment default. No source records or manual choices are edited.
+        from app.services.schedule_a_group_workflow import assert_group_current, _has_reviewer_choice
+        repo = get_repository()
+        await assert_group_current(filing, repo)
+        parent = await repo.get_validation_filing(filing.schedule_a_parent_filing_id)
+        parent_fields = await repo.list_fields(parent.id)
+        year = self._filing_year_from_filing(parent, parent_fields)
+        if not year:
+            raise ValueError("Confirm the original upload's filing year before preparing its benefit views.")
+        existing = await repo.get_ftwilliams_review(filing.id)
+        if existing and existing.year and existing.year != year:
+            manual_target = str((existing.schedule_a_match or {}).get("source") or "").upper() == "MANUAL"
+            protected = (manual_target or existing.plan_year_resolution or existing.update_receipt
+                         or existing.update_attempted_count or existing.active_failure
+                         or any(_has_reviewer_choice(f) for f in fields))
+            if protected:
+                raise ValueError("The original filing year differs from the benefit view's reviewed target; preserve its choices and confirm the destination year.")
+        identifiers["year"] = year
+        return identifiers
 
     def _extract_plan_lookup_identifiers(self, fields: list[ExtractedField], filing=None) -> dict:
         sponsor_ein = self._normalize_ein(

@@ -632,10 +632,10 @@ def _validate_financial_section_context(
         valid = bool(
             any(e.provider == "AcroForm widget parser" and e.page and e.table_cell is not None
                 and e.source_text == f"wlfrTotChargesPaidAmt={field.value}" for e in field.evidence)
-            or re.search(r"\bnon[- ]?experience[- ]rated\b", normalized)
+            or re.search(r"\bnon[- ]?experience(?:d)?[- ]rated\b", normalized)
             or re.search(r"\b(?:part\s+iii\s+)?line\s+10[a-z]?\b", normalized)
             or re.search(r"\b10[a-z]\s*[.(]", normalized)
-            or re.search(r"\btotal\s+premium\s+paid\s+to\b", normalized)
+            or re.search(r"\btotal\s+premiums?\s+paid\s+to\b", normalized)
             or re.search(r"\btotal\s+premium\s+received\b", normalized)
             or re.search(
                 r"\btotal\s+premiums?\s*\*?\s+or\s+subscriptions?\s+charges\s+paid\s+to\s+carrie[rl]",

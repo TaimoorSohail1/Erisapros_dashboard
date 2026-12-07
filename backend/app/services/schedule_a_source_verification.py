@@ -135,6 +135,8 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
     annual_population_fields=[f for f in fields if annual_population_candidate(f)]
     from app.services.schedule_a_benefit_identity import benefit_identity_candidate,benefit_identity_updates
     identity_fields=[f for f in fields if benefit_identity_candidate(f)]
+    from app.services.schedule_a_financial_role_source import financial_role_candidate,financial_role_updates
+    financial_fields=[f for f in fields if financial_role_candidate(f)]
     period_fields = [f for f in fields if _period_candidate(f)]
     from app.services.schedule_a_lincoln_primary import candidate as lincoln_primary_candidate, scalar_updates as lincoln_primary_updates
     lincoln_hint = any(f.mapped_rule_key == 'schedule_a_part_i_1a_name_of_insurance_company'
@@ -153,7 +155,7 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
             for field in fields for v in field.validation_results)
     needs_group_check=bool(not filing.schedule_a_parent_filing_id and (
         len(filing.schedule_a_worksheet_summaries)>1 or source_group_errors))
-    if not missing and not needs_roster and not parser_fields and not population_fields and not needs_group_check and not period_fields and not kaiser_fields and not identity_fields and not annual_population_fields and not lincoln_fields:
+    if not missing and not needs_roster and not parser_fields and not population_fields and not needs_group_check and not period_fields and not kaiser_fields and not identity_fields and not annual_population_fields and not lincoln_fields and not financial_fields:
         return filing, fields
     # Evidence must be tied to these exact bytes, never merely the same filename.
     evidence = await repo.source_verification_evidence(filing.id, document['file_name'], source_sha)
@@ -206,6 +208,9 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
             # One original preimage per field is required by the Mongo CAS.
             # A stronger role proof supersedes a generic literal quote repair.
             literal_updates=[pair for pair in literal_updates if pair[0].id not in identity_ids]+identity_updates
+            financial_updates=await asyncio.to_thread(financial_role_updates,content,pages,fields)
+            financial_ids={old.id for old,new in financial_updates}
+            literal_updates=[pair for pair in literal_updates if pair[0].id not in financial_ids]+financial_updates
         if literal_updates:
             saved = await repo.save_source_verification(filing, literal_updates, {})
             if not saved:
