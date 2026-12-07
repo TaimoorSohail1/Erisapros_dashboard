@@ -72,6 +72,8 @@ type ReviewToast = {
   title: string;
   tone: "error" | "success" | "warning";
 } | null;
+
+type TimedOutFtwRequest = { filingId: string; previousReceiptId: string | null };
 type SendValidationNotice = {
   fieldId?: string | null;
   fieldLabel?: string;
@@ -194,6 +196,7 @@ export function FilingReviewPage() {
   const [pollVersion, setPollVersion] = useState(0);
   const [ftwBusy, setFtwBusy] = useState(false);
   const [ftwSendBusy, setFtwSendBusy] = useState(false);
+  const [timedOutFtwRequest, setTimedOutFtwRequest] = useState<TimedOutFtwRequest | null>(null);
   const [auditPdfBusy, setAuditPdfBusy] = useState(false);
   const [xmlBusy, setXmlBusy] = useState(false);
   const [retryBusy, setRetryBusy] = useState(false);
@@ -221,9 +224,24 @@ export function FilingReviewPage() {
   const shouldPollReview = !pollingPaused && (
     isProcessingStatus(filing?.status ?? "UPLOADED")
     || ["PROCESSING", "BRING_FORWARD_REQUIRED", "SAFE_TO_SEND"].includes(filing?.automation_status || "DISABLED")
+    || Boolean(timedOutFtwRequest?.filingId === id)
   );
 
   useEffect(() => setShowAdvancedReview(false), [id]);
+
+  useEffect(() => setTimedOutFtwRequest(null), [id]);
+  useEffect(() => {
+    if (!timedOutFtwRequest) return;
+    // Observe the saved result only. A gateway timeout never authorizes a retry.
+    const timer = window.setTimeout(() => setTimedOutFtwRequest(null), 10 * 60_000);
+    return () => window.clearTimeout(timer);
+  }, [timedOutFtwRequest]);
+  useEffect(() => {
+    const recovered = timedOutFtwResultToast(filing, timedOutFtwRequest);
+    if (!recovered) return;
+    setToast(recovered);
+    setTimedOutFtwRequest(null);
+  }, [filing, timedOutFtwRequest]);
 
   useEffect(() => {
     if (!filing?.automation_status || filing.automation_status === "DISABLED") return;
@@ -651,6 +669,7 @@ export function FilingReviewPage() {
 
   async function prepareFtw(sendQueries: boolean) {
     if (!id) return;
+    setTimedOutFtwRequest(null);
     setFtwBusy(true);
     setMessage("");
     try {
@@ -685,6 +704,9 @@ export function FilingReviewPage() {
       }
     } catch (error) {
       const queryError = error instanceof ApiRequestError ? error.clientError : undefined;
+      if (error instanceof ApiRequestError && error.status === 504) {
+        setTimedOutFtwRequest({filingId: id, previousReceiptId: filing?.ftw_review?.update_receipt?.receipt_id || null});
+      }
       setToast({
         tone: "error",
         title: queryError?.title || "FT Williams refresh needs attention",
@@ -987,6 +1009,7 @@ export function FilingReviewPage() {
     if (!id || ftwSendInFlightRef.current) return;
     if (filing?.automation_validation_run_id) return;
     ftwSendInFlightRef.current = true;
+    setTimedOutFtwRequest(null);
     setFtwBusy(true);
     setFtwSendBusy(true);
     setMessage("");
@@ -1034,6 +1057,9 @@ export function FilingReviewPage() {
       const failure = error instanceof ApiRequestError
         ? error.clientError
         : clientErrorFromRaw(errorMessage, "FT Williams");
+      if (error instanceof ApiRequestError && error.status === 504) {
+        setTimedOutFtwRequest({filingId: id, previousReceiptId: filing?.ftw_review?.update_receipt?.receipt_id || null});
+      }
       const searchableError = [
         errorMessage,
         failure?.reason,
@@ -1889,6 +1915,22 @@ function isVerifiedFTWilliamsSubmission(review: FTWilliamsReview | null | undefi
   );
 }
 
+function timedOutFtwResultToast(filing: FilingDetail | null, pending: TimedOutFtwRequest | null): ReviewToast {
+  if (!pending || filing?.id !== pending.filingId) return null;
+  const review = filing.ftw_review;
+  const receipt = review?.update_receipt;
+  if (!receipt?.receipt_id || receipt.receipt_id === pending.previousReceiptId
+      || review?.active_failure || !isVerifiedFTWilliamsSubmission(review)) return null;
+  const complete = isVerifiedFTWilliamsUpdate(review);
+  const confirmed = review?.update_confirmed_count || 0;
+  return {
+    tone: "success",
+    title: complete ? "FT Williams update verified" : "Selected updates verified",
+    message: `${confirmed ? `${confirmed} field${confirmed === 1 ? "" : "s"}` : "Broker changes"} verified by FT Williams after the gateway timed out.${complete ? "" : " The filing remains incomplete; unresolved items still need attention."}`,
+    sticky: true,
+  };
+}
+
 function FTWUpdateSuccessNotice({
   auditPdfBusy,
   onViewAuditPDF,
@@ -2564,6 +2606,7 @@ function WorkflowDetailDialog({
   const review = filing.ftw_review || null;
   const updateVerified = isVerifiedFTWilliamsUpdate(review);
   const submissionVerified = isVerifiedFTWilliamsSubmission(review);
+  const eligibleChanges = willUpdateCount > 0 || Boolean(review?.broker_updates_pending);
   const attempted = review?.update_attempted_count || 0;
   const confirmed = review?.update_confirmed_count || 0;
   const remaining = review?.update_remaining_count || 0;
@@ -2780,7 +2823,7 @@ function WorkflowDetailDialog({
             <>
               <WorkflowStatus
                 tone={updateVerified ? "success" : submissionVerified || review?.status === "UPDATE_UNKNOWN" || ftwReadyToSend ? "warning" : "neutral"}
-                label={updateVerified ? "Update verified" : submissionVerified ? "Selected updates verified · filing incomplete" : review?.update_access_status === "GRANTED" ? "Accepted · verification needs attention" : review?.status === "UPDATE_UNKNOWN" ? "Verification required" : ftwReadyToSend ? "Ready to send" : "Choose selected changes"}
+                label={updateVerified ? "Update verified" : submissionVerified ? "Selected updates verified · filing incomplete" : review?.update_access_status === "GRANTED" ? "Accepted · verification needs attention" : review?.status === "UPDATE_UNKNOWN" ? "Verification required" : ftwReadyToSend && eligibleChanges ? "Ready to send" : actionRequiredCount ? "Conflicts need review" : "No eligible changes"}
               />
               <p className="workflow-explanation">After sending, ERISAPros refreshes FT Williams and verifies every returned value automatically.</p>
               <WorkflowActivity items={[

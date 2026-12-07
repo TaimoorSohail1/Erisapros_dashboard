@@ -35,12 +35,12 @@ const {runInNewContext} = await import('node:vm');
 const {default: ts} = await import('typescript');
 const icons = await import('lucide-react');
 const ast = ts.createSourceFile('review.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
-const names = ['isVerifiedFTWilliamsUpdate','isVerifiedFTWilliamsSubmission','WorkflowDetailDialog','WorkflowStatus','WorkflowActivity'];
+const names = ['isVerifiedFTWilliamsUpdate','isVerifiedFTWilliamsSubmission','timedOutFtwResultToast','WorkflowDetailDialog','WorkflowStatus','WorkflowActivity'];
 const selected = ast.statements.filter(node=>ts.isFunctionDeclaration(node)&&names.includes(node.name?.text));
 const runtime = ts.transpileModule(selected.map(node=>node.getText(ast)).join('\n'),{
   compilerOptions:{jsx:ts.JsxEmit.React,target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None},
 }).outputText;
-const components=runInNewContext(`${runtime}\n({WorkflowDetailDialog,isVerifiedFTWilliamsUpdate})`,{
+const components=runInNewContext(`${runtime}\n({WorkflowDetailDialog,isVerifiedFTWilliamsUpdate,timedOutFtwResultToast})`,{
   React,...icons,useRef:React.useRef,useState:React.useState,useDialogFocus(){},
   textValue:value=>value==null?'':String(value),scheduleACreationIdentity:()=>({}),
   formatScheduleAMatch:()=>'',ftwEditCheckOutcome:()=>null,
@@ -62,4 +62,28 @@ assert.doesNotMatch(complete,/filing incomplete/);
 const failed=dialog({...verified,update_progress:'PENDING',update_verification_success:false});
 assert.match(failed,/verification needs attention/);
 assert.doesNotMatch(failed,/Selected updates verified/);
+const conflictsOnly=dialog({status:'CURRENT_QUERIED',decision_required_count:2});
+assert.match(conflictsOnly,/Conflicts need review/);
+assert.doesNotMatch(conflictsOnly,/Ready to send/,'A filing with only conflicts has no eligible update to send.');
 console.log('Partial submission dialog distinguishes verified writes from filing completion.');
+
+assert.equal(typeof components.timedOutFtwResultToast,'function');
+const pending={filingId:'case',previousReceiptId:'before'};
+const saved={id:'case',ftw_review:{...verified,update_progress:'PARTIAL',update_receipt:{receipt_id:'after'}}};
+const recovered=components.timedOutFtwResultToast(saved,pending);
+assert.match(recovered.title,/Selected updates verified/);
+assert.match(recovered.message,/filing.*incomplete/);
+assert.equal(recovered.tone,'success');
+assert.equal(components.timedOutFtwResultToast({...saved,id:'other'},pending),null);
+for(const review of [
+  {...saved.ftw_review,update_receipt:{receipt_id:'before'}},
+  {...saved.ftw_review,update_receipt:null},
+  {...saved.ftw_review,update_verification_success:false},
+  {...saved.ftw_review,active_failure:true},
+  {...saved.ftw_review,status:'UPDATE_UNKNOWN'},
+])assert.equal(components.timedOutFtwResultToast({...saved,ftw_review:review},pending),null,
+  'Only a new receipt with successful persisted readback can clear an uncertain timeout.');
+assert.match(components.timedOutFtwResultToast({...saved,ftw_review:{...saved.ftw_review,update_progress:'COMPLETE'}},pending).title,/FT Williams update verified/);
+assert.match(source,/Boolean\(timedOutFtwRequest\?\.filingId === id\)/,'A timed-out request must keep read-only result polling active even if other fields need review.');
+assert.match(source,/10 \* 60_000/,'Timeout recovery polling must be bounded.');
+console.log('Timeout recovery requires a fresh verified receipt and keeps partial work explicit.');
