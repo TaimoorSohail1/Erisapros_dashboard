@@ -7755,6 +7755,8 @@ class FTWilliamsReviewService:
             schedule_a_broker_rows=resolved_broker_rows,
             replace_broker_roster=check_brokers and self._can_replace_broker_roster(
                 review.schedule_a_broker_rows, review.schedule_a_records, review.schedule_a_match.get("ftw_seq_no"), review.schedule_a_broker_roster),
+            merge_broker_roster=bool(check_brokers and review.schedule_a_broker_roster
+                and review.schedule_a_broker_roster.write_strategy == 'MERGE'),
         )
         if replacement_gaps:
             details = "; ".join(replacement_gaps[:5])
