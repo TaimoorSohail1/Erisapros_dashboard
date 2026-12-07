@@ -661,7 +661,7 @@ function DashboardCompanyRow({
       <td>
         <div className="dashboard-issues">
           <strong>{decisions} decision{decisions === 1 ? "" : "s"}</strong>
-          <small><i className="issue-dot high" /> {decisions} conflict{decisions === 1 ? "" : "s"}</small>
+          <small><i className="issue-dot high" /> {decisions} review item{decisions === 1 ? "" : "s"}</small>
           <small><i className="issue-dot medium" /> {blocked} blocked</small>
         </div>
       </td>
@@ -1065,14 +1065,14 @@ function dashboardIssueMetrics(
   if (stage.pendingMetrics) {
     return {
       headline: "Pending",
-      highDetail: "Conflicts not calculated yet",
+      highDetail: "Review items not calculated yet",
       otherDetail: "Blocked fields pending",
     };
   }
 
   return {
     headline: `${decisionCount} decision${decisionCount === 1 ? "" : "s"}`,
-    highDetail: `${decisionCount} conflict${decisionCount === 1 ? "" : "s"}`,
+    highDetail: `${decisionCount} review item${decisionCount === 1 ? "" : "s"}`,
     otherDetail: `${filing.blocked_field_count || 0} blocked`,
   };
 }

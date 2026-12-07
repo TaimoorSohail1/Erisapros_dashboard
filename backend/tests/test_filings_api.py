@@ -77,9 +77,9 @@ class FilingsApiTests(unittest.TestCase):
         self.assertEqual(len(raw), 1)
         self.assertEqual([field.label for field in detail.ftw_review.fields], ["Real invalid value", "Real conflict"])
         self.assertEqual(detail.blocked_field_count, 1)
-        self.assertEqual(detail.decision_required_count, 1)
+        self.assertEqual(detail.decision_required_count, 2)
         self.assertEqual(detail.ftw_review.blocked_field_count, 1)
-        self.assertEqual(detail.ftw_review.decision_required_count, 1)
+        self.assertEqual(detail.ftw_review.decision_required_count, 2)
         self.assertEqual(detail.ftw_review.update_xml_5500, original.update_xml_5500)
         self.assertEqual(detail.ftw_review.update_xml_schedule_a, original.update_xml_schedule_a)
 

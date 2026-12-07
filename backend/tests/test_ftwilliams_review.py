@@ -1743,7 +1743,7 @@ class FTWilliamsReviewFlowTests(unittest.TestCase):
 
         self.assertTrue(service._can_finalize_reconciled_noop(review, had_active_failure=False))
 
-    def test_review_summary_counts_only_conflicts_as_decisions(self):
+    def test_review_summary_counts_conflicts_and_blocked_values_as_decisions(self):
         review = FTWilliamsReview(
             filing_id="filing",
             fields=[
@@ -1760,7 +1760,7 @@ class FTWilliamsReviewFlowTests(unittest.TestCase):
 
         summary = FTWilliamsReviewService._review_decision_count_updates(review)
 
-        self.assertEqual(summary["decision_required_count"], 1)
+        self.assertEqual(summary["decision_required_count"], 2)
         self.assertEqual(summary["blocked_field_count"], 1)
         self.assertEqual(summary["will_update_count"], 1)
         self.assertEqual(summary["kept_current_count"], 1)
