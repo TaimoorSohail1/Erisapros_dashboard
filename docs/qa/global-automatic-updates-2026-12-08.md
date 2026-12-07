@@ -30,6 +30,8 @@ Question 11 behavior were changed.
 - Additional Schedule A reference-source matrix: all five equivalent reference
   fields against blank, matching and conflicting current values; 15 added cases
   passed in the 39-test global-policy run.
+- Final focused run of the global-policy and real send/readback integration
+  modules: 44 passed on the committed implementation.
 - Real prepare/send/readback integration tests use a deterministic vendor
   boundary, not production FTW. They cover merge preservation, legacy scalar
   fallback, idempotence, long recipient names, actual automation with an unrelated
@@ -120,6 +122,14 @@ The current frontend index was saved locally with SHA-256
 The production release branch is `codex/automated-ftw-workflow`; this work remains
 on the separate `codex/global-schedule-a-automation-v2` branch.
 
-The original-document layout replay manifest is absent from this checkout and
-the main local checkout. The stored-source replay and backend fixture suite are
-not substitutes for missing original-document/manual checks.
+The original-source audit read 617 unique stored documents: 554 have native text
+and 63 require OCR or visual inspection. All 654 available stored-hash checks
+passed, including the original/view bindings of all 17 nested schedules. Four
+worksheet-only intake packages are waiting for Schedule A and are not stored
+document parsing failures. The initial harness's five read errors were these
+metadata-only reference keys; the retained evidence distinguishes them from
+actual parser failures (zero among stored documents).
+
+The historical layout replay manifest is absent from both checkouts. Readability,
+hash consistency and backend fixture checks do not establish semantic accuracy
+or substitute for the remaining manual/live checks.
