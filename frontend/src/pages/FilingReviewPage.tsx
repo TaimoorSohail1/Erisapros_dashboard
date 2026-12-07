@@ -1901,13 +1901,24 @@ function PendingBrokerUpdateSummary({review, rows}: {review: FTWilliamsReview; r
 }
 
 function isVerifiedFTWilliamsUpdate(review: FTWilliamsReview | null | undefined) {
-  return review?.update_progress !== "PARTIAL" && !review?.broker_updates_pending && isVerifiedFTWilliamsSubmission(review);
+  return review?.status === "UPDATE_SENT" && review.update_progress !== "PARTIAL"
+    && !review.broker_updates_pending && isVerifiedFTWilliamsSubmission(review);
 }
 
 function isVerifiedFTWilliamsSubmission(review: FTWilliamsReview | null | undefined) {
+  const receipt = review?.update_receipt;
+  const refreshedVerifiedReceipt = Boolean(
+    review?.status === "CURRENT_QUERIED"
+    && review.current_query_success && review.current_query_complete === true
+    && receipt?.receipt_id && receipt.year && receipt.year === review.year
+    && (review.update_confirmed_count || 0) >= (review.update_attempted_count || 0)
+    && (!receipt.action.includes("SCHEDULE_A")
+      || Boolean(receipt.ftw_seq_no && String(receipt.ftw_seq_no) === String(review.ftw_seq_no))),
+  );
   return Boolean(
     review
-    && review.status === "UPDATE_SENT"
+    && !review.active_failure
+    && (review.status === "UPDATE_SENT" || refreshedVerifiedReceipt)
     && review.update_verification_attempted
     && review.update_verification_success === true
     && ((review.update_attempted_count || 0) > 0 || review.broker_update_verified === true)
