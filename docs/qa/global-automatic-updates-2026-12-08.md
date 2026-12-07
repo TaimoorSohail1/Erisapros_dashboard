@@ -1,8 +1,9 @@
 # Global automatic updates: review and validation
 
-Status: local implementation tested; human review, manual QA, deployment and live first-50 validation pending.
+Status: shared policy and follow-up fixes are live. First-50 live validation is
+in progress; this document does not claim all selected filings are resolved.
 
-## Result to review
+## Live behavior
 
 The shared policy selects Schedule A over a worksheet for equivalent fields,
 compares the selected value with current FT Williams, and requires an ordinary
@@ -23,7 +24,7 @@ Readback verifies submitted values; partial writes cannot claim full completion.
 No account restrictions, automation settings, Bring Forward permissions or
 Question 11 behavior were changed.
 
-## Automated evidence
+## Initial automated evidence
 
 - Full backend pytest run: 3,636 passed, 327 subtests passed, three skipped.
   One existing GroundX SDK deprecation warning. No failures.
@@ -81,46 +82,79 @@ Searchable HTML and CSV artifacts are under the local output directory
 `C:/Users/Hp/Erisapros_dashboard/outputs/global-policy-2026-12-07/replay/`.
 Private snapshots and customer reports are not committed to the repository.
 
-## Release and manual QA gates
+## Approved releases and live regression evidence
 
-The exact diff needs human review under the feature-delivery workflow. Confirm
-the removal of source-only approval gates and the automatic broker merge policy.
-Deployment authorization already exists, but human code review and manual QA
-have not been completed or explicitly waived.
+The user confirmed human review and pre-release manual QA for PR #194 and
+approved release. The user also explicitly authorized subsequent in-scope
+fixes, PR merges, deployment and retesting without waiting for further routine
+approval. Browser access is restored and live validation is running.
 
-Browser and native computer-use initialization both fail before any page opens:
-`failed to write kernel assets: The system cannot find the path specified. (os error 3)`.
-No live browser checks can be claimed from the offline replay or DOM tests.
+| PR | Change | Evidence |
+| --- | --- | --- |
+| #194 | Shared source priority, ordinary decisions, broker merge and ownership | Released; ordinary and broker sends have actual FTW readback. |
+| #195 | Verified partial update labels | Live browser confirms verified writes remain distinct from complete filing status. |
+| #196 | Compatible persisted source-group bindings | Unchanged originals pass; source/reviewer changes remain protected. |
+| #197 | Read-only recovery after a gateway timeout | Live recovery observed: a new verified receipt clears the timeout without another send. |
+| #198 | Validate intended automatic broker merges | Live broker address-reflow case completed; five scalar fields and broker update verified. |
+| #199 | Separate benefit destination ownership | Live query no longer assigns a Life view to a disability sibling; the child's own verified destination survives refresh. |
+| #200 | Accurate readiness wording | Live destination/coupled-conflict cases say action is needed instead of claiming ready to send. |
+| #201 | Preserve visible credit for reconciled partial receipts | Live reload retains 14 verified results while the filing remains incomplete. |
+| #202 | Printed policy boundaries and related suffix lists | Live on both services; exact image passed 3,676 tests, 16 skipped. Universal Waste STD retried through normal refresh and all 17 fields were verified. Bedgear's related suffixes now require a destination choice instead of repeating rejected creation. |
 
-After access is restored:
+The #198/#199 production image passed 3,657 tests with 16 skips. Each frontend
+follow-up passed the review UI suite, TypeScript/Vite production build and
+built-app smoke test. Source-format regressions cover original-reading
+preservation, manual and completed states, confirmed targets, unknown outcomes,
+verified rollback and real prepare/send/readback with repeat-query behavior.
 
-1. Verify blank/current/matching/conflicting ordinary values in the browser.
-2. Confirm Schedule A wins over worksheet differences without an extra decision.
-3. Confirm broker rows process without approval and absent current entries remain.
-4. Confirm recipient fields are absent from ordinary review and active Field Rules.
-5. Confirm partial results leave real conflicts and deferred target changes intact.
-6. Verify manual choices, Question 11, permissions and completed receipts remain.
-7. Review the tested diff and record approval or an explicit gate waiver.
-8. Record current API/worker/image and frontend rollback artifacts, then release
-   the exact tested pushed commit through the AWS runbook.
-9. Reprocess unfinished frozen-scope filings through normal services, respecting
-   leases, manual destinations, account restrictions and Bring Forward controls.
-10. Visit every frozen filing and nested schedule; collect actual FTW readback,
-    browser timestamps and final outcomes in the HTML/CSV report.
+## First-50 live validation progress
 
-## Current production verification
+The frozen scope remains 50 client keys and 321 views; it has not been replaced
+with a smaller set of passing cases. Browser observations currently cover 149
+views across 33 clients. All 87 historically completed filing views and all five
+grouping overviews were visited read-only. Unfinished eligible filings are
+refreshed through the normal UI; conflicts, unknown destinations, invalid formats,
+account restrictions and Bring Forward requirements are not bypassed.
 
-Read-only ECS inspection still showed API task definition 255 and ShareFile
-worker definition 244, one running task each and no pending tasks. These local
-changes have not been deployed. Re-read actual production state and capture
-frontend rollback assets immediately before any release.
+An intermediate read-only snapshot captured all 321 reviews and 17,485 fields.
+Comparison with the pre-send snapshot found no changes to 4,952 fields or saved
+receipts on the 90 historically completed records (87 filing views plus three
+completed grouping overviews). All 11 explicit scalar reviewer choices remained
+unchanged. This must be repeated after the full validation finishes.
 
-Both services use image digest
-`sha256:fab6a1d649a7ec9414df6ee829027fcd1860fd04c0db71c3aa03640a587a8899`.
-The current frontend index was saved locally with SHA-256
-`1d0bc4a077f29c9f43396e1713ce6010ed39a8aea7981224c0086ec3e43fa630`.
-The production release branch is `codex/automated-ftw-workflow`; this work remains
-on the separate `codex/global-schedule-a-automation-v2` branch.
+Successful full and partial writes have literal vendor readback. A failed
+replacement's original inventory was automatically restored and verified before
+diagnosis; an unknown send is queried before retrying. The final report must
+distinguish verified writes, genuine current-value conflicts, technical
+prerequisites, skipped broker rows and unavailable cases. Full live-browser
+coverage and final searchable HTML/CSV reports remain unfinished.
+
+Private customer observations, response/readback data, snapshots and the interim
+report are retained under the local output directory
+`C:/Users/Hp/Erisapros_dashboard/outputs/global-policy-2026-12-08-release/`.
+They are not committed to the repository or published to Slack/Sheets.
+
+## Production versions
+
+The production release branch is `codex/automated-ftw-workflow`.
+The last verified stable backend is commit
+`491ac78cf9033976b429ec981b73cc16cd79879e`, API task definition 259 and worker 248,
+using image digest
+`sha256:2ece0a3db33e161a962f902cec742c67a1cf35e2eea28d92ebc726667f55d5a7`.
+Both services were stable with one running task each, no pending tasks, health
+HTTP 200 and no new-task error logs, checked at 23:26:57 UTC on December 7.
+The initial live regression retest passed for both source-format behaviors:
+the printed base contract can be saved, and a related suffix list cannot silently
+create another policy. This is not completion of the full 50-client validation.
+
+The live frontend is commit `08eed47951aa7aea866e9a461cab2444f4dd9698`, asset
+`assets/index-dbpDkLVs.js`. Public CDN HTML/JS/CSS hashes match the tested build
+and the invalidation is complete. The index SHA-256 is
+`f802d1bc46440794fae3d5e8b9ddc30ee189886db991a1b8039ade2218fa51e4`.
+
+Each release retained exact prior task definitions and versioned frontend index
+rollback evidence. Only application images/assets changed; automation settings,
+account authorization, infrastructure configuration and queued work were retained.
 
 The original-source audit read 617 unique stored documents: 554 have native text
 and 63 require OCR or visual inspection. All 654 available stored-hash checks
