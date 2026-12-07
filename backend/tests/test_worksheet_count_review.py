@@ -1,11 +1,11 @@
-"""A present but unreadable worksheet count cannot silently become verified."""
+"""Blank unreadable extraction preserves current data without inventing proof."""
 from app.models import DocumentType, ExtractedFieldStatus, FormType
 from app.services.extractor import parse_plan_worksheet_text
 from app.services.mapping import map_extraction_to_rules
 from app.services.ftwilliams_review import FTWilliamsReviewService
 
 
-def test_present_unreadable_count_is_held_even_when_ftw_already_has_a_value():
+def test_present_unreadable_count_preserves_existing_ftw_value_without_a_write():
     fields = parse_plan_worksheet_text('''6(a)(1) Total number of active participants on the first day of the plan year
 [use previous year's count from 6(a)(2)] ?
 6(a)(2) Total number of active participants on the last day of the plan year 149 6(b)
@@ -18,8 +18,8 @@ def test_present_unreadable_count_is_held_even_when_ftw_already_has_a_value():
     assert count.value == count.proposed_value == ''
     comparison = FTWilliamsReviewService()._comparison_fields(
         [count], {'TotActPartcpBoyCnt': '142'}, {}, update_fields=[])[0]
-    assert comparison.validation_blocking
-    assert comparison.decision == 'BLOCKED'
+    assert not comparison.validation_blocking
+    assert comparison.decision == 'KEEP_CURRENT'
     assert comparison.current_value == comparison.proposed_value == '142'
     assert not comparison.update_included
 

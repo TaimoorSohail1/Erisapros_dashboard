@@ -1,8 +1,8 @@
-"""Shared scalar policy: absent proof is informative, contradictions are blocking.
+"""Selected scalar extraction is accepted; source uncertainty stays a warning.
 
-This policy never authorizes a broker-roster replacement or creates evidence.
-Legacy holds are interpreted by an explicit allowlist, not by clearing all
-LOW_CONFIDENCE fields.
+The real FTW value comparison owns conflicts. Payload formats, destinations,
+reviewer choices and the deferred Question 11 policy remain separate.
+This module never certifies evidence or authorizes a broker replacement.
 """
 import re
 from app.models import ExtractedFieldStatus
@@ -57,6 +57,14 @@ def scalar_issues(field):
             blockers.append('Payment column header was extracted as a name; confirm the source recipient.')
     if float(getattr(field, 'confidence', 1) or 0) < .8:
         warnings.append('Extraction confidence is low; confidence alone does not require approval.')
+    # A selected extraction is accepted under the global policy, including
+    # competing observations. Vendor format validation remains separate.
+    # Question 11 retains its deferred policy and reviewer choices are untouched.
+    key = str(getattr(field, 'mapped_rule_key', '') or '')
+    if ('11_' not in key and key != 'schedule_a_part_i_11_insurance_company_fail_to_provide_info'
+            and not any('Payment column header' in reason for reason in blockers)):
+        warnings.extend(blockers)
+        blockers = []
     return list(dict.fromkeys(blockers)), list(dict.fromkeys(warnings))
 
 

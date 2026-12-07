@@ -26,6 +26,7 @@ def match_schedule_a_brokers(
     current_rows: list[dict[str, str]],
     *,
     decisions: Mapping[int, Mapping[str, object]] | None = None,
+    use_payment_identity: bool = True,
 ) -> list[ScheduleABrokerMatch]:
     """Match extracted brokers to FT rows without relying on row order."""
     decisions = decisions or {}
@@ -150,7 +151,7 @@ def match_schedule_a_brokers(
 
         selected: int | None = None
         reason = ""
-        if len(business_matches) == 1 and len(business_candidates) > 1:
+        if use_payment_identity and len(business_matches) == 1 and len(business_candidates) > 1:
             selected = business_matches[0]
             reason = "Matched by broker identity, compensation, fees, and purpose."
         elif len(identity_matches) == 1:
@@ -165,6 +166,7 @@ def match_schedule_a_brokers(
         duplicate_candidates = identity_matches or name_matches or address_matches
         if (
             selected is None
+            and use_payment_identity
             and len(duplicate_candidates) > 1
             and len({_exact_current_broker_key(normalized_current[index]) for index in duplicate_candidates}) == 1
         ):

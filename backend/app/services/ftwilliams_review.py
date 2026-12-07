@@ -12,6 +12,7 @@ from uuid import uuid4
 import xml.etree.ElementTree as ET
 
 from app.config import get_settings
+from app.services.automatic_update_policy import POLICY_VERSION, COUPLED_YEAR_KEYS, field_owner, apply_schedule_a_source_priority, unresolved_ordinary_fields, schedule_prerequisites
 from app.services.schedule_a_customer_rules import (
     DEFAULT_CODE_REASON,
     default_blank_organization_codes,
@@ -504,6 +505,7 @@ class FTWilliamsReviewService:
             selected_schedule_desc,
             self._field_value_by_rule(fields, "schedule_a_part_i_1d_contract_policy_number"),
         )
+        schedule_a_broker_rows = self._apply_legacy_broker_field_edits(schedule_a_broker_rows, fields)
 
         ftw_editability = self._ftw_editability_status(form_5500_current)
         if ftw_editability["editable"] is None and existing_review and not send_queries:
@@ -634,7 +636,7 @@ class FTWilliamsReviewService:
             from app.services.schedule_a_sunlife_source import zero_payment_destination_review
             broker_roster=await zero_payment_destination_review(filing,fields,schedule_a_records,identity.get('ftw_seq_no'),
                 create_new=create_new_schedule_a,current_complete=current_query_complete,fallback=broker_roster)
-        broker_match_complete = broker_roster is None or broker_roster.mode == "REPLACE"
+        broker_match_complete = broker_roster is None or (broker_roster.mode == 'REPLACE' or broker_roster.write_strategy == 'MERGE')
         broker_match_blocked = not broker_match_complete
         if broker_match_blocked:
             error_message = "; ".join(filter(None, [
@@ -700,6 +702,7 @@ class FTWilliamsReviewService:
                 schedule_a_broker_rows=resolved_broker_rows,
                 form_5500_current_values=form_5500_current,
                 replace_broker_roster=broker_roster is not None and broker_roster.mode == 'REPLACE',
+                merge_broker_roster=broker_roster is not None and broker_roster.write_strategy == 'MERGE',
             )
         except FTWPayloadValidationError as exc:
             payload_validation_issues.extend(exc.issues)
@@ -742,6 +745,8 @@ class FTWilliamsReviewService:
         from app.services.schedule_a_group_workflow import source_group_matching_fields
         matching_fields=source_group_matching_fields(fields,filing.schedule_a_source_group.benefit if filing.schedule_a_source_group else None)
         review = FTWilliamsReview(
+            decision_policy_version=POLICY_VERSION,
+            update_progress=existing_review.update_progress if existing_review else 'PENDING',
             filing_id=filing_id,
             status=(
                 FTWilliamsReviewStatus.UPDATE_SENT
@@ -1248,6 +1253,7 @@ class FTWilliamsReviewService:
             new_schedule_desc if payload.create_new else schedule_a_match.get("schedule_desc"),
             self._field_value_by_rule(fields, "schedule_a_part_i_1d_contract_policy_number"),
         )
+        schedule_a_broker_rows = self._apply_legacy_broker_field_edits(schedule_a_broker_rows, fields)
         broker_roster = bind_roster_review(schedule_a_broker_rows, filing.schedule_a_broker_roster, schedule_a_records,
             self._broker_review_binding_identity(update_identity | {"ftw_seq_no": payload.ftw_seq_no},
                 payload.create_new, new_schedule_desc, fields),
@@ -1262,7 +1268,7 @@ class FTWilliamsReviewService:
             from app.services.schedule_a_sunlife_source import zero_payment_destination_review
             broker_roster=await zero_payment_destination_review(filing,fields,schedule_a_records,payload.ftw_seq_no,
                 create_new=payload.create_new,current_complete=current_query_complete,fallback=broker_roster)
-        broker_match_complete = broker_roster is None or broker_roster.mode == "REPLACE"
+        broker_match_complete = broker_roster is None or (broker_roster.mode == 'REPLACE' or broker_roster.write_strategy == 'MERGE')
         broker_match_blocked = not broker_match_complete
         if broker_match_blocked:
             error_message = "; ".join(filter(None, [
@@ -1349,6 +1355,7 @@ class FTWilliamsReviewService:
                 schedule_a_broker_rows=resolved_broker_rows,
                 form_5500_current_values=form_5500_current,
                 replace_broker_roster=broker_roster is not None and broker_roster.mode == 'REPLACE',
+                merge_broker_roster=broker_roster is not None and broker_roster.write_strategy == 'MERGE',
             )
         except FTWPayloadValidationError as exc:
             payload_validation_issues.extend(exc.issues)
@@ -1825,12 +1832,12 @@ class FTWilliamsReviewService:
         # Derive from the last actual vendor snapshot, never from a prior
         # receipt or the fact that the user approved the proposed roster.
         review.broker_updates_pending = bool(review.schedule_a_broker_roster
-            and (review.schedule_a_broker_roster.mode != 'REPLACE'
+            and ((review.schedule_a_broker_roster.mode != 'REPLACE' and review.schedule_a_broker_roster.write_strategy != 'MERGE')
                  or self._review_has_broker_updates(review)))
         status = review.schedule_a_broker_roster
         confirmation = status.reviewer_confirmation if status else None
         proof = (status.verified_update if status else None) or (confirmation or {}).get('verified_update') or {}
-        review.broker_update_verified = bool(status and status.mode == 'REPLACE'
+        review.broker_update_verified = bool(status and (status.mode == 'REPLACE' or status.write_strategy == 'MERGE')
             and not review.broker_updates_pending and proof.get('broker_values_verified') is True
             and proof.get('approved_roster_sha256') == status.roster_sha256
             and proof.get('source_context_sha256') == review.source_context_sha256
@@ -1850,8 +1857,8 @@ class FTWilliamsReviewService:
         from app.services.broker_review_confirmation import confirmation_matches
         status = sent.schedule_a_broker_roster
         confirmation = status.reviewer_confirmation if status else None
-        if (not broker_updates_selected or not status or status.mode != 'REPLACE' or not sent.update_xml_schedule_a
-                or not broker_roster_is_complete(sent.schedule_a_broker_rows, status)
+        if (not broker_updates_selected or not status or (status.mode != 'REPLACE' and status.write_strategy != 'MERGE') or not sent.update_xml_schedule_a
+                or (status.write_strategy != 'MERGE' and not broker_roster_is_complete(sent.schedule_a_broker_rows, status))
                 or not current.current_query_success or current.current_query_complete is False
                 or not current.schedule_a_broker_roster):
             return False
@@ -1879,9 +1886,13 @@ class FTWilliamsReviewService:
         # carries an approved replacement. Matching that payload to read-back
         # proves preservation, not that the approved brokers were updated.
         try:
-            approved = schedule_a_broker_replacement_expectation([
-                row for row in self._normalized_schedule_a_broker_rows(sent.schedule_a_broker_rows)
-                if broker_row_has_payment(row)])
+            if status.write_strategy == 'MERGE':
+                approved = {key: documents[0][key] for key in ('InsBrokerCommTotAmt', 'InsBrokerFeesTotAmt', '__subparts__')
+                            if key in documents[0]}
+            else:
+                approved = schedule_a_broker_replacement_expectation([
+                    row for row in self._normalized_schedule_a_broker_rows(sent.schedule_a_broker_rows)
+                    if broker_row_has_payment(row)])
         except (ValueError, FTWPayloadValidationError):
             return False
         if ('Broker' not in (documents[0].get('__subparts__') or {})
@@ -1892,15 +1903,16 @@ class FTWilliamsReviewService:
             return False
         repo = get_repository()
         filing = await repo.get_filing(filing_id)
-        if not filing or not filing.schedule_a_broker_roster:
+        if not filing or (not filing.schedule_a_broker_roster and status.write_strategy != 'MERGE'):
             return False
         source_context = self.source_context_sha256(filing)
         rows = self._normalized_schedule_a_broker_rows(filing.schedule_a_broker_rows)
+        rows = self._apply_legacy_broker_field_edits(rows, await repo.list_fields(filing_id))
         from app.services.schedule_a_broker_roster import _fingerprint
         if (source_context != (confirmation.get('source_context_sha256') if confirmation else sent.source_context_sha256)
-                or filing.schedule_a_broker_roster.reviewer_confirmation != confirmation
+                or getattr(filing.schedule_a_broker_roster, 'reviewer_confirmation', None) != confirmation
                 or _fingerprint(rows) != _fingerprint(sent.schedule_a_broker_rows)
-                or not broker_roster_is_complete(rows, filing.schedule_a_broker_roster)):
+                or (status.write_strategy != 'MERGE' and not broker_roster_is_complete(rows, filing.schedule_a_broker_roster))):
             return False
         if confirmation and (source_context != confirmation.get('source_context_sha256')
                 or not confirmation_matches(rows, status)):
@@ -2049,8 +2061,8 @@ class FTWilliamsReviewService:
         all_fields: list[ExtractedField],
         relevant_fields: list[ExtractedField],
     ) -> dict:
-        all_fields = [field for field in all_fields if not is_retired_field(field)]
-        relevant_fields = [field for field in relevant_fields if not is_retired_field(field)]
+        all_fields = [field for field in all_fields if not is_retired_field(field) and not self._is_schedule_a_broker_flat_field(field)]
+        relevant_fields = [field for field in relevant_fields if not is_retired_field(field) and not self._is_schedule_a_broker_flat_field(field)]
         review_fields = [field for field in relevant_fields if field.priority != FieldPriority.IGNORE]
         found_fields = [
             field
@@ -2117,6 +2129,7 @@ class FTWilliamsReviewService:
             comparison.changed = False
             comparison.update_included = False
             comparison.validation_blocking = False
+            comparison.blocking_category = None
             comparison.validation_status = "VALID"
             comparison.validation_message = None
             comparison.update_exclusion_reason = "Audited Keep Current decision; no replacement value will be sent."
@@ -2124,33 +2137,20 @@ class FTWilliamsReviewService:
 
     @staticmethod
     def _review_decision_count_updates(review: FTWilliamsReview) -> dict:
-        fields = [field for field in review.fields if not is_retired_field(field)]
+        review.decision_policy_version = POLICY_VERSION
+        fields = [field for field in review.fields if not is_retired_field(field) and field_owner(field) != 'BROKERS']
         field_conflicts = sum(
             1 for field in fields if field.decision == FTWFieldDecision.CONFLICT
         )
         blocked_fields = sum(
             1 for field in fields if field.decision == FTWFieldDecision.BLOCKED
         )
-        unresolved_brokers = len(
-            {
-                match.extracted_index
-                for match in review.schedule_a_broker_matches
-                if not match.resolved
-            }
-            | {
-                index for index, row in enumerate(review.schedule_a_broker_rows)
-                if row.decision == "REVIEW_REQUIRED"
-                or any(result.status == "ERROR" for result in row.validation_results)
-            }
-        )
-        if review.schedule_a_broker_roster:
-            unresolved_brokers = int(review.schedule_a_broker_roster.mode != "REPLACE"
-                or review.schedule_a_broker_roster.destination_ready is False)
         unresolved_plan_year = int(bool(review.plan_year_conflict and not review.plan_year_resolution))
+        if any(f.decision == FTWFieldDecision.CONFLICT and f.rule_key in COUPLED_YEAR_KEYS for f in fields):
+            unresolved_plan_year = 0  # Already represented by the actual date fields.
         return {
-            # A blocked source value is an operator decision just like a
-            # conflict. blocked_field_count remains a subset for diagnostics.
-            "decision_required_count": field_conflicts + blocked_fields + unresolved_brokers + unresolved_plan_year,
+            # Technical prerequisites are reported separately from decisions.
+            "decision_required_count": field_conflicts + unresolved_plan_year,
             "blocked_field_count": blocked_fields,
             "will_update_count": sum(
                 1 for field in fields if field.decision == FTWFieldDecision.WILL_UPDATE
@@ -2183,7 +2183,7 @@ class FTWilliamsReviewService:
     ) -> None:
         for field in fields:
             original = before.get(field.id)
-            if not original or original.status == ExtractedFieldStatus.EDITED:
+            if not original or original.status == ExtractedFieldStatus.EDITED or original.keep_current_context:
                 continue
             state_keys = {"proposed_value", "status", "status_reason", "confidence", "page", "source_text"}
             if original.model_dump(include=state_keys) == field.model_dump(include=state_keys):
@@ -3570,6 +3570,7 @@ class FTWilliamsReviewService:
             reuse_current_snapshot=can_reuse_current_snapshot,
         )
         if (reviewed_broker_snapshot and review.schedule_a_broker_roster
+                and review.schedule_a_broker_roster.write_strategy != 'MERGE'
                 and (selected_field_ids is None or include_broker_updates)
                 and reviewed_broker_snapshot != review.schedule_a_broker_roster.current_snapshot_sha256):
             error_message = "FTWilliam destination or broker data changed after review. Refresh and review the new broker replacement before sending."
@@ -4062,6 +4063,11 @@ class FTWilliamsReviewService:
         else:
             self._activate_failure(review, error_message or "FT Williams update failed.")
 
+        remaining_work = bool(unresolved_ordinary_fields(review) or review.broker_updates_pending
+            or schedule_prerequisites(review)
+            or (review.plan_year_conflict and not review.plan_year_resolution)
+            or any(f.decision == FTWFieldDecision.WILL_UPDATE and f.changed for f in review.fields))
+        review.update_progress = ('PARTIAL' if remaining_work else 'COMPLETE') if success else 'PENDING'
         await repo.upsert_ftwilliams_review(review)
         await repo.update_filing(
             filing_id,
@@ -5065,10 +5071,11 @@ class FTWilliamsReviewService:
             )
         ]
         broker_issue = None
-        if include_brokers and ((review.schedule_a_broker_roster and review.schedule_a_broker_roster.mode != "REPLACE")
+        automatic_merge = bool(review.schedule_a_broker_roster and review.schedule_a_broker_roster.write_strategy == 'MERGE')
+        if include_brokers and not automatic_merge and ((review.schedule_a_broker_roster and review.schedule_a_broker_roster.mode != "REPLACE")
                                 or (review.schedule_a_broker_rows and not broker_roster_is_complete(review.schedule_a_broker_rows, review.schedule_a_broker_roster))):
             broker_issue = "The source broker roster needs completeness/payment review; existing FTWilliam brokers must be preserved"
-        if include_brokers and review.schedule_a_broker_rows:
+        if include_brokers and review.schedule_a_broker_rows and not automatic_merge:
             try:
                 schedule_a_broker_update_values(review.schedule_a_broker_rows, require_complete=True)
             except FTWPayloadValidationError as exc:
@@ -5187,7 +5194,7 @@ class FTWilliamsReviewService:
         )
         if has_outbound_payload or not review.current_query_success or review.current_query_complete is False:
             return False
-        if ((review.schedule_a_broker_roster and review.schedule_a_broker_roster.mode != "REPLACE")
+        if ((review.schedule_a_broker_roster and (review.schedule_a_broker_roster.mode != 'REPLACE' and review.schedule_a_broker_roster.write_strategy != 'MERGE'))
                 or (review.schedule_a_broker_rows and not review.schedule_a_broker_match_complete)):
             return False
         if had_active_failure and review.update_attempted_count == 0:
@@ -5755,32 +5762,6 @@ class FTWilliamsReviewService:
                 validation_status = 'REVIEW_REQUIRED'
                 validation_message = '; '.join(scalar_blockers)
                 validation_blocking = True
-            if (
-                field.status == ExtractedFieldStatus.LOW_CONFIDENCE
-                and not retains_matching_current
-                and not extracted_proposed_value.strip()
-                and not source_less_zero_default
-                and (str(field.value or "").strip() or str(field.source_text or "").strip())
-                and tag
-                and update_tag
-            ):
-                # Mapping withholds unsafe proposals but retains source values.
-                # An absent proposal is not an absent extraction: carry its hold
-                # into the review instead of silently skipping/preserving it.
-                validation_status = "REVIEW_REQUIRED"
-                validation_message = field.status_reason or (
-                    "Confirm the source value and its interpretation before sending to FT Williams."
-                )
-                validation_blocking = True
-            if (field.form_type == FormType.FORM_5500
-                    and field.source_document_type == DocumentType.PLAN_WORKSHEET
-                    and field.status == ExtractedFieldStatus.LOW_CONFIDENCE
-                    and tag in {'TotPartcpBoyCnt', 'TotActPartcpBoyCnt'}
-                    and str(field.source_text or '').strip()
-                    and not extracted_proposed_value.strip()):
-                validation_status = 'REVIEW_REQUIRED'
-                validation_message = 'The worksheet beginning-participant count could not be read; the stored FT Williams value is preserved pending review.'
-                validation_blocking = True
             if not contract_type_allowed:
                 validation_status = "NOT_APPLICABLE"
                 validation_message = (
@@ -5905,22 +5886,12 @@ class FTWilliamsReviewService:
                     if invalid_current_value
                     else "FT Williams is blank and the extracted value is valid."
                 )
-            elif (
-                field.form_type == FormType.FORM_5500
-                and field.source_document_type == DocumentType.PLAN_WORKSHEET
-                and tag in {"TotPartcpBoyCnt", "TotActPartcpBoyCnt"}
-                and field.status == ExtractedFieldStatus.MATCHED
-                and field.confidence >= 0.8
-                and str(field.source_text or "").strip()
-            ):
-                decision = FTWFieldDecision.WILL_UPDATE
-                decision_reason = "The verified worksheet beginning-participant count takes precedence over the carried-forward value."
             elif field.status == ExtractedFieldStatus.EDITED:
                 decision = FTWFieldDecision.WILL_UPDATE
                 decision_reason = "A reviewer confirmed the proposed FT Williams value."
             elif tag == "InsCarrierName" and source_verified_carrier_spelling(field, fields, current_values):
                 decision = FTWFieldDecision.WILL_UPDATE
-                decision_reason = "A source-verified carrier spelling correction matches the same EIN and contract."
+                decision_reason = "A source-verified spelling normalization matches the same EIN and contract."
             else:
                 decision = FTWFieldDecision.CONFLICT
                 decision_reason = "The extracted and current FT Williams values are different."
@@ -5941,6 +5912,12 @@ class FTWilliamsReviewService:
                 decision_reason = update_exclusion_reason
             comparison.append(
                 FTWilliamsComparisonField(
+                    decision_policy_version=POLICY_VERSION,
+                    field_owner=field_owner(field),
+                    selected_source=('REVIEWER' if field.status == ExtractedFieldStatus.EDITED or field.keep_current_context else
+                                     field.selected_source or getattr(field.source_document_type, 'value', None)),
+                    blocking_category=('CONFLICT' if decision == FTWFieldDecision.CONFLICT else
+                                       'TECHNICAL' if decision == FTWFieldDecision.BLOCKED else None),
                     field_id=field.id,
                     rule_key=field.mapped_rule_key,
                     label=field.mapped_label or field.source_field_name,
@@ -5948,7 +5925,7 @@ class FTWilliamsReviewService:
                     source_document_type=field.source_document_type,
                     ftw_tag=tag,
                     current_value=current_value,
-                    extracted_value="" if skip_extracted_default else field.value,
+                    extracted_value="" if skip_extracted_default else (field.proposed_value if field.selected_source == 'SCHEDULE_A' and field.status != ExtractedFieldStatus.EDITED else field.value),
                     proposed_value=proposed_value,
                     confidence=field.confidence,
                     priority=field.priority,
@@ -5963,9 +5940,10 @@ class FTWilliamsReviewService:
                     validation_blocking=validation_blocking,
                     decision=decision,
                     decision_reason=decision_reason,
-                    processing_warnings=scalar_warnings,
+                    processing_warnings=list(dict.fromkeys([*field.processing_warnings, *scalar_warnings])),
                 )
             )
+        self._mark_structured_broker_comparisons(comparison, [])
         return comparison
 
     def _safe_update_fields(
@@ -6004,11 +5982,7 @@ class FTWilliamsReviewService:
                 continue
             if self._orphaned_organization_code_default(field, fields):
                 continue
-            if (
-                has_structured_schedule_a_brokers
-                and self._is_schedule_a_broker_flat_field(field)
-                and field.status != ExtractedFieldStatus.EDITED
-            ):
+            if self._is_schedule_a_broker_flat_field(field):
                 continue
             if self._unsafe_schedule_a_field_reason(field, fields, current_values):
                 continue
@@ -6061,30 +6035,15 @@ class FTWilliamsReviewService:
         )
 
     def _is_schedule_a_broker_flat_field(self, field: ExtractedField) -> bool:
-        return str(field.mapped_rule_key or "") in {
-            "schedule_a_part_i_3a_name_of_agent_broker_person",
-            "schedule_a_part_i_3b_amount_of_commissions",
-            "schedule_a_part_i_3c_amount_of_fees",
-            "schedule_a_part_i_3d_purpose",
-            "schedule_a_part_i_3e_organizational_code",
-        }
+        return field_owner(field) == 'BROKERS'
 
     def _mark_structured_broker_comparisons(self, comparisons: list[FTWilliamsComparisonField], rows: list, *, roster=None) -> None:
-        if not rows and roster is None:
-            return
-        broker_rules = {
-            "schedule_a_part_i_3a_name_of_agent_broker_person",
-            "schedule_a_part_i_3b_amount_of_commissions",
-            "schedule_a_part_i_3c_amount_of_fees",
-            "schedule_a_part_i_3d_purpose",
-            "schedule_a_part_i_3e_organizational_code",
-        }
         for comparison in comparisons:
-            if comparison.rule_key in broker_rules and not comparison.update_included:
-                comparison.update_exclusion_reason = (
-                    "Managed as the verified source broker list that replaces the selected Schedule A roster."
-                    if rows else "Managed in the Schedule A broker rows; roster completeness and payment review still apply."
-                )
+            if field_owner(comparison) == 'BROKERS':
+                comparison.field_owner = 'BROKERS'
+                comparison.blocking_category = None
+                comparison.update_included = False
+                comparison.update_exclusion_reason = 'Managed in the Schedule A broker rows; no duplicate scalar write.'
                 comparison.validation_status = "VALID"
                 comparison.validation_message = comparison.update_exclusion_reason
                 comparison.validation_blocking = False
@@ -6104,6 +6063,39 @@ class FTWilliamsReviewService:
         # exact values even when two recipients share the same name/address.
         from app.services.broker_address_policy import apply_address_policy
         return apply_address_policy(normalize_broker_payment_purposes(default_blank_broker_values(default_blank_organization_codes(normalized))))
+
+    @staticmethod
+    def _apply_legacy_broker_field_edits(rows, fields):
+        """Route usable scalar extraction and edits through the structured owner.
+
+        Never allocate an old aggregate scalar to one of several recipients.
+        Such historical choices remain stored in their original field records.
+        """
+        attributes = {
+            'schedule_a_part_i_3a_name_of_agent_broker_person': 'name',
+            'schedule_a_part_i_3b_amount_of_commissions': 'commission_total',
+            'schedule_a_part_i_3c_amount_of_fees': 'fee_total',
+            'schedule_a_part_i_3d_purpose': 'purpose',
+            'schedule_a_part_i_3e_organizational_code': 'organization_code',
+        }
+        if not rows:
+            available = {attributes[f.mapped_rule_key]: f for f in fields
+                         if f.mapped_rule_key in attributes and f.priority != FieldPriority.IGNORE
+                         and f.status not in {ExtractedFieldStatus.MISSING, ExtractedFieldStatus.UNMAPPED}
+                         and not _is_source_less_zero_default(f)}
+            values = {attr: str(f.proposed_value or f.value or '').strip() for attr, f in available.items()}
+            if not values.get('name') or not any(values.get(attr) for attr in ('commission_total', 'fee_total')):
+                return rows
+            name = available['name']
+            rows = [ScheduleABrokerRow(**values, source_page=name.page, confidence=name.confidence,
+                evidence=[SourceEvidence(page=f.page, source_text=f.source_text) for f in available.values()
+                          if f.page is not None or f.source_text])]
+        if len(rows) != 1 or any(v.validator.startswith('reviewer_') and v.status == 'PASS' for v in rows[0].validation_results):
+            return rows
+        edits = {attributes[f.mapped_rule_key]: f.proposed_value for f in fields
+                 if f.mapped_rule_key in attributes and f.status == ExtractedFieldStatus.EDITED
+                 and str(f.proposed_value or '').strip() and not f.keep_current_context}
+        return [rows[0].model_copy(update=edits)] if edits else rows
 
     def _resolve_schedule_a_brokers(
         self,
@@ -6130,6 +6122,12 @@ class FTWilliamsReviewService:
             None,
         )
         current_rows = [] if create_new else current_schedule_a_broker_rows(selected_record)
+        if broker_roster is not None and broker_roster.write_strategy == 'MERGE':
+            from app.services.automatic_broker_merge import merge_brokers
+            matches, merged, actions = merge_brokers(extracted_rows, current_rows, previous_matches)
+            broker_roster.merge_actions = actions
+            broker_roster.reasons = [a['reason'] for a in actions if a['action'] == 'SKIPPED']
+            return matches, merged
         if self._can_replace_broker_roster(extracted_rows, records, sequence, broker_roster):
             # A complete source list replaces the roster. Old-row identity and
             # old match decisions cannot change or block the current recipients.
@@ -6201,75 +6199,9 @@ class FTWilliamsReviewService:
                 normalized.append(row)
         return normalized
 
-    def _fields_with_plan_worksheet_identity(
-        self,
-        fields: list[ExtractedField],
-        summaries: list,
-    ) -> list[ExtractedField]:
-        """Use a matching worksheet row to make the outbound carrier name canonical.
-
-        The Schedule A remains the extraction evidence.  We only change the
-        proposed FT Williams value after the worksheet carrier and policy row
-        match the document.  A policy mismatch is deliberately left untouched
-        so the decision engine can surface it as a real conflict.
-        """
-        fields = self._fields_with_canonical_carrier_legal_name(fields)
-        summary = self._matching_plan_worksheet_summary(fields, summaries)
-        if not summary:
-            return fields
-        extracted_policy = self._field_value_by_rule(
-            fields,
-            "schedule_a_part_i_1d_contract_policy_number",
-        )
-        worksheet_policy = str(self._summary_attr(summary, "account_number") or "").strip()
-        if (
-            extracted_policy
-            and worksheet_policy
-            and not self._worksheet_policy_values_match(extracted_policy, worksheet_policy)
-        ):
-            return fields
-        canonical_carrier = canonical_carrier_legal_name(
-            str(self._summary_attr(summary, "carrier_name") or "")
-        )
-        if not canonical_carrier:
-            return fields
-
-        extracted_carrier = self._field_value_by_rule(
-            fields,
-            "schedule_a_part_i_1a_name_of_insurance_company",
-        ) or ""
-        extracted_carrier_key = self._carrier_identity_key(extracted_carrier)
-        canonical_carrier_key = self._carrier_identity_key(canonical_carrier)
-        # The worksheet often uses a benefit-table shorthand (for example,
-        # "VSP" or "United Healthcare").  That row confirms which policy the
-        # document belongs to, but it must not replace the Schedule A's more
-        # complete legal carrier name.  Permit only an exact identity or the
-        # established "and affiliates" cleanup used by carrier worksheets.
-        worksheet_is_canonical = (
-            not extracted_carrier_key
-            or extracted_carrier_key == canonical_carrier_key
-        )
-        if not worksheet_is_canonical:
-            return fields
-
-        now = datetime.utcnow()
-        updated: list[ExtractedField] = []
-        for field in fields:
-            if field.mapped_rule_key != "schedule_a_part_i_1a_name_of_insurance_company":
-                updated.append(field)
-                continue
-            updated.append(
-                field.model_copy(
-                    update={
-                        "proposed_value": canonical_carrier,
-                        "confidence": max(float(field.confidence or 0), 0.98),
-                        "status": ExtractedFieldStatus.MATCHED,
-                        "status_reason": "Carrier identity cross-checked against the Plan Worksheet policy row.",
-                        "updated_at": now,
-                    }
-                )
-            )
-        return updated
+    def _fields_with_plan_worksheet_identity(self, fields: list[ExtractedField], summaries: list) -> list[ExtractedField]:
+        """Keep Schedule A identity; worksheets never replace a present source value."""
+        return apply_schedule_a_source_priority(self._fields_with_canonical_carrier_legal_name(fields))
 
     def _fields_with_canonical_carrier_legal_name(
         self,
@@ -6287,6 +6219,9 @@ class FTWilliamsReviewService:
         updated: list[ExtractedField] = []
         for field in fields:
             if field.mapped_rule_key != "schedule_a_part_i_1a_name_of_insurance_company":
+                updated.append(field)
+                continue
+            if field.status == ExtractedFieldStatus.EDITED or field.keep_current_context:
                 updated.append(field)
                 continue
             if field.status == ExtractedFieldStatus.LOW_CONFIDENCE and not str(field.proposed_value or "").strip():
@@ -6313,122 +6248,29 @@ class FTWilliamsReviewService:
         return updated
 
     def _mark_plan_worksheet_conflicts(
-        self,
-        comparisons: list[FTWilliamsComparisonField],
-        fields: list[ExtractedField],
-        summaries: list,
-        *,
-        verified_source_sha256: str | None = None,
+        self, comparisons: list[FTWilliamsComparisonField], fields: list[ExtractedField],
+        summaries: list, *, verified_source_sha256: str | None = None,
     ) -> None:
-        """Surface genuine worksheet/document identity conflicts as decisions."""
+        """Schedule A wins worksheet disagreements; FTW comparisons stay intact."""
         summary = self._matching_plan_worksheet_summary(fields, summaries)
         if not summary:
             return
-        if self._verified_separate_source_policy(fields,comparisons,summary,verified_source_sha256):
-            policy=next(c for c in comparisons if c.rule_key=='schedule_a_part_i_1d_contract_policy_number')
-            policy.decision_reason=(f'{policy.decision_reason or ""} The independently verified source policy is a different contract from the carrier-only worksheet row; normal destination and account checks still apply.').strip()
-            return
-        policy_rule = "schedule_a_part_i_1d_contract_policy_number"
         checks = (
-            (
-                policy_rule,
-                str(self._summary_attr(summary, "account_number") or "").strip(),
-                self._worksheet_policy_values_match,
-                "policy number",
-            ),
-            (
-                "schedule_a_part_i_1f_policy_year_beginning_date",
-                str(self._summary_attr(summary, "period_begin") or "").strip(),
-                self._same_date,
-                "policy beginning date",
-            ),
-            (
-                "schedule_a_part_i_1g_policy_year_ending_date",
-                str(self._summary_attr(summary, "period_end") or "").strip(),
-                self._same_date,
-                "policy ending date",
-            ),
+            ('schedule_a_part_i_1a_name_of_insurance_company', 'carrier_name', self._carrier_identity_key),
+            ('schedule_a_part_i_1d_contract_policy_number', 'account_number', self._normalize_contract),
+            ('schedule_a_part_i_1f_policy_year_beginning_date', 'period_begin', normalize_compare_value),
+            ('schedule_a_part_i_1g_policy_year_ending_date', 'period_end', normalize_compare_value),
         )
-        source_fields_by_rule = {str(field.mapped_rule_key or ""): field for field in fields}
-        comparison_by_rule = {
-            str(comparison.rule_key or ""): comparison
-            for comparison in comparisons
-        }
-        carrier_ein_comparison = comparison_by_rule.get("schedule_a_part_i_1b_insurance_carrier_ein")
-        for rule_key, worksheet_value, same_value, label in checks:
-            field = source_fields_by_rule.get(rule_key)
-            if field is None:
+        by_key = {c.rule_key: c for c in comparisons}
+        for key, attr, normalize in checks:
+            source = self._field_value_by_rule(fields, key)
+            worksheet = str(self._summary_attr(summary, attr) or '').strip()
+            comparison = by_key.get(key)
+            if not comparison or not source or not worksheet or normalize(source) == normalize(worksheet):
                 continue
-            reviewed = field.status == ExtractedFieldStatus.EDITED and bool(
-                str(field.proposed_value or "").strip()
-            )
-            extracted_value = str(
-                field.proposed_value if reviewed else field.value or field.proposed_value or ""
-            ).strip()
-            if not extracted_value or not worksheet_value or same_value(extracted_value, worksheet_value):
-                continue
-            comparison = comparison_by_rule.get(rule_key)
-            if not comparison:
-                continue
-            if (
-                rule_key == policy_rule
-                and field.status == ExtractedFieldStatus.MATCHED
-                and field.proposed_value == extracted_value
-                and field.source_text
-                and re.fullmatch(r"[0-9]{3,}(?:\s*[/,;]\s*[0-9]{3,})+", worksheet_value)
-                and extracted_value in re.split(r"\s*[/,;]\s*", worksheet_value)
-                and self._carrier_identity_key(self._summary_attr(summary, "carrier_name"))
-                == self._carrier_identity_key(self._field_value_by_rule(fields, "schedule_a_part_i_1a_name_of_insurance_company"))
-                and all(value and same_date(self._field_value_by_rule(fields, date_rule), value)
-                        for date_rule, value, same_date, _ in checks[1:])
-            ):
-                # This worksheet row explicitly lists the contract within the same
-                # carrier and period. Keep the independent FT Williams comparison.
-                continue
-            if rule_key == policy_rule and carrier_ein_comparison:
-                policies = re.split(r"[/,;]", worksheet_value)
-                reference_policies = []
-                reference_ein = carrier_ein_comparison.current_value
-                if any(same_value(comparison.current_value, policy) for policy in policies):
-                    reference_policies = [comparison.current_value]
-                elif (
-                    not comparison.current_value
-                    and self._carrier_identity_key(self._summary_attr(summary, "carrier_name")).removeprefix("THE")
-                    == "LINCOLNNATIONALLIFEINSURANCECOMPANY"
-                ):
-                    # A new Schedule A has no current policy to corroborate the
-                    # printed base. Use the matching worksheet carrier and its
-                    # individual policy entries while retaining the full PDF ID.
-                    reference_policies = policies
-                    reference_ein = self._summary_attr(summary, "ein") or carrier_ein_comparison.extracted_value
-                if any(self._lincoln_reporting_unit_match(fields, {
-                    "InsContractNum": policy,
-                    "InsCarrierEIN": reference_ein,
-                }) for policy in reference_policies):
-                    continue
-            reason = (
-                f"The Plan Worksheet {label} ({worksheet_value}) differs from "
-                f"the Schedule A value ({extracted_value})."
-            )
-            if reviewed:
-                # The existing audited field-edit command is an explicit value
-                # decision, not an automatic agreement between the documents.
-                # Retain the disagreement as evidence without reopening the
-                # same conflict every time the reviewer refreshes the preview.
-                # Other validation and filing-level safety gates remain intact.
-                comparison.decision_reason = (
-                    f"{comparison.decision_reason or ''} {reason} "
-                    "Value explicitly confirmed by reviewer."
-                ).strip()
-                continue
-            comparison.changed = True
-            comparison.update_included = False
-            comparison.update_exclusion_reason = reason
-            comparison.validation_status = "REVIEW_REQUIRED"
-            comparison.validation_message = reason
-            comparison.validation_blocking = False
-            comparison.decision = FTWFieldDecision.CONFLICT
-            comparison.decision_reason = reason
+            warning = f'Schedule A value ({source}) takes priority over worksheet value ({worksheet}); worksheet difference does not require approval.'
+            comparison.processing_warnings = list(dict.fromkeys([*comparison.processing_warnings, warning]))
+            comparison.selected_source = 'SCHEDULE_A'
 
     @staticmethod
     def _complete_roster_source_sha256(rows,roster):
@@ -6955,62 +6797,13 @@ class FTWilliamsReviewService:
             )
         )
 
-    def _unsafe_schedule_a_field_reason(
-        self,
-        field: ExtractedField,
-        fields: list[ExtractedField],
-        current_values: dict[str, str],
-    ) -> str | None:
-        proposed = str(field.proposed_value or "").strip()
-        if not proposed:
-            return None
-        rule_key = str(field.mapped_rule_key or "")
-        current = resolve_ftw_current_value(field, current_values)
+    def _unsafe_schedule_a_field_reason(self, field: ExtractedField, fields: list[ExtractedField],
+                                        current_values: dict[str, str]) -> str | None:
+        """Formats are validated separately; differences belong to the decision engine.
 
-        if rule_key == "schedule_a_part_iv_4c_sponsor_ein":
-            carrier_ein = current_values.get("InsCarrierEIN") or self._field_value_by_rule(fields, "schedule_a_part_i_1b_insurance_carrier_ein")
-            if self._normalize_ein_digits(proposed) and self._normalize_ein_digits(proposed) == self._normalize_ein_digits(carrier_ein):
-                return "sponsor EIN equals carrier EIN"
-            if current and self._normalize_ein_digits(current) != self._normalize_ein_digits(proposed):
-                return "sponsor EIN differs from current FTW value"
-
-        if rule_key == "schedule_a_part_i_3a_name_of_agent_broker_person":
-            sponsor_name = current_values.get("PlanSponsorName") or self._field_value_by_rule(fields, "form_5500_part_i_1d_plan_sponsor_name")
-            plan_name = current_values.get("PlanName") or self._field_value_by_rule(fields, "form_5500_part_i_1a_plan_name")
-            if self._text_overlaps(proposed, sponsor_name) or self._text_overlaps(proposed, plan_name):
-                return "broker name looks like plan sponsor or plan name"
-            if self._broker_name_contains_address(proposed):
-                return "broker name contains address text"
-
-        if rule_key == "schedule_a_part_i_3d_purpose":
-            if re.search(r"\d", proposed):
-                return "broker purpose contains line/table noise"
-
-        if rule_key == "schedule_a_part_i_3e_organizational_code":
-            broker_name = (
-                current_values.get("Name1")
-                or current_values.get("Name01")
-                or self._field_value_by_rule(
-                    fields,
-                    "schedule_a_part_i_3a_name_of_agent_broker_person",
-                )
-            )
-            if not str(broker_name or "").strip():
-                return "organization code cannot be sent without a broker name"
-            if current and normalize_compare_value(current) != normalize_compare_value(proposed):
-                return "organization code differs from current FTW value"
-
-        if rule_key == "schedule_a_part_iii_10a_total_premiums_or_subscription_charges_paid_to_carrier":
-            current_number = self._money_number(current)
-            proposed_number = self._money_number(proposed)
-            if current_number is not None and proposed_number is not None:
-                larger = max(abs(current_number), abs(proposed_number), 1.0)
-                if (
-                    field.status != ExtractedFieldStatus.EDITED
-                    and abs(current_number - proposed_number) / larger > 0.2
-                ):
-                    return "premium differs by more than 20 percent from current FTW value"
-
+        Legacy premium-delta, source-role and flat broker heuristics must not
+        turn an otherwise valid ordinary value into a second approval gate.
+        """
         return None
 
     def _field_value_by_rule(self, fields: list[ExtractedField], rule_key: str) -> str | None:
@@ -7127,6 +6920,8 @@ class FTWilliamsReviewService:
                 raise ValueError(f"{field.mapped_label or field.source_field_name}: this field is not available for an FT Williams update.")
             if not comparison.changed:
                 continue
+            if comparison.decision == FTWFieldDecision.CONFLICT:
+                raise ValueError(f"{comparison.label}: current FT Williams values now conflict. Resolve this field before sending it.")
             if comparison.validation_blocking or not comparison.update_included:
                 reason = comparison.validation_message or comparison.update_exclusion_reason or "no valid update value is available"
                 raise ValueError(f"{comparison.label}: {reason}. Correct this selected field or deselect it.")
@@ -7165,6 +6960,7 @@ class FTWilliamsReviewService:
                 new_schedule_desc=review.schedule_a_match.get("schedule_desc"),
                 schedule_a_broker_rows=resolved_brokers,
                 form_5500_current_values=review.form_5500_current_values,
+                merge_broker_roster=bool(include_broker_updates and review.schedule_a_broker_roster and review.schedule_a_broker_roster.write_strategy == 'MERGE'),
                 replace_broker_roster=include_broker_updates and self._can_replace_broker_roster(
                     review.schedule_a_broker_rows, review.schedule_a_records, identity.get("ftw_seq_no"), review.schedule_a_broker_roster))
             if not review.update_xml_schedule_a:
@@ -7184,6 +6980,25 @@ class FTWilliamsReviewService:
             row if isinstance(row, ScheduleABrokerRow) else ScheduleABrokerRow.model_validate(row)
             for row in review.schedule_a_broker_rows or []
         ]
+        if review.schedule_a_broker_roster and review.schedule_a_broker_roster.write_strategy == 'MERGE':
+            _, merged = self._resolve_schedule_a_brokers(extracted_rows, review.schedule_a_records,
+                review.ftw_seq_no, review.schedule_a_broker_matches,
+                create_new=bool((review.schedule_a_match or {}).get('create_new')),
+                broker_roster=review.schedule_a_broker_roster)
+            if not any(row is not None for row in merged):
+                return False
+            selected = next((r for r in review.schedule_a_records if str(r.get('ftw_seq_no')) == str(review.ftw_seq_no)), None)
+            if not selected:
+                return True
+            try:
+                xml = self._build_schedule_a_update_xml([], review.schedule_a_records, review.ftw_seq_no,
+                    self._identity_from_review(review), schedule_a_broker_rows=merged, merge_broker_roster=True)
+                expected = next(d for d in self._update_documents(xml, 'DOLScheduleAData')
+                    if d.get('ScheduleDesc') == selected.get('query_results', {}).get('ScheduleDesc'))
+                return bool(self._compare_readback_document(FormType.SCHEDULE_A, expected,
+                    selected.get('query_results', {}), actual_subparts=selected.get('query_subparts', {})))
+            except (FTWPayloadValidationError, StopIteration, ValueError):
+                return True
         if self._can_replace_broker_roster(extracted_rows, review.schedule_a_records, review.ftw_seq_no, review.schedule_a_broker_roster):
             selected = next((record for record in review.schedule_a_records
                 if str(record.get("ftw_seq_no")) == str(review.ftw_seq_no)), None)
@@ -7824,6 +7639,7 @@ class FTWilliamsReviewService:
         schedule_a_broker_rows: list | None = None,
         form_5500_current_values: dict[str, str] | None = None,
         replace_broker_roster: bool = False,
+        merge_broker_roster: bool = False,
     ) -> str:
         if schedule_update_blocked:
             return ""
@@ -7838,6 +7654,7 @@ class FTWilliamsReviewService:
                 transaction_type="2",
                 schedule_a_broker_rows=schedule_a_broker_rows,
                 replace_broker_roster=replace_broker_roster,
+                merge_broker_roster=merge_broker_roster,
                 form_5500_current_values=form_5500_current_values,
                 **{key: value for key, value in identity.items() if key != "ftw_seq_no"},
             )
@@ -7857,6 +7674,7 @@ class FTWilliamsReviewService:
             transaction_type="2",
             schedule_a_broker_rows=schedule_a_broker_rows,
             replace_broker_roster=replace_broker_roster,
+            merge_broker_roster=merge_broker_roster,
             **{key: value for key, value in identity.items() if key != "ftw_seq_no"},
         )
 

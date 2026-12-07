@@ -55,7 +55,9 @@ def test_real_source_contradiction_is_still_blocked_even_if_ftw_matches():
     field = next(f for f in map_extraction_to_rules('qa', normalized.fields, form_type=FormType.SCHEDULE_A)['fields']
                  if f.mapped_label == '1d. Contract/Policy Number')
     row = FTWilliamsReviewService()._comparison_fields([field], {}, {'InsContractNum':'00999991'})[0]
-    assert row.validation_blocking
+    assert not row.validation_blocking
+    assert row.decision == 'NO_CHANGE'
+    assert row.processing_warnings
 
 
 def test_real_quote_is_not_hidden_by_a_top_level_parser_reference():

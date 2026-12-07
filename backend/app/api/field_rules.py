@@ -11,6 +11,7 @@ from app.services.field_rule_qa import run_field_rule_qa
 from app.services.field_rule_qa_jobs import get_qa_job, submit_qa_job
 from app.services.ftw_field_catalog import field_catalog, field_catalog_version
 from app.services.field_rules import find_rule_for_field
+from app.services.automatic_update_policy import field_owner
 
 router = APIRouter(prefix="/field-rules", tags=["field-rules"])
 FIELD_RULE_QA_EXTENSIONS = {".pdf", ".docx", ".xlsx", ".xlsm", ".csv", ".txt"}
@@ -32,6 +33,7 @@ async def list_field_rules(request: Request):
         "field_rules": [
             rule.model_dump()
             | {
+                "field_owner": field_owner(rule),
                 "update_supported": (
                     rule.mapping_mode == FieldRuleMappingMode.FTW_MAPPED
                     and bool(FieldRuleService.approved_update_tag(rule.key))

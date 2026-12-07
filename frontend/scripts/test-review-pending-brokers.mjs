@@ -16,6 +16,11 @@ const api=runInNewContext(`${runtime}\n({${names.join(',')}})`,{React,...icons})
 const roster={mode:'REPLACE',state:'VERIFIED',destination_ready:true,existing_count:3,replacement_count:3};
 const review={broker_updates_pending:true,schedule_a_broker_roster:roster};
 assert.equal(api.hasPendingBrokerUpdate(review,0),true);
+const accepted={...review,schedule_a_broker_roster:{...roster,mode:'PRESERVE',state:'NEEDS_REVIEW',write_strategy:'MERGE',acceptance_basis:'EXTRACTION_POLICY'}};
+assert.equal(api.hasPendingBrokerUpdate(accepted,0),true,'Missing independent proof does not add an approval gate.');
+const acceptedMarkup=renderToStaticMarkup(React.createElement(api.PendingBrokerUpdateSummary,{review:accepted,rows:[{name:'Accepted broker',commission_total:'100',fee_total:'5'}]}));
+assert.match(acceptedMarkup,/Automatic broker update/);
+assert.doesNotMatch(acceptedMarkup,/Verified replacement/);
 for(const changed of [null,{...review,broker_updates_pending:false},{...review,schedule_a_broker_roster:{...roster,mode:'PRESERVE'}},{...review,schedule_a_broker_roster:{...roster,destination_ready:false}},{...review,schedule_a_broker_roster:{...roster,state:'NEEDS_REVIEW'}}])assert.equal(api.hasPendingBrokerUpdate(changed,0),false);
 assert.equal(api.hasPendingBrokerUpdate(review,1),false,'Unresolved broker rows belong in Decisions Needed.');
 assert.equal(api.hasPendingBrokerUpdate({...review,schedule_a_broker_roster:{...roster,state:'VERIFIED_EMPTY',replacement_count:0}},0),true);

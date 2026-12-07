@@ -551,6 +551,7 @@ class ScheduleABrokerMatch(BaseModel):
     reason: str = ""
     candidate_ftw_indexes: list[int] = Field(default_factory=list)
     current_row: ScheduleABrokerRow | None = None
+    reviewer_choice_status: str | None = None
 
 
 class BrokerPaymentReconciliation(BaseModel):
@@ -563,6 +564,10 @@ class BrokerPaymentReconciliation(BaseModel):
 class ScheduleABrokerRosterReview(BaseModel):
     state: Literal["VERIFIED", "VERIFIED_EMPTY", "NEEDS_REVIEW"] = "NEEDS_REVIEW"
     mode: Literal["REPLACE", "PRESERVE"] = "PRESERVE"
+    write_strategy: Literal['MERGE'] | None = None
+    acceptance_basis: Literal['EXTRACTION_POLICY', 'INDEPENDENT_VERIFICATION', 'REVIEWER_CONFIRMATION'] | None = None
+    decision_policy_version: str | None = None
+    merge_actions: list[dict] = Field(default_factory=list)
     source_sha256: str | None = None
     roster_sha256: str | None = None
     current_snapshot_sha256: str | None = None
@@ -621,6 +626,9 @@ class NormalizedExtractionResult(BaseModel):
 
 
 class ExtractedField(BaseModel):
+    selected_source: str | None = None
+    selected_source_field_id: str | None = None
+    processing_warnings: list[str] = Field(default_factory=list)
     id: str | None = None
     filing_id: str
     source_field_name: str
@@ -1071,6 +1079,10 @@ class FTWilliamsFailureNotificationResponse(BaseModel):
 
 
 class FTWilliamsComparisonField(BaseModel):
+    decision_policy_version: str | None = None
+    field_owner: Literal['ORDINARY', 'BROKERS'] = 'ORDINARY'
+    blocking_category: Literal['CONFLICT', 'TECHNICAL'] | None = None
+    selected_source: str | None = None
     field_id: str | None = None
     rule_key: str | None = None
     label: str
@@ -1164,6 +1176,8 @@ class FTWilliamsUpdateReceipt(BaseModel):
 
 
 class FTWilliamsReview(BaseModel):
+    decision_policy_version: str | None = None
+    update_progress: Literal['PENDING', 'PARTIAL', 'COMPLETE'] = 'PENDING'
     source_context_sha256: str | None = None
     id: str | None = None
     filing_id: str

@@ -215,6 +215,7 @@ def source_roster_review(rows, previous=None):
     """Derive source eligibility from current evidence, never saved row matches."""
     status = ScheduleABrokerRosterReview.model_validate(previous).model_copy(deep=True) if previous else ScheduleABrokerRosterReview()
     status.state, status.mode = "NEEDS_REVIEW", "PRESERVE"
+    status.write_strategy = None
     status.replacement_count = sum(broker_row_has_payment(row) for row in rows)
     status.roster_sha256 = _fingerprint(rows)
     status.evidence = list(status.evidence) + [e for row in rows for e in row.evidence if e not in status.evidence]
@@ -230,12 +231,21 @@ def source_roster_review(rows, previous=None):
     else:
         status.reasons = list(dict.fromkeys([*status.reasons,
             "A complete, independently corroborated Schedule A broker list and classified payments are required. Existing brokers will be preserved."]))
+    status.acceptance_basis = ('REVIEWER_CONFIRMATION' if status.reviewer_confirmation else
+                               'INDEPENDENT_VERIFICATION' if status.mode == 'REPLACE' else None)
     return status
 
 
 def bind_roster_review(rows, previous, records, identity, can_replace, source_context=None):
     """Bind the preview to the exact selected destination and its fresh roster."""
     status = source_roster_review(rows, previous)
+    if not status.reviewer_confirmation:
+        from app.services.automatic_update_policy import POLICY_VERSION
+        status.state, status.mode = 'NEEDS_REVIEW', 'PRESERVE'
+        status.write_strategy = 'MERGE'
+        status.acceptance_basis = 'EXTRACTION_POLICY'
+        status.decision_policy_version = POLICY_VERSION
+        status.reasons = []
     selected = next((r for r in records if str(r.get('ftw_seq_no') or '') == str(identity.get('ftw_seq_no') or '')), None)
     from app.services.schedule_a_broker_matching import current_schedule_a_broker_rows
     current = current_schedule_a_broker_rows(selected)

@@ -31,6 +31,7 @@ assert.equal(ready(null), true, "Field-only/Form 5500 flows propose no broker re
 assert.equal(ready({mode:"PRESERVE"}), false, "An empty but unverified new extraction still needs review.");
 assert.equal(ready(null, [{name:"Unverified broker"}]), false, "Legacy row matches cannot authorize a roster.");
 assert.equal(ready({mode:"REPLACE"}, [{name:"Verified broker"}]), true);
+assert.equal(ready({mode:"PRESERVE",write_strategy:"MERGE"}, [{name:"Accepted broker"}]), true);
 // Exercise the actual final-send opener, including a broker-only update.
 const sendCode = source.slice(source.indexOf('  function requestFtwSend()'), source.indexOf('  async function viewFtwAuditPdf()'));
 function selectedBrokersAtOpen(brokerRoster, filing = {}) {

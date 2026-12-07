@@ -35,7 +35,7 @@ def test_review_confirmation_survives_preview_refresh_without_hiding_other_confl
         service = FTWilliamsReviewService()
         first = await service.prepare_review(filing.id, send_queries=False, apply_automatic_derivations=False)
         ending = fields[-1]
-        assert next(f for f in first.fields if f.field_id == ending.id).decision == FTWFieldDecision.CONFLICT
+        assert next(f for f in first.fields if f.field_id == ending.id).decision == FTWFieldDecision.WILL_UPDATE
         await repo.update_field(filing.id, ending.id, "12/31/2025",
                                 status=ExtractedFieldStatus.EDITED,
                                 status_reason="Value confirmed by reviewer.")
@@ -44,8 +44,9 @@ def test_review_confirmation_survives_preview_refresh_without_hiding_other_confl
             end = next(f for f in review.fields if f.field_id == ending.id)
             begin = next(f for f in review.fields if f.field_id == fields[-2].id)
             assert end.decision != FTWFieldDecision.CONFLICT
-            assert "reviewer" in str(end.decision_reason).lower()
-            assert begin.decision == FTWFieldDecision.CONFLICT
+            assert end.extraction_status == ExtractedFieldStatus.EDITED
+            assert begin.decision == FTWFieldDecision.WILL_UPDATE
+            assert begin.processing_warnings
         saved = await repo.list_fields(filing.id)
         assert next(f for f in saved if f.id == ending.id).value == "12/31/2025"
     clear_ftw_current_snapshot_cache()

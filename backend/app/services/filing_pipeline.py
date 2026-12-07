@@ -559,15 +559,8 @@ def harmonize_schedule_a_reference_fields(fields: list[ExtractedField]) -> list[
 
         schedule_value = str(schedule_field.proposed_value or schedule_field.value or "").strip()
         if schedule_value and not _schedule_reference_values_match(schedule_key, schedule_value, worksheet_value):
-            reason = (
-                f"Schedule A identity value {schedule_value!r} conflicts with Plan Worksheet value "
-                f"{worksheet_value!r}. Confirm the correct client, plan year, EIN, and plan number in Review."
-            )
-            for field in (schedule_field, worksheet_field):
-                field.status = ExtractedFieldStatus.LOW_CONFIDENCE
-                field.confidence = min(field.confidence, 0.5)
-                field.status_reason = reason
-                field.updated_at = datetime.utcnow()
+            from app.services.automatic_update_policy import apply_schedule_a_source_priority
+            apply_schedule_a_source_priority(fields)
             continue
 
         if schedule_value:
