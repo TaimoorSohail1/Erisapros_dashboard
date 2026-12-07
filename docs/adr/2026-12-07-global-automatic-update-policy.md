@@ -1,6 +1,7 @@
 # Global automatic updates and Schedule A source priority
 
-Status: implementation in progress; production deployment and first-50 validation pending.
+Status: shared policy released; first-50 live validation in progress. See
+`docs/qa/global-automatic-updates-2026-12-08.md` for release and preservation evidence.
 
 ## Decision
 
