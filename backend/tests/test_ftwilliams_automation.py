@@ -66,6 +66,12 @@ class FakeAutomationReviewService:
         completed.update_verification_success = True
         completed.update_remaining_count = 0
         completed.update_confirmed_count = 1
+        selected = kwargs.get('selected_field_ids')
+        for field in completed.fields:
+            if selected is None or field.field_id in selected:
+                field.current_value = field.proposed_value
+                field.changed = field.update_included = False
+                field.decision = FTWFieldDecision.NO_CHANGE
         return completed
 
     async def select_schedule_a_match(self, filing_id: str, payload):
@@ -485,8 +491,8 @@ class FTWAutomationPolicyTests(unittest.TestCase):
 
         decision = FTWAutomationPolicy(settings).evaluate(filing, review, [extracted])
 
-        self.assertEqual(decision.status, FTWAutomationStatus.ACTION_NEEDED)
-        self.assertTrue(any("broker" in reason.lower() for reason in decision.reasons))
+        self.assertEqual(decision.status, FTWAutomationStatus.SAFE_TO_SEND)
+        self.assertTrue(decision.eligible)
 
     def test_resolved_auto_new_broker_is_a_schedule_a_change(self):
         filing, review, extracted, settings = self.safe_case()
@@ -537,7 +543,7 @@ class FTWAutomationPolicyTests(unittest.TestCase):
 
         decision = FTWAutomationPolicy(settings).evaluate(filing, review, [extracted])
 
-        self.assertEqual(decision.status, FTWAutomationStatus.SAFE_TO_SEND)
+        self.assertEqual(decision.status, FTWAutomationStatus.COMPLETED)
         self.assertTrue(decision.eligible)
 
     def test_broker_row_validation_error_stops_automatic_send(self):
@@ -559,8 +565,8 @@ class FTWAutomationPolicyTests(unittest.TestCase):
 
         decision = FTWAutomationPolicy(settings).evaluate(filing, review, [extracted])
 
-        self.assertEqual(decision.status, FTWAutomationStatus.ACTION_NEEDED)
-        self.assertTrue(any("broker row" in reason.lower() for reason in decision.reasons))
+        self.assertEqual(decision.status, FTWAutomationStatus.SAFE_TO_SEND)
+        self.assertTrue(decision.eligible)
 
     def test_locked_ftw_filing_stops_automatic_send(self):
         filing, review, extracted, settings = self.safe_case()

@@ -1,0 +1,151 @@
+"""Real prepare -> selected send -> vendor readback without a broker approval."""
+from copy import deepcopy
+import unittest
+import json
+from app.models import ExtractedField, ScheduleABrokerRow, FTWilliamsScheduleAMatchRequest, FTWilliamsSendUpdateRequest
+import test_new_schedule_broker_integration as integration
+import test_ftw_update_preservation_integration as scalar_integration
+
+
+class AutomaticBrokerSendTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        await integration.NewScheduleBrokerIntegrationTests.asyncSetUp(self)
+        self.row = ScheduleABrokerRow(name='MERCER LLC', commission_total='100', fee_total='5',
+                                     decision='REVIEW_REQUIRED')
+        await self.repo.update_filing(self.filing.id, {'schedule_a_broker_rows': [self.row]})
+        for key, value in [('schedule_a_part_i_1d_contract_policy_number', 'POLICY-02'),
+                           ('schedule_a_part_i_1b_insurance_carrier_ein', '98-7654321')]:
+            self.fields[key].value = self.fields[key].proposed_value = value
+        await self.repo.replace_fields(self.filing.id, list(self.fields.values()))
+        self.vendor.brokers['2'] = {'Broker': [
+            {'NameXX':'MERCER LLC', 'CommPdAmtXX':'90', 'FeesPdAmtXX':'5', 'CodeXX':'3',
+             'FeesPdTextXX':'COMMISSIONS AND FEES', 'NewVendorFieldXX':'preserve'},
+            {'NameXX':'PRESERVE LLC', 'CommPdAmtXX':'10', 'FeesPdAmtXX':'0', 'CodeXX':'3', 'FeesPdTextXX':'COMMISSIONS'}]}
+        self.vendor.schedules['2'].update(InsBrokerCommTotAmt='100', InsBrokerFeesTotAmt='5')
+        await self.service.prepare_review(self.filing.id, send_queries=True)
+        self.review = await self.service.select_schedule_a_match(self.filing.id,
+            FTWilliamsScheduleAMatchRequest(ftw_seq_no='2'))
+
+    async def asyncTearDown(self):
+        await integration.NewScheduleBrokerIntegrationTests.asyncTearDown(self)
+
+    async def test_send_without_broker_approval_preserves_roster_and_has_verified_receipt(self):
+        before_parent = deepcopy(self.vendor.parent)
+        before_sibling = deepcopy(self.vendor.schedules['1'])
+        self.assertEqual(self.review.schedule_a_broker_roster.write_strategy, 'MERGE')
+        self.assertTrue(self.review.broker_updates_pending)
+        result = await self.service.send_approved_update(self.filing.id,
+            FTWilliamsSendUpdateRequest(selected_field_ids=[], include_broker_updates=True))
+        self.assertTrue(result.update_verification_success, result.error_message)
+        saved = {r['NameXX']: r for r in self.vendor.brokers['2']['Broker']}
+        self.assertEqual(saved['MERCER LLC']['CommPdAmtXX'], '100')
+        self.assertEqual(saved['MERCER LLC']['NewVendorFieldXX'], 'preserve')
+        self.assertEqual(saved['PRESERVE LLC']['CommPdAmtXX'], '10')
+        self.assertEqual(self.vendor.schedules['2']['InsBrokerCommTotAmt'], '110')
+        self.assertEqual(self.vendor.parent, before_parent)
+        self.assertEqual(self.vendor.schedules['1'], before_sibling)
+        self.assertIsNotNone(result.update_receipt)
+        refreshed = await self.service.prepare_review(self.filing.id, send_queries=True)
+        self.assertFalse(refreshed.broker_updates_pending)
+        self.assertTrue(refreshed.broker_update_verified)
+        count = len(self.vendor.sent)
+        await self.service.send_approved_update(self.filing.id,
+            FTWilliamsSendUpdateRequest(selected_field_ids=[], include_broker_updates=True))
+        self.assertEqual(len(self.vendor.sent), count)
+
+    async def test_legacy_flat_source_has_one_structured_send_and_verified_receipt(self):
+        await self.repo.update_filing(self.filing.id, {'schedule_a_broker_rows': [], 'schedule_a_broker_roster': None})
+        await self.repo.add_fields([ExtractedField(filing_id=self.filing.id, source_field_name=suffix,
+            normalized_field_name=suffix, mapped_rule_key='schedule_a_part_i_' + suffix,
+            form_type='SCHEDULE_A', source_document_type='SCHEDULE_A', value=value, proposed_value=value)
+            for suffix,value in [('3a_name_of_agent_broker_person','MERCER LLC'),
+                                 ('3b_amount_of_commissions','100'),('3c_amount_of_fees','5')]])
+        result = await self.service.send_approved_update(self.filing.id,
+            FTWilliamsSendUpdateRequest(selected_field_ids=[], include_broker_updates=True))
+        self.assertTrue(result.update_verification_success, result.error_message)
+        self.assertIsNotNone(result.update_receipt)
+        refreshed = await self.service.prepare_review(self.filing.id, send_queries=True)
+        self.assertTrue(refreshed.broker_update_verified)
+        self.assertFalse(refreshed.broker_updates_pending)
+
+    async def test_wire_name_length_normalization_does_not_add_duplicate_brokers_on_repeat(self):
+        row = ScheduleABrokerRow(name='A VERY LONG BROKER RECIPIENT LEGAL BUSINESS NAME LLC',
+                                 commission_total='100', fee_total='0')
+        await self.repo.update_filing(self.filing.id, {'schedule_a_broker_rows': [row]})
+        result = await self.service.send_approved_update(self.filing.id,
+            FTWilliamsSendUpdateRequest(selected_field_ids=[], include_broker_updates=True))
+        self.assertTrue(result.update_verification_success, result.error_message)
+        self.assertEqual(len(self.vendor.brokers['2']['Broker']), 3)
+        refreshed = await self.service.prepare_review(self.filing.id, send_queries=True)
+        self.assertFalse(refreshed.broker_updates_pending)
+
+    async def test_automation_sends_independent_fields_and_brokers_and_keeps_real_conflict_open(self):
+        from app.config import get_settings
+        from app.models import FTWilliamsQueryResponse, FTWilliamsStatusItem
+        from app.services.ftwilliams_automation import FTWAutomationService
+        query = self.vendor.run_query
+        edit_checks = []
+        async def checked_query(payload):
+            if payload.operation.startswith('edit_checks_'):
+                edit_checks.append(payload.operation)
+                return FTWilliamsQueryResponse(operation=payload.operation, configured=True, sent=True, success=True,
+                    request_xml='<masked-request />', http_status=200,
+                    statuses=[FTWilliamsStatusItem(type='EditCheck', error_code='0')], raw_response='<Status><ErrorCode>0</ErrorCode></Status>')
+            return await query(payload)
+        self.vendor.run_query = checked_query
+        self.vendor.schedules['2']['InsPrsnCoveredEoyCnt'] = ''
+        self.vendor.schedules['2']['WlfrTotChargesPaidAmt'] = '900'
+        review = await self.service.prepare_review(self.filing.id, send_queries=True)
+        review.ftw_browser_customer_id = review.ftw_customer_id
+        review.ftw_browser_plan_id = review.ftw_plan_id
+        review.browser_mapping_confirmed = True
+        await self.repo.upsert_ftwilliams_review(review)
+        settings = get_settings().model_copy(update={
+            'ftw_automation_enabled': True, 'ftw_automation_auto_send_enabled': True,
+            'ftw_local_agent_enabled': False, 'ftwlink_schedule_a_single_record_only': False,
+            'ftw_automation_allowed_targets_json': json.dumps([{'ftw_customer_id': review.ftw_customer_id,
+                'ftw_plan_id': review.ftw_plan_id, 'year': review.year}])})
+        result = await FTWAutomationService(repo=self.repo, review_service=self.service, settings=settings).run(
+            self.filing.id, review=review)
+        self.assertEqual(result.status, 'ACTION_NEEDED', result.reasons)
+        self.assertEqual(self.vendor.schedules['2']['InsPrsnCoveredEoyCnt'], '12')
+        self.assertEqual(self.vendor.schedules['2']['WlfrTotChargesPaidAmt'], '900')
+        brokers = {r['NameXX']: r for r in self.vendor.brokers['2']['Broker']}
+        self.assertEqual(brokers['MERCER LLC']['CommPdAmtXX'], '100')
+        saved = await self.repo.get_ftwilliams_review(self.filing.id)
+        self.assertEqual(saved.update_progress, 'PARTIAL')
+        self.assertTrue(saved.update_verification_success)
+        self.assertIn('edit_checks_5500', edit_checks)
+
+
+class IndependentFormSendTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        await scalar_integration.UpdatePreservationIntegrationTests.asyncSetUp(self)
+
+    async def asyncTearDown(self):
+        await scalar_integration.UpdatePreservationIntegrationTests.asyncTearDown(self)
+
+    async def test_form_update_does_not_write_schedule_with_unresolved_destination(self):
+        from app.services.automatic_update_policy import automatic_selection
+        from app.models import FTWFieldDecision
+        # A real unmatched source contract; no manual destination override.
+        source = self.fields['schedule_a_part_i_1d_contract_policy_number']
+        source.value = source.proposed_value = 'UNMATCHED-POLICY'
+        await self.repo.replace_fields(self.filing.id, list(self.fields.values()))
+        self.vendor.parent['TotActivePartcpCnt'] = ''
+        before_schedules = deepcopy(self.vendor.schedules)
+        review = await self.service.prepare_review(self.filing.id, send_queries=True)
+        self.assertIsNone(review.schedule_a_match)
+        selected, brokers = automatic_selection(review)
+        field_id = self.fields['form_5500_part_ii_14_active_participants_at_end'].id
+        self.assertIn(field_id, selected)
+        self.assertFalse(brokers)
+        result = await self.service.send_approved_update(self.filing.id,
+            FTWilliamsSendUpdateRequest(selected_field_ids=selected, include_broker_updates=brokers))
+        self.assertTrue(result.update_verification_success, result.error_message)
+        self.assertEqual(self.vendor.parent['TotActivePartcpCnt'], '101')
+        self.assertEqual(self.vendor.schedules, before_schedules)
+        self.assertFalse(any('DOLScheduleAData' in xml for _, xml in self.vendor.sent))
+        self.assertEqual(result.update_progress, 'PARTIAL')
+        self.assertTrue(any(f.decision == FTWFieldDecision.WILL_UPDATE and f.form_type == 'SCHEDULE_A'
+                            for f in result.fields))

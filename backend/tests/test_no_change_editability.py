@@ -45,11 +45,22 @@ def test_actual_broker_update_still_requires_editability():
     assert any('editable' in reason for reason in decision.reasons)
 
 
-@pytest.mark.parametrize('editable,expected', [(True,FTWAutomationStatus.SAFE_TO_SEND),(None,FTWAutomationStatus.ACTION_NEEDED)])
-def test_verified_empty_roster_replacing_existing_brokers_is_a_write(editable,expected):
+@pytest.mark.parametrize('editable', [True, None])
+def test_source_empty_roster_preserves_current_brokers_without_a_write(editable):
     from app.models import ScheduleABrokerRosterReview
     filing,review,field,settings=unchanged_case(editable)
     review.schedule_a_broker_roster=ScheduleABrokerRosterReview(state='VERIFIED_EMPTY',mode='REPLACE',existing_count=1,replacement_count=0)
+    review.update_xml_schedule_a='<DOLScheduleAData />'
+    assert FTWAutomationPolicy(settings).evaluate(filing,review,[field]).status == FTWAutomationStatus.COMPLETED
+
+
+@pytest.mark.parametrize('editable,expected', [(True,FTWAutomationStatus.SAFE_TO_SEND),(None,FTWAutomationStatus.ACTION_NEEDED)])
+def test_reviewer_confirmed_empty_replacement_still_requires_write_permission(editable,expected):
+    from app.models import ScheduleABrokerRosterReview
+    filing,review,field,settings=unchanged_case(editable)
+    review.schedule_a_broker_roster=ScheduleABrokerRosterReview(state='VERIFIED_EMPTY',mode='REPLACE',
+        existing_count=1,replacement_count=0,reviewer_confirmation={'empty_list_confirmed':True})
+    review.broker_updates_pending=True
     review.update_xml_schedule_a='<DOLScheduleAData />'
     assert FTWAutomationPolicy(settings).evaluate(filing,review,[field]).status==expected
 

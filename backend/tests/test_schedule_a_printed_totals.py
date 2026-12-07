@@ -247,8 +247,11 @@ async def test_refresh_legacy_totals_only_when_source_and_current_values_agree(v
         refreshed = await refresh_verified_totals(repo, filing, fields, current)
     comparison = FTWilliamsReviewService()._comparison_fields(refreshed, {}, current)
     rows = {row.ftw_tag: row for row in comparison}
-    assert rows["WlfrTotChargesPaidAmt"].update_included == (variant in {"verified", "missing_evidence", "existing_value", "broken_total", "different_file"})
-    assert rows["InsPrsnCoveredEoyCnt"].update_included == (variant in {"verified", "missing_evidence"})
+    if variant == 'different_file':
+        assert all(f.page is None and f.source_text is None for f in refreshed), 'Policy acceptance must not manufacture source proof for another file'
+    assert rows["WlfrTotChargesPaidAmt"].update_included
+    assert rows["InsPrsnCoveredEoyCnt"].update_included
+    assert rows["InsPrsnCoveredEoyCnt"].decision == ('CONFLICT' if variant == 'existing_value' else 'WILL_UPDATE')
 
 
 @pytest.mark.asyncio
@@ -295,6 +298,6 @@ async def test_existing_alias_conflict_is_cleared_only_with_a_bound_trace_and_fr
             patch("app.services.extractor.extract_fields_from_document_text", return_value=fresh):
         refreshed = await refresh_verified_totals(repo, filing, fields, current)
     rows = {row.ftw_tag: row for row in FTWilliamsReviewService()._comparison_fields(refreshed, {}, current)}
-    assert rows["InsPrsnCoveredEoyCnt"].decision == ("WILL_UPDATE" if variant == "verified" else "BLOCKED")
+    assert rows["InsPrsnCoveredEoyCnt"].decision == ("CONFLICT" if variant == "different_ftw_count" else "WILL_UPDATE")
     # Retaining the same current date does not approve an unbound source trace.
     assert rows["InsPolicyToDate"].decision == "NO_CHANGE"

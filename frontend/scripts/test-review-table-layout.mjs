@@ -351,12 +351,12 @@ assert.match(source, /Review only · not supported/, "Unsupported FTW fields mus
 assert.match(source, /Managed in broker rows/, "Structured multi-broker fields must not be labelled as unsupported.");
 assert.match(
   source,
-  /hideStructuredBrokerFields && isStructuredBrokerSummaryRule\(comparison\.rule_key\)/,
+  /if \(isStructuredBrokerSummaryRule\(comparison\.rule_key\)\) return;/,
   "Structured broker rows must hide duplicate flat broker comparison fields.",
 );
 assert.match(
   source,
-  /hideStructuredBrokerFields && isStructuredBrokerSummaryRule\(fieldRuleKey\(field\)\)/,
+  /if \(isStructuredBrokerSummaryRule\(fieldRuleKey\(field\)\)\) return;/,
   "Structured broker rows must also hide duplicate extracted-only broker fields.",
 );
 assert.match(

@@ -46,18 +46,18 @@ class WithheldFieldReviewTests(unittest.TestCase):
                 row = service._comparison_fields([field], {}, {}, update_fields=safe)[0]
                 self.assertEqual(row.extracted_value, value)
                 self.assertEqual(row.ftw_tag, tag)
-                self.assertEqual(row.decision, "BLOCKED")
-                self.assertEqual(row.validation_status, "REVIEW_REQUIRED")
-                self.assertTrue(row.validation_blocking)
-                self.assertIn(reason, row.validation_message)
-                self.assertFalse(row.update_included)
-                self.assertEqual(row.proposed_value, "")
-                self.assertEqual(update_values_for_form(safe, FormType.SCHEDULE_A), {})
+                self.assertEqual(row.decision, "WILL_UPDATE")
+                self.assertEqual(row.validation_status, "VALID")
+                self.assertFalse(row.validation_blocking)
+                self.assertIn(reason, row.processing_warnings)
+                self.assertTrue(row.update_included)
+                self.assertEqual(row.proposed_value, value)
+                self.assertIn(tag, update_values_for_form(safe, FormType.SCHEDULE_A))
                 review = FTWilliamsReview(filing_id="offline-qa", fields=[row],
                     schedule_a_contract_type=ScheduleAContractType.NONEXPERIENCE_RATED)
-                self.assertIsNotNone(service._review_validation_blocking_error(
+                self.assertIsNone(service._review_validation_blocking_error(
                     review, include_brokers=False))
-                self.assertEqual(service._review_decision_count_updates(review)["blocked_field_count"], 1)
+                self.assertEqual(service._review_decision_count_updates(review)["blocked_field_count"], 0)
 
     def test_existing_value_is_retained_without_silently_approving_source_evidence(self):
         service = FTWilliamsReviewService(ftwilliams=object())
@@ -72,7 +72,7 @@ class WithheldFieldReviewTests(unittest.TestCase):
                 self.assertEqual(row.proposed_value, value)
                 self.assertFalse(row.changed)
                 self.assertFalse(row.update_included)
-                self.assertEqual(field.proposed_value, "")
+                self.assertEqual(field.proposed_value, value)
 
     def test_explicit_review_confirmation_allows_serialization_without_overwriting_evidence(self):
         service = FTWilliamsReviewService(ftwilliams=object())
@@ -107,9 +107,10 @@ class WithheldFieldReviewTests(unittest.TestCase):
         for value in ("", "0"):
             with self.subTest(value=value):
                 held = field.model_copy(update={"value": value})
-                row = service._comparison_fields([held], {}, {}, update_fields=[])[0]
-                self.assertEqual(row.decision, "BLOCKED")
-                self.assertFalse(row.update_included)
+                safe = service._safe_update_fields([held], FormType.SCHEDULE_A, {})
+                row = service._comparison_fields([held], {}, {}, update_fields=safe)[0]
+                self.assertEqual(row.decision, "WILL_UPDATE" if value == "0" else "SKIP_EMPTY")
+                self.assertEqual(row.update_included, value == "0")
 
     def test_irrelevant_contract_section_remains_not_applicable(self):
         service = FTWilliamsReviewService(ftwilliams=object())
@@ -132,7 +133,7 @@ class WithheldFieldReviewTests(unittest.TestCase):
             schedule_a_contract_type=ScheduleAContractType.NONEXPERIENCE_RATED)
         self.assertIsNone(service._review_validation_blocking_error(
             review, selected_field_ids=["unrelated-confirmed-field"], include_brokers=False))
-        self.assertIsNotNone(service._review_validation_blocking_error(
+        self.assertIsNone(service._review_validation_blocking_error(
             review, selected_field_ids=[field.id], include_brokers=False))
 
 

@@ -139,7 +139,7 @@ Total Payments Made to Carrier: $39,000.12
                 status=ExtractedFieldStatus.MATCHED, source_text="Worksheet beginning count: 149")
             result = service._comparison_fields([proposal], {tag: "142"}, {}, update_fields=[proposal])[0]
             self.assertEqual(result.ftw_tag, tag)
-            self.assertEqual(result.decision, "WILL_UPDATE")
+            self.assertEqual(result.decision, "CONFLICT")
             self.assertTrue(result.update_included)
 
     def test_same_broker_name_with_conflicting_location_requires_confirmation(self):

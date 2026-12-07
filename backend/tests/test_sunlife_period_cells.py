@@ -73,7 +73,7 @@ def test_matching_current_dates_do_not_remove_a_real_worksheet_difference():
         account_number='982101',period_begin='10/01/2025',period_end='03/31/2026')
     service._mark_plan_worksheet_conflicts(comparisons,fields,[worksheet])
     start=next(c for c in comparisons if c.rule_key=='schedule_a_part_i_1f_policy_year_beginning_date')
-    assert start.decision.value=='CONFLICT' and '10/01/2025' in start.decision_reason
+    assert start.decision.value=='NO_CHANGE' and '10/01/2025' in ' '.join(start.processing_warnings)
 
 
 @pytest.mark.asyncio

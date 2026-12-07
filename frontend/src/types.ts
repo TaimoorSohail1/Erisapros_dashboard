@@ -149,6 +149,9 @@ export interface ScheduleABrokerRosterReview {
   payment_reconciliation?: { required: boolean; source: 'PRINTED_SOURCE' | 'EXTRACTED_SOURCE' | 'UNAVAILABLE' | 'CONFLICTING_SOURCE'; expected_commission?: string | null; expected_fees?: string | null } | null;
   state: "VERIFIED" | "VERIFIED_EMPTY" | "NEEDS_REVIEW";
   mode: "REPLACE" | "PRESERVE";
+  write_strategy?: "MERGE" | null;
+  acceptance_basis?: "EXTRACTION_POLICY" | "INDEPENDENT_VERIFICATION" | "REVIEWER_CONFIRMATION" | null;
+  merge_actions?: Array<{extracted_index: number; ftw_index?: number | null; action: string; reason?: string}>;
   source_sha256?: string | null;
   roster_sha256?: string | null;
   current_snapshot_sha256?: string | null;
@@ -342,6 +345,10 @@ export interface ExtractedField {
 }
 
 export interface FTWilliamsComparisonField {
+  decision_policy_version?: string | null;
+  field_owner?: "ORDINARY" | "BROKERS";
+  blocking_category?: "CONFLICT" | "TECHNICAL" | null;
+  selected_source?: string | null;
   processing_warnings?: string[];
   field_id?: string | null;
   rule_key?: string | null;
@@ -473,6 +480,8 @@ export interface FTWilliamsUpdateReceipt {
 }
 
 export interface FTWilliamsReview {
+  decision_policy_version?: string | null;
+  update_progress?: "PENDING" | "PARTIAL" | "COMPLETE";
   broker_updates_pending?: boolean;
   broker_update_verified?: boolean;
   id?: string | null;
@@ -742,6 +751,7 @@ export interface FilingDetail extends Filing {
 }
 
 export interface FieldRule {
+  field_owner?: "ORDINARY" | "BROKERS";
   id?: string | null;
   key: string;
   label: string;

@@ -14,7 +14,7 @@ from app.api.filings import update_field
 from app.config import get_settings
 from app.models import (
     DocumentType, ExtractedField, ExtractedFieldStatus, FieldEditRequest, FieldPriority, Filing, FormType,
-    FTWFieldDecision, FTWilliamsQueryResponse, FTWilliamsReviewStatus, FTWilliamsStatusItem,
+    FTWFieldDecision, FTWilliamsQueryResponse, FTWilliamsReviewStatus, FTWilliamsStatusItem, FTWilliamsSendUpdateRequest,
 )
 from app.services.ftwilliams import FTWilliamsService
 from app.services.ftwilliams_review import FTWilliamsReviewService, clear_ftw_current_snapshot_cache
@@ -202,10 +202,10 @@ class UpdatePreservationIntegrationTests(unittest.IsolatedAsyncioTestCase):
         review = await self.service.prepare_review(self.filing.id, send_queries=True)
         held_rows = [row for row in review.fields if row.rule_key in held_keys]
         self.assertEqual(len(held_rows), 2)
-        self.assertTrue(all(row.decision == FTWFieldDecision.BLOCKED for row in held_rows))
-        self.assertTrue(all(not row.update_included for row in held_rows))
-        with self.assertRaisesRegex(ValueError, 'Confirm the source interpretation'):
-            await self.service.approve_and_update(self.filing.id, send_to_ftw=True)
+        self.assertTrue(all(row.decision == FTWFieldDecision.CONFLICT for row in held_rows))
+        self.assertTrue(all(not row.validation_blocking and row.processing_warnings for row in held_rows))
+        with self.assertRaisesRegex(ValueError, 'now conflict'):
+            await self.service.send_approved_update(self.filing.id, FTWilliamsSendUpdateRequest(selected_field_ids=[r.field_id for r in held_rows]))
         self.assertEqual(self.vendor.sent, [])
         # Only explicit reviewer commands authorize the known synthetic values.
         for key in held_keys:

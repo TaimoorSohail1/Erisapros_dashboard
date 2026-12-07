@@ -15,7 +15,8 @@ def test_printed_long_naic_counts_as_one_decision_and_never_becomes_an_update():
     comparisons = service._comparison_fields([field], {}, {}, update_fields=safe)
     assert comparisons[0].decision == "BLOCKED" and not comparisons[0].update_included
     totals = service._review_decision_count_updates(FTWilliamsReview(filing_id="child", fields=comparisons))
-    assert totals["decision_required_count"] == 1
+    assert totals["decision_required_count"] == 0
     assert totals["blocked_field_count"] == 1
     assert totals["will_update_count"] == 0
-    assert field.value == "000-69019" and not field.proposed_value
+    assert field.value == "000-69019"
+    assert comparisons[0].blocking_category == 'TECHNICAL'

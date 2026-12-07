@@ -30,15 +30,17 @@ def test_new_mapping_keeps_evidence_warning_without_withholding_value():
     field=next(f for f in fields if f.value=='275')
     assert field.proposed_value=='275'
 
-def test_true_candidate_conflict_remains_blocked():
+def test_selected_candidate_with_alternatives_is_accepted_with_warning():
     field=source();field.status_reason='Extraction requires review; automatic proposal withheld. Multiple source candidates disagree for this field.'
     result=FTWilliamsReviewService()._comparison_fields([field],{}, {})[0]
-    assert result.decision==FTWFieldDecision.BLOCKED
+    assert result.decision==FTWFieldDecision.WILL_UPDATE
+    assert result.processing_warnings
 
-def test_unknown_legacy_hold_is_not_silently_cleared():
+def test_legacy_source_warning_is_retained_without_approval_gate():
     field=source();field.status_reason='Unclassified source interpretation issue'
     result=FTWilliamsReviewService()._comparison_fields([field],{}, {})[0]
-    assert result.validation_blocking
+    assert not result.validation_blocking
+    assert 'Unclassified source interpretation issue' in result.processing_warnings
 
 
 @pytest.mark.parametrize('key,value', [
@@ -70,7 +72,7 @@ def test_generic_legacy_name_hold_does_not_restore_a_payment_column_header():
     service = FTWilliamsReviewService()
     safe = service._safe_update_fields([field], FormType.SCHEDULE_A, {})
     result = service._comparison_fields([field], {}, {}, safe)[0]
-    assert result.validation_blocking
+    assert not result.validation_blocking and result.field_owner == 'BROKERS'
     assert not safe
     assert any('column header' in reason for reason in scalar_issues(field)[0])
 
@@ -81,8 +83,9 @@ def test_generic_legacy_flag_preserves_explicit_candidate_validation():
     field.validation_results = [ExtractionValidationResult(
         validator='candidate_conflict', status='ERROR', reason='Multiple source candidates disagree for this field.')]
     result = FTWilliamsReviewService()._comparison_fields([field], {}, {})[0]
-    assert result.validation_blocking
-    assert not field.proposed_value
+    assert not result.validation_blocking
+    assert field.proposed_value == field.value
+    assert 'Multiple source candidates disagree for this field.' in result.processing_warnings
 
 
 def test_generic_legacy_flag_does_not_bypass_target_format_validation():

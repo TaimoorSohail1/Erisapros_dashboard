@@ -154,7 +154,7 @@ def test_missing_name_quote_does_not_waive_missing_identifiers_or_real_source_di
     elif problem=='real_quote':source[0].source_text='Name of Insurance Company: OTHER INSURER'
     else:source[0].source_text='Guardian Schedule A/5500 parser'
     row=compare({'InsCarrierName':'GUARDIAN'},source)
-    assert row.decision in {FTWFieldDecision.CONFLICT,FTWFieldDecision.BLOCKED}
+    assert row.decision == (FTWFieldDecision.NO_CHANGE if problem == 'candidate_error' else FTWFieldDecision.CONFLICT)
 
 
 @pytest.mark.parametrize('reason',['Manually confirmed carrier value','Client-approved carrier name'])

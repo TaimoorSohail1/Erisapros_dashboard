@@ -18,6 +18,7 @@ assert.match(source, /const \[auditPdfBusy, setAuditPdfBusy\] = useState\(false\
 assert.match(source, /async function viewFtwAuditPdf[\s\S]*?setAuditPdfBusy\(true\)[\s\S]*?await openFTWilliamsAuditPDF\(id\)[\s\S]*?finally[\s\S]*?setAuditPdfBusy\(false\)/, "The verified PDF loader must cover the complete request lifecycle.");
 assert.match(source, /disabled=\{auditPdfBusy\}[\s\S]*?InlineLoader label="Preparing verified PDF"/, "The verified PDF button must disable itself and show progress while opening evidence.");
 assert.match(source, /<th>Sent<\/th>[\s\S]*?<th>FT Williams returned<\/th>[\s\S]*?<th>Status<\/th>/, "The receipt must show sent and returned field values with status.");
+assert.match(source, /result\.returned_value == null \? "Not returned" : result\.returned_value \|\| "Blank"/, "Missing observation data must remain distinct from an explicitly returned blank.");
 assert.match(source, /isVerifiedFTWilliamsUpdate\(review\)/, "The receipt must remain gated by verified read-back success.");
 assert.match(source, /verifiedUpdateComplete \? \([\s\S]*?FT Williams verified[\s\S]*?verifiedNoChangeComplete \? \([\s\S]*?No changes needed[\s\S]*?: \([\s\S]*?Send to FT Williams/, "A completed update or verified no-change result must replace the send action with its accurate outcome.");
 assert.match(source, /key: "REVIEW"[\s\S]*?state: updateSent \? "done"/, "A verified update must show the review workflow step as complete.");

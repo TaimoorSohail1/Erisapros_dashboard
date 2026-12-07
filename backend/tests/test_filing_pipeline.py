@@ -219,9 +219,11 @@ class FilingPipelineTests(unittest.TestCase):
         fields = harmonize_schedule_a_reference_fields([schedule_field, worksheet_field])
 
         self.assertEqual(schedule_field.proposed_value, "12-3456789")
-        self.assertEqual(schedule_field.status, ExtractedFieldStatus.LOW_CONFIDENCE)
-        self.assertEqual(worksheet_field.status, ExtractedFieldStatus.LOW_CONFIDENCE)
-        self.assertIn("conflicts", schedule_field.status_reason.lower())
+        self.assertEqual(schedule_field.status, ExtractedFieldStatus.MATCHED)
+        self.assertEqual(worksheet_field.status, ExtractedFieldStatus.MATCHED)
+        self.assertEqual(worksheet_field.value, "98-7654321")
+        self.assertEqual(worksheet_field.proposed_value, "12-3456789")
+        self.assertTrue(worksheet_field.processing_warnings)
         self.assertEqual(schedule_field.page, 2)
         self.assertEqual(fields, [schedule_field, worksheet_field])
 

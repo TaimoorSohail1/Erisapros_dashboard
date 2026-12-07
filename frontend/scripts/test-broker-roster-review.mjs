@@ -47,6 +47,17 @@ const choose=async value=>{const e=document.querySelector(`input[type="radio"][v
 const row={name:'Source broker',address_line_1:'10 Main St',city:'Boston',state:'MA',zip_code:'02110',organization_code:'0',commission_total:'100',fee_total:'-100'};
 const sourceProps={rows:[row],roster:{...roster,other_disclosures:[]}};
 
+await render({...sourceProps,rows:[{...row,city:'',state:'',zip_code:'',decision:'REVIEW_REQUIRED',
+  validation_results:[{validator:'source_evidence',status:'ERROR',reason:'Independent source read unavailable'}]}],
+  roster:{...sourceProps.roster,write_strategy:'MERGE',acceptance_basis:'EXTRACTION_POLICY',
+    merge_actions:[{extracted_index:0,action:'SKIPPED',reason:'Recipient is ambiguous; existing entry preserved.'}],
+    payment_reconciliation:{required:true,expected_commission:'999',expected_fees:'500'}}});
+assert.match(document.querySelector('#broker-source-status').textContent,/process automatically/);
+assert.equal(buttons().some(button=>button.textContent==='Approve'),false);
+assert.doesNotMatch(document.body.textContent,/Reconcile commission and fee totals|Ready for approval/);
+assert.match(document.body.textContent,/Skipped broker row 1: Recipient is ambiguous/);
+assert.equal(saves.length,0,'Rendering automatic acceptance must not create a reviewer approval.');
+
 await render(sourceProps);
 assert.match(document.querySelector('#broker-source-status').textContent,/Paused: Source coverage needs confirmation/);
 assert.doesNotMatch(document.querySelector('#broker-source-status').textContent,/Ready for approval/);

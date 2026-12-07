@@ -141,6 +141,7 @@ export function BrokerRosterPanel({ busy, currentRows, roster, rows, onSaveRevie
   const identityInFlight = useRef(false);
   const identityHeading = useRef<HTMLHeadingElement>(null);
   const view = draft ?? makeDraft(rows, roster);
+  const automatic = roster?.write_strategy === 'MERGE' && !draft?.dirty;
   const stale = Boolean(draft && draft.context !== roster?.review_context_sha256);
   const destinationProblem = view.roster?.destination_ready === false ? view.roster.destination_reason || 'Select and refresh the correct Schedule A before approving brokers.' : null;
   const reconciliationIndex = view.items.findIndex(item => blockingSourceIssues(item, view).some(needsReconciliation));
@@ -150,8 +151,8 @@ export function BrokerRosterPanel({ busy, currentRows, roster, rows, onSaveRevie
   const rowProblemIndex = view.items.findIndex(item => itemProblem(item) || blockingSourceIssues(item, view)
     .some(issue => !needsReconciliation(issue) || !canSubmitReconciliation));
   const problem = stale ? 'Source or FTWilliam data changed. Cancel edits and reopen Edit to refresh.' :
-    destinationProblem ?? sourceProblem(view) ?? view.items.map(item => itemProblem(item)).find(Boolean) ?? (!view.items.some(item => item.included) && !view.emptyEvidence.trim() ? 'Confirm the complete source broker list before replacing current brokers.' : null);
-  const approved = !problem && !draft?.dirty && (roster?.mode === 'REPLACE' || Boolean(approvedContext && approvedContext === roster?.review_context_sha256));
+    destinationProblem ?? (automatic ? null : sourceProblem(view) ?? view.items.map(item => itemProblem(item)).find(Boolean) ?? (!view.items.some(item => item.included) && !view.emptyEvidence.trim() ? 'Confirm the complete source broker list before replacing current brokers.' : null));
+  const approved = !problem && !draft?.dirty && (automatic || roster?.mode === 'REPLACE' || Boolean(approvedContext && approvedContext === roster?.review_context_sha256));
   const statusProblem = problem ?? (!approved && !draft?.dirty && roster?.mode === 'PRESERVE' ? roster.reasons?.[0] : null);
   const disabled = busy || pending;
   useEffect(() => { if (editing) { heading.current?.focus(); heading.current?.scrollIntoView({ block: 'nearest' }); } }, [Boolean(editing)]);
@@ -295,7 +296,7 @@ export function BrokerRosterPanel({ busy, currentRows, roster, rows, onSaveRevie
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'Approval was not saved. Your edits are retained.'); }
     finally { approvalInFlight.current = false; setPending(false); }
   }
-  const approveButton = approved ? <span role="status">Ready for automatic sending</span> : <button type="button" className="button primary" aria-describedby="broker-approval-scope broker-source-status"
+  const approveButton = automatic ? <span role="status">{destinationProblem ? 'Waiting for Schedule A destination' : 'Automatic processing enabled'}</span> : approved ? <span role="status">Ready for automatic sending</span> : <button type="button" className="button primary" aria-describedby="broker-approval-scope broker-source-status"
     disabled={disabled || approved || stale || Boolean(destinationProblem && !onReviewDestination) || Boolean(editing) || Boolean(identityEditing)} onClick={approve}>{pending ? 'Please wait…' : approved ? 'Approved' : 'Approve'}</button>;
   const editItem = editing?.item;
   const editedItems = [...view.items];
@@ -306,8 +307,9 @@ export function BrokerRosterPanel({ busy, currentRows, roster, rows, onSaveRevie
   const identityGroup = view.roster?.identity_groups?.find(g => g.id === identityEditing?.groupId);
   return <section className="schedule-a-broker-panel card" id="schedule-a-broker-rows">
     <div className="schedule-a-broker-panel-head"><h3>Schedule A brokers</h3><span>{view.items.length} item{view.items.length === 1 ? '' : 's'}</span></div>
-    <p id="broker-source-status" role="status" className="broker-short-status">{approved ? 'Broker list approved. Normal automatic-update controls apply.' : statusProblem ? `Paused: ${statusProblem}` : 'Ready for approval.'}</p>
-    {allocation ? <section className="broker-payment-summary" aria-label="Payment reconciliation">
+    <p id="broker-source-status" role="status" className="broker-short-status">{automatic && !statusProblem ? 'Usable extracted brokers process automatically. Existing brokers absent from extraction are preserved.' : approved ? 'Broker list approved. Normal automatic-update controls apply.' : statusProblem ? `Paused: ${statusProblem}` : 'Ready for approval.'}</p>
+    {automatic ? (roster?.merge_actions ?? []).filter(action => action.action === 'SKIPPED').map(action => <p role="status" key={action.extracted_index}>Skipped broker row {action.extracted_index + 1}: {action.reason}</p>) : null}
+    {allocation && !automatic ? <section className="broker-payment-summary" aria-label="Payment reconciliation">
       <h4>Reconcile commission and fee totals</h4>
       <p>Keep each payment with its source-supported recipient. Do not assign an unnamed fee to another broker.</p>
       {view.items.some(item => item.included && item.disclosure?.payment_category === 'ADDITIONAL_COMPENSATION') ? <p>These totals include your classification of separately disclosed additional compensation.</p> : null}
@@ -320,7 +322,7 @@ export function BrokerRosterPanel({ busy, currentRows, roster, rows, onSaveRevie
     {destinationProblem && onReviewDestination ? <button type="button" className="button secondary" disabled={disabled} onClick={onReviewDestination}>Review Schedule A</button> : null}
     {!view.roster?.identity_groups?.length && view.items.some(item => blockingSourceIssues(item,view).some(issue => issue.validator === 'recipient_identity_ambiguity')) ?
       <button type="button" className="button secondary" disabled={disabled || Boolean(editing) || Boolean(identityEditing) || Boolean(draft?.dirty) || !onRefreshReview} onClick={event => beginIdentityReview(event)}>Confirm identity</button> : null}
-    {(view.roster?.identity_groups ?? []).map(group => <div className="broker-approval-bar" key={group.id}>
+    {(automatic ? [] : view.roster?.identity_groups ?? []).map(group => <div className="broker-approval-bar" key={group.id}>
       <span>{group.choice ? group.choice === 'SAME' ? `Identity confirmed: same broker. Approve will combine ${group.source_indexes.length} source entries into one broker.` : 'Identity confirmed: separate brokers. Each entry will keep its own address and payment.' : `${group.name}: confirm whether these source entries represent the same broker or separate brokers.`}</span>
       <button type="button" className="button secondary" disabled={disabled || Boolean(editing) || Boolean(identityEditing) || Boolean(draft?.dirty)} onClick={event => beginIdentityReview(event,group.id)}>{group.choice ? 'Change identity choice' : 'Confirm identity'}</button>
     </div>)}
@@ -342,13 +344,13 @@ export function BrokerRosterPanel({ busy, currentRows, roster, rows, onSaveRevie
           <td data-label="Broker / person">{item.row.name}<small className="broker-draft-badge">{item.disclosure?.payment_category === 'ADDITIONAL_COMPENSATION' ? 'Additional compensation' : item.disclosure ? 'Separate service-provider disclosure' : 'Schedule A broker'}{item.row.source_page ? ` · Page ${item.row.source_page}` : ''}</small></td>
           <td data-label="Address">{address(item.row) || item.disclosure?.address}</td>
           <td data-label="Payment">{item.disclosure ? <strong>Original {formatMoney(item.disclosure.amount)}<br /></strong> : null}Commission: {formatMoney(item.row.commission_total)}<br />Fees: {formatMoney(item.row.fee_total)}</td>
-          <td data-label="Purpose / status">{item.treatment === 'SUPPORTING_ONLY' ? 'Supporting information only' : !item.included && !item.disclosure ? 'Excluded' : purpose(item.row)}{blockingSourceIssues(item, view).map((issue, index) => <p className="broker-review-error" key={index}>Needs review: {issue.validator === 'recipient_identity_ambiguity' ? 'Broker identity not confirmed.' : sourceIssueMessage(issue)}</p>)}</td>
+          <td data-label="Purpose / status">{item.treatment === 'SUPPORTING_ONLY' ? 'Supporting information only' : !item.included && !item.disclosure ? 'Excluded' : purpose(item.row)}{blockingSourceIssues(item, view).map((issue, index) => <p className="broker-review-error" key={index}>{automatic ? 'Information: ' : 'Needs review: '}{issue.validator === 'recipient_identity_ambiguity' ? 'Broker identity not confirmed.' : sourceIssueMessage(issue)}</p>)}</td>
           <td><div className="broker-simple-actions"><button type="button" className="button secondary" disabled={disabled || Boolean(identityEditing)} onClick={event => beginEdit(event,index)}>Edit</button>{view.items.length === 1 ? approveButton : null}</div></td>
         </tr>)}
         {!view.items.length ? <tr><td colSpan={5}>No verified broker list. Current brokers remain unchanged. <button type="button" className="button secondary" disabled={disabled} onClick={event => beginEdit(event,-1)}>Edit</button></td></tr> : null}
       </tbody></table>
     </div>
-    <div className="broker-approval-bar"><small id="broker-approval-scope">Verified brokers continue automatically. Address fields are optional; partial addresses need review or Save and send as-is. Other filing reviews still apply.</small>{canOpenReconciliation ? <button type="button" className="button secondary" disabled={disabled || Boolean(editing) || Boolean(identityEditing)} onClick={event => beginEdit(event, view.items.length)}>Add broker</button> : null}{view.items.length !== 1 ? approveButton : null}</div>
+    <div className="broker-approval-bar"><small id="broker-approval-scope">{automatic ? 'Extracted rows are accepted under the automatic-update policy. Unusable or ambiguous rows are skipped with a warning.' : 'Verified brokers continue automatically. Address fields are optional; partial addresses need review or Save and send as-is. Other filing reviews still apply.'}</small>{canOpenReconciliation ? <button type="button" className="button secondary" disabled={disabled || Boolean(editing) || Boolean(identityEditing)} onClick={event => beginEdit(event, view.items.length)}>Add broker</button> : null}{view.items.length !== 1 ? approveButton : null}</div>
     {message ? <p role="status">{message}</p> : null}
     {error ? <p role="alert" className="broker-review-error">{error}</p> : null}
     {draft?.dirty && !editing ? <button type="button" className="button secondary" disabled={disabled} onClick={() => {setDraft(null);setError('');setMessage('');}}>Cancel edits</button> : null}

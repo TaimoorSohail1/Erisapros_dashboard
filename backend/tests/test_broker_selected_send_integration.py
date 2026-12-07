@@ -33,6 +33,7 @@ class BrokerSelectedSendIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_manual_send_includes_approved_brokers_and_preserves_parent_and_sibling(self):
         field=self.fields['schedule_a_part_i_1e_persons_covered_end_of_policy_year']
+        await self.repo.update_field(self.filing.id,field.id,field.value)
         result=await self.service.send_approved_update(self.filing.id,FTWilliamsSendUpdateRequest(
             selected_field_ids=[field.id],include_broker_updates=True))
         self.assertTrue(result.update_verification_success,result.error_message)
@@ -51,6 +52,7 @@ class BrokerSelectedSendIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_explicit_opt_out_preserves_old_brokers_and_does_not_verify_approved_list(self):
         field=self.fields['schedule_a_part_i_1e_persons_covered_end_of_policy_year']
+        await self.repo.update_field(self.filing.id,field.id,field.value)
         result=await self.service.send_approved_update(self.filing.id,FTWilliamsSendUpdateRequest(
             selected_field_ids=[field.id],include_broker_updates=False))
         self.assertTrue(result.update_verification_success,result.error_message)

@@ -27,20 +27,22 @@ def test_empty_unverified_roster_owns_scalar_rows_but_retains_one_real_broker_ho
     assert field.extracted_value == "3", "Original evidence must remain available for inspection"
     assert other.decision == "CONFLICT"
     review = FTWilliamsReview(filing_id="filing", fields=[field], schedule_a_broker_roster=roster)
-    assert service._review_decision_count_updates(review)["decision_required_count"] == 1
+    assert service._review_decision_count_updates(review)["decision_required_count"] == 0
     assert "broker roster needs completeness/payment review" in service._review_validation_blocking_error(review)
 
 
-def test_absent_roster_never_hides_an_unclear_scalar_without_an_owner():
+def test_absent_roster_still_has_structured_ownership_without_a_duplicate_scalar_hold():
     field = comparison()
     FTWilliamsReviewService(SimpleNamespace())._mark_structured_broker_comparisons([field], [], roster=None)
-    assert field.decision == "BLOCKED" and field.validation_blocking
+    assert field.decision == "NO_CHANGE" and not field.validation_blocking
+    assert field.field_owner == 'BROKERS'
 
 
 def test_verified_roster_with_uncertain_destination_still_counts_as_one_decision():
     roster = ScheduleABrokerRosterReview(mode="REPLACE", destination_ready=False)
     review = FTWilliamsReview(filing_id="filing", fields=[], schedule_a_broker_roster=roster)
-    assert FTWilliamsReviewService(SimpleNamespace())._review_decision_count_updates(review)["decision_required_count"] == 1
+    assert FTWilliamsReviewService(SimpleNamespace())._review_decision_count_updates(review)["decision_required_count"] == 0
+    assert roster.destination_ready is False
 
 
 @pytest.mark.parametrize("rule", ["3a_name_of_agent_broker_person", "3b_amount_of_commissions", "3c_amount_of_fees", "3d_purpose", "3e_organizational_code"])

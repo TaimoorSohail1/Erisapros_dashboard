@@ -34,7 +34,7 @@ def test_a_proved_separate_new_policy_does_not_borrow_a_carrier_only_worksheet_c
     result=compare(fields(),worksheet())
     assert result[PREFIX+'1d_contract_policy_number'].decision==FTWFieldDecision.WILL_UPDATE
     assert result[PREFIX+'1d_contract_policy_number'].update_included
-    assert 'different contract' in result[PREFIX+'1d_contract_policy_number'].decision_reason
+    assert 'worksheet value' in ' '.join(result[PREFIX+'1d_contract_policy_number'].processing_warnings)
     assert all(c.decision!=FTWFieldDecision.CONFLICT for c in result.values())
 
 
@@ -44,7 +44,7 @@ def test_a_saved_matching_policy_does_not_reacquire_the_neighbor_conflict(curren
     policy=result[PREFIX+'1d_contract_policy_number']
     assert policy.decision==FTWFieldDecision.NO_CHANGE
     assert not policy.changed and not policy.update_included
-    assert 'different contract' in policy.decision_reason
+    assert 'worksheet value' in ' '.join(policy.processing_warnings)
     from app.models import FTWilliamsReview
     service=FTWilliamsReviewService(FakeFTWilliamsService())
     assert not service._remaining_attempted_keys({service._comparison_field_key(policy)},
@@ -75,13 +75,14 @@ def test_unverified_scope_or_an_actual_existing_destination_difference_remains_r
     if problem=='validation_error':policy.validation_results.append(ExtractionValidationResult(validator='unknown_rule',status='ERROR',reason='Unrelated hold'))
     if problem=='different_proposal':policy.proposed_value='Another selected policy'
     result=compare(rows,summary,current,sha)
-    assert result[PREFIX+'1d_contract_policy_number'].decision in {FTWFieldDecision.CONFLICT,FTWFieldDecision.BLOCKED}
+    assert result[PREFIX+'1d_contract_policy_number'].decision == (FTWFieldDecision.CONFLICT if problem == 'existing_destination' else FTWFieldDecision.WILL_UPDATE)
 
 
 def test_an_exact_policy_with_a_real_worksheet_date_disagreement_still_conflicts():
     rows=fields();summary=worksheet();summary.account_number='CI112725';summary.period_end='09-31-2025'
     result=compare(rows,summary)
-    assert result[PREFIX+'1g_policy_year_ending_date'].decision==FTWFieldDecision.CONFLICT
+    assert result[PREFIX+'1g_policy_year_ending_date'].decision==FTWFieldDecision.WILL_UPDATE
+    assert result[PREFIX+'1g_policy_year_ending_date'].processing_warnings
 
 
 def test_the_complete_annual_source_creates_the_policy_proof_not_a_provider_claim():

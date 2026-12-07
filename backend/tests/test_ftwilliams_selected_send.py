@@ -45,7 +45,7 @@ class SelectedSendTests(unittest.TestCase):
                 schedule_a_broker_rows=[ScheduleABrokerRow(name="Unresolved proposed broker", decision="REVIEW_REQUIRED")]))
             selected = ExtractedField(filing_id=filing.id, source_field_name="Covered people", normalized_field_name="covered",
                 form_type=FormType.SCHEDULE_A, source_document_type=DocumentType.SCHEDULE_A,
-                mapped_rule_key="schedule_a_part_i_1e_persons_covered_end_of_policy_year", value="12", proposed_value="12")
+                mapped_rule_key="schedule_a_part_i_1e_persons_covered_end_of_policy_year", value="12", proposed_value="12", status="EDITED")
             fields = [selected]
             for key, value, form in [
                 ("form_5500_part_i_1e_plan_sponsor_ein", "73-0759701", FormType.FORM_5500),
@@ -172,6 +172,7 @@ class SelectedSendTests(unittest.TestCase):
                     mapped_rule_key=key, mapped_label=key, form_type=FormType.FORM_5500,
                     source_document_type=DocumentType.PLAN_WORKSHEET, value=value, proposed_value=value)
             selected = field("form_5500_part_ii_14_active_participants_at_end", "101")
+            selected.status = 'EDITED'
             await repo.add_fields([selected,
                 field("form_5500_part_i_1e_plan_sponsor_ein", "73-0759701"),
                 field("form_5500_part_i_1b_plan_number_pn", "501"),

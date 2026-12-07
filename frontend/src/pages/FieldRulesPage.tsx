@@ -66,7 +66,7 @@ export function FieldRulesPage() {
     setMessage("");
     try {
       const payload = await listFieldRules();
-      setRules(payload.field_rules);
+      setRules(payload.field_rules.filter((rule) => rule.field_owner !== "BROKERS"));
       setPublishedVersion(payload.published_version);
       setCatalog(payload.field_catalog || []);
       setCatalogVersion(payload.catalog_version || "");

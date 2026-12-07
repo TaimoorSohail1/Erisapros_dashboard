@@ -226,6 +226,7 @@ def build_schedule_a_records_update_xml(
     schedule_a_broker_rows: list | None = None,
     form_5500_current_values: dict[str, str] | None = None,
     replace_broker_roster: bool = False,
+    merge_broker_roster: bool = False,
 ) -> str:
     settings = get_settings()
     key_id = settings.ftwlink_key_id or "[FTWLINK_KEY_ID]"
@@ -251,6 +252,7 @@ def build_schedule_a_records_update_xml(
             schedule_a_broker_rows=schedule_a_broker_rows if selected_record else None,
             query_subparts=record.get("query_subparts") or {},
             replace_broker_roster=selected_record and replace_broker_roster,
+            merge_broker_roster=selected_record and merge_broker_roster,
             # A selected policy/count update is not a compensation decision.
             # Only recompute the no-payment checkbox when payment data is part
             # of this send; preserve even a blank/absent existing checkbox otherwise.
@@ -290,6 +292,7 @@ def build_schedule_a_records_update_xml(
             schedule_a_broker_rows=schedule_a_broker_rows,
             derive_payment_indicator=True,
             replace_broker_roster=replace_broker_roster,
+            merge_broker_roster=merge_broker_roster,
         )
         if document_xml and len(update_values_for_form(add_new_fields, FormType.SCHEDULE_A)) > 0:
             documents.append(document_xml)
@@ -413,6 +416,7 @@ def _schedule_a_record_document_xml(
     query_subparts: dict[str, list[dict[str, str]]] | None = None,
     derive_payment_indicator: bool = True,
     replace_broker_roster: bool = False,
+    merge_broker_roster: bool = False,
 ) -> str:
     values = full_replace_values_for_schedule_a(fields, current_values, force_current_values=True)
     field_broker_overrides = {
@@ -442,14 +446,15 @@ def _schedule_a_record_document_xml(
         query_subparts={} if replace_broker_roster else query_subparts,
         overrides=broker_overrides,
         preserve_zero_compensation=not derive_payment_indicator or bool(schedule_a_broker_rows or field_broker_overrides),
+        preserve_all_current=merge_broker_roster,
     )
-    if any(row is not None for row in schedule_a_broker_rows or []) or replace_broker_roster:
+    if not merge_broker_roster and (any(row is not None for row in schedule_a_broker_rows or []) or replace_broker_roster):
         broker_rows = _without_superseded_unpaid_broker_placeholders(
             broker_rows,
             schedule_a_broker_rows,
         )
         broker_rows = _sort_schedule_a_broker_rows_by_payment(broker_rows)
-    if replace_broker_roster:
+    if replace_broker_roster or merge_broker_roster:
         # Type-2 replacement clears omitted header totals; FTW does not
         # reliably recalculate them from Broker subparts. Use the final wire
         # roster, including explicit zero totals for a verified empty list.
@@ -996,6 +1001,7 @@ def schedule_a_broker_multipart_rows(
     query_subparts: dict[str, list[dict[str, str]]] | None = None,
     overrides: dict[str, str] | None = None,
     preserve_zero_compensation: bool = False,
+    preserve_all_current: bool = False,
 ) -> list[dict[str, str]]:
     source_rows = normalize_schedule_a_broker_subparts(
         list((query_subparts or {}).get("Broker") or [])
@@ -1061,10 +1067,10 @@ def schedule_a_broker_multipart_rows(
     unique_rows: list[dict[str, str]] = []
     seen_rows: set[tuple[tuple[str, str], ...]] = set()
     for index, row in enumerate(rows, start=1):
-        if touched and index not in touched and _schedule_a_broker_has_explicit_zero_compensation(row):
+        if not preserve_all_current and touched and index not in touched and _schedule_a_broker_has_explicit_zero_compensation(row):
             continue
         signature = tuple(sorted((str(tag), str(value).strip()) for tag, value in row.items()))
-        if signature in seen_rows:
+        if not preserve_all_current and signature in seen_rows:
             continue
         seen_rows.add(signature)
         unique_rows.append(row)

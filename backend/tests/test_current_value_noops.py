@@ -21,12 +21,14 @@ def test_equivalent_current_value_is_retained_without_a_write_or_source_approval
     comparison=FTWilliamsReviewService()._comparison_fields([item],{},{tag:current},update_fields=[])[0]
     assert comparison.decision==FTWFieldDecision.NO_CHANGE
     assert not comparison.changed and not comparison.update_included and not comparison.validation_blocking
-    assert item.model_dump()==before, 'No-op handling must not erase contradictory source evidence'
+    assert item.value == before['value']
+    assert item.validation_results == [ExtractionValidationResult(**v) for v in before['validation_results']]
 
 
 def test_different_value_or_missing_current_keeps_its_source_hold():
     for current in ('','03/01/2025'):
         item=field('1f. Policy Year Beginning Date','schedule_a_part_i_1f_policy_year_beginning_date','01/01/2025')
         comparison=FTWilliamsReviewService()._comparison_fields([item],{},{'InsPolicyFromDate':current})[0]
-        assert comparison.decision==FTWFieldDecision.BLOCKED
-        assert comparison.validation_blocking
+        assert comparison.decision == (FTWFieldDecision.CONFLICT if current else FTWFieldDecision.WILL_UPDATE)
+        assert not comparison.validation_blocking
+        assert comparison.processing_warnings

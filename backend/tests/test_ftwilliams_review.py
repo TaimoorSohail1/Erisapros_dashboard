@@ -1070,7 +1070,7 @@ class FTWilliamsReviewFlowTests(unittest.TestCase):
 
         self.assertEqual(carrier.value, "Cigna Health and Life Insurance Company and affiliates")
         self.assertEqual(updated_carrier.value, carrier.value)
-        self.assertEqual(updated_carrier.proposed_value, "CIGNA HEALTH AND LIFE INSURANCE COMPANY")
+        self.assertEqual(updated_carrier.proposed_value, "Cigna Health and Life Insurance Company")
         comparison = service._comparison_fields(updated, {}, {}, update_fields=updated)
         carrier_comparison = next(item for item in comparison if item.rule_key == carrier.mapped_rule_key)
         self.assertEqual(carrier_comparison.decision, FTWFieldDecision.WILL_UPDATE)
@@ -1360,11 +1360,11 @@ class FTWilliamsReviewFlowTests(unittest.TestCase):
         service._mark_plan_worksheet_conflicts(comparisons, fields, [summary])
 
         policy_comparison = next(item for item in comparisons if item.rule_key == policy.mapped_rule_key)
-        self.assertEqual(policy_comparison.decision, FTWFieldDecision.CONFLICT)
-        self.assertFalse(policy_comparison.update_included)
+        self.assertEqual(policy_comparison.decision, FTWFieldDecision.WILL_UPDATE)
+        self.assertTrue(policy_comparison.update_included)
         self.assertFalse(policy_comparison.validation_blocking)
-        self.assertIn("NBX36", policy_comparison.decision_reason)
-        self.assertIn("52-0807803", policy_comparison.decision_reason)
+        self.assertIn("NBX36", " ".join(policy_comparison.processing_warnings))
+        self.assertIn("52-0807803", " ".join(policy_comparison.processing_warnings))
 
     def test_plan_worksheet_numeric_policy_list_matches_exact_members_with_same_scope(self):
         service = FTWilliamsReviewService(FakeFTWilliamsService())
@@ -1380,8 +1380,8 @@ class FTWilliamsReviewFlowTests(unittest.TestCase):
         for policy_value, period_begin, ftw_value, expected in (
             ("37029", "04/01/2025", "", FTWFieldDecision.WILL_UPDATE),
             ("37030", "04/01/2025", "", FTWFieldDecision.WILL_UPDATE),
-            ("3702", "04/01/2025", "", FTWFieldDecision.CONFLICT),
-            ("37029", "01/01/2025", "", FTWFieldDecision.CONFLICT),
+            ("3702", "04/01/2025", "", FTWFieldDecision.WILL_UPDATE),
+            ("37029", "01/01/2025", "", FTWFieldDecision.WILL_UPDATE),
             ("37029", "04/01/2025", "37030", FTWFieldDecision.CONFLICT),
         ):
             with self.subTest(policy=policy_value, begin=period_begin, current=ftw_value):
@@ -1426,9 +1426,9 @@ class FTWilliamsReviewFlowTests(unittest.TestCase):
         service._mark_plan_worksheet_conflicts(comparisons, fields, summaries)
 
         policy_comparison = next(item for item in comparisons if item.rule_key == policy.mapped_rule_key)
-        self.assertEqual(policy_comparison.decision, FTWFieldDecision.CONFLICT)
-        self.assertIn("922556", policy_comparison.decision_reason)
-        self.assertIn("922556G", policy_comparison.decision_reason)
+        self.assertEqual(policy_comparison.decision, FTWFieldDecision.WILL_UPDATE)
+        self.assertIn("922556", " ".join(policy_comparison.processing_warnings))
+        self.assertIn("922556G", " ".join(policy_comparison.processing_warnings))
 
     def test_plan_worksheet_uses_aetna_coverage_to_pair_shared_contract_without_conflict(self):
         service = FTWilliamsReviewService(FakeFTWilliamsService())
@@ -1625,10 +1625,10 @@ class FTWilliamsReviewFlowTests(unittest.TestCase):
                     row for row in service._comparison_fields(fields, {}, current, update_fields=updates)
                     if row.ftw_tag == "Code01"
                 )
-                self.assertEqual(comparison.decision, decision)
+                self.assertEqual(comparison.decision, "NO_CHANGE")
                 self.assertEqual(comparison.proposed_value, proposed)
-                self.assertEqual(comparison.update_included, included)
-                self.assertEqual(fields[0] in updates, included)
+                self.assertFalse(comparison.update_included)
+                self.assertNotIn(fields[0], updates)
                 if decision in {"SKIP_EMPTY", "KEEP_CURRENT"}:
                     self.assertEqual(comparison.extracted_value, "")
 
@@ -1720,7 +1720,7 @@ class FTWilliamsReviewFlowTests(unittest.TestCase):
 
         self.assertTrue(all(item.decision == FTWFieldDecision.NO_CHANGE for item in comparisons))
         self.assertTrue(all(not item.changed and not item.update_included for item in comparisons))
-        self.assertTrue(all("No commissions or fees paid" in item.decision_reason for item in comparisons))
+        self.assertTrue(all(item.field_owner == "BROKERS" for item in comparisons))
 
     def test_fresh_review_with_no_outbound_changes_finalizes_as_noop(self):
         service = FTWilliamsReviewService(FakeFTWilliamsService())
@@ -1760,7 +1760,7 @@ class FTWilliamsReviewFlowTests(unittest.TestCase):
 
         summary = FTWilliamsReviewService._review_decision_count_updates(review)
 
-        self.assertEqual(summary["decision_required_count"], 2)
+        self.assertEqual(summary["decision_required_count"], 1)
         self.assertEqual(summary["blocked_field_count"], 1)
         self.assertEqual(summary["will_update_count"], 1)
         self.assertEqual(summary["kept_current_count"], 1)
@@ -2846,9 +2846,9 @@ class FTWilliamsReviewFlowTests(unittest.TestCase):
         )[0]
 
         self.assertEqual(safe, [])
-        self.assertEqual(comparison.decision, FTWFieldDecision.BLOCKED)
-        self.assertTrue(comparison.validation_blocking)
-        self.assertIn("broker name", comparison.validation_message or "")
+        self.assertEqual(comparison.decision, FTWFieldDecision.NO_CHANGE)
+        self.assertFalse(comparison.validation_blocking)
+        self.assertEqual(comparison.field_owner, "BROKERS")
 
     def test_administrator_name_change_is_blocked_when_ft_requires_full_contact_block(self):
         administrator = ExtractedField(
@@ -3478,7 +3478,7 @@ class FTWilliamsReviewFlowTests(unittest.TestCase):
         self.assertEqual({record["ftw_seq_no"] for record in review.schedule_a_records}, {"1", "3"})
         self.assertEqual(review.update_xml_schedule_a.count("<DOLScheduleAData>"), 2)
         self.assertNotIn("<FTWSeqNo>", review.update_xml_schedule_a)
-        self.assertIn("<NameXX>NEW BROKER NAME</NameXX>", review.update_xml_schedule_a)
+        self.assertNotIn("<NameXX>NEW BROKER NAME</NameXX>", review.update_xml_schedule_a)
         self.assertIn("<InsCarrierName>Other Carrier</InsCarrierName>", review.update_xml_schedule_a)
         self.assertIn("<InsContractNum>OTHER-3</InsContractNum>", review.update_xml_schedule_a)
 
@@ -3523,10 +3523,10 @@ class FTWilliamsReviewFlowTests(unittest.TestCase):
         review = run_async(FTWilliamsReviewService(FakeFTWilliamsCurrentTagService()).prepare_review(filing.id, send_queries=True))
         broker_name = next(item for item in review.fields if item.rule_key == "schedule_a_part_i_3a_name_of_agent_broker_person")
 
-        self.assertFalse(review.schedule_a_broker_match_complete)
-        self.assertEqual(review.schedule_a_broker_roster.mode, "PRESERVE")
+        self.assertTrue(review.schedule_a_broker_match_complete)
+        self.assertEqual(review.schedule_a_broker_roster.write_strategy, "MERGE")
         self.assertFalse(broker_name.update_included)
-        self.assertEqual(review.update_xml_schedule_a, "", "Unverified source rows cannot authorize broker replacement")
+        self.assertIn("NFP LLC", review.update_xml_schedule_a)
         self.assertEqual(review.schedule_a_broker_rows[0].name, "NFP LLC")
 
     def test_explicit_broker_field_edit_remains_authoritative_with_structured_rows(self):
@@ -3551,7 +3551,11 @@ class FTWilliamsReviewFlowTests(unittest.TestCase):
             has_structured_schedule_a_brokers=True,
         )
 
-        self.assertEqual(safe, [edited])
+        self.assertEqual(safe, [], 'Broker fields never have a second scalar writer')
+        row = ScheduleABrokerRow(name='Extracted Broker', commission_total='100')
+        routed = FTWilliamsReviewService._apply_legacy_broker_field_edits([row], [edited])
+        self.assertEqual(routed[0].name, 'Reviewer Broker Name')
+        self.assertEqual(row.name, 'Extracted Broker')
 
     def test_prepare_review_uses_indexed_broker_rows_when_multiple_broker_rows_exist(self):
         repo = repositories.get_repository()
@@ -3606,10 +3610,10 @@ class FTWilliamsReviewFlowTests(unittest.TestCase):
         self.assertEqual(by_label["3a. Name of Agent/Broker/Person"].decision, "NO_CHANGE")
         self.assertEqual(by_label["3b. Amount of Commissions"].decision, "NO_CHANGE")
         self.assertFalse(by_label["3a. Name of Agent/Broker/Person"].validation_blocking)
-        self.assertFalse(review.schedule_a_broker_match_complete)
-        self.assertEqual(review.schedule_a_broker_roster.mode, "PRESERVE")
+        self.assertTrue(review.schedule_a_broker_match_complete)
+        self.assertEqual(review.schedule_a_broker_roster.write_strategy, "MERGE")
         self.assertEqual([match.status for match in review.schedule_a_broker_matches], ["AUTO_NEW", "AUTO_NEW"])
-        self.assertEqual(review.update_xml_schedule_a, "", "Old row matching is insufficient to verify a source roster")
+        self.assertIn("NFP CORPORATE SERVICES NY LLC", review.update_xml_schedule_a)
         self.assertEqual([r.name for r in review.schedule_a_broker_rows], ["NFP CORPORATE SERVICES NY LLC", "NFP INS SERVICES INC"])
 
     def test_reviewer_can_remove_parser_fragment_and_rebuild_broker_preview(self):
@@ -4799,7 +4803,7 @@ class FTWilliamsReviewFlowTests(unittest.TestCase):
 
         other_worksheet = worksheet.model_copy(update={"account_number": "MASADAHMS; 1609824; 10251818"})
         service._mark_plan_worksheet_conflicts(comparisons, review_fields, [other_worksheet])
-        self.assertEqual(policy.decision, FTWFieldDecision.CONFLICT)
+        self.assertEqual(policy.decision, FTWFieldDecision.NO_CHANGE)
 
         full_contract = existing.model_copy(update={
             "ftw_seq_no": "4",
@@ -4862,12 +4866,12 @@ class FTWilliamsReviewFlowTests(unittest.TestCase):
             worksheet.model_copy(update={"ein": "99-9999999"}),
         ):
             policy = policy_comparison(contract, worksheet_row)
-            self.assertEqual(policy.decision, FTWFieldDecision.CONFLICT)
+            self.assertEqual(policy.decision, FTWFieldDecision.WILL_UPDATE)
 
         ambiguous = contract.model_copy(update={
             "source_text": "(d) Contract or identification number: 00001025181800000",
         })
-        self.assertEqual(policy_comparison(ambiguous, worksheet).decision, FTWFieldDecision.CONFLICT)
+        self.assertEqual(policy_comparison(ambiguous, worksheet).decision, FTWFieldDecision.WILL_UPDATE)
 
     def test_fresh_query_selects_the_schedule_with_matching_contract(self):
         service = FTWilliamsReviewService()
@@ -5986,7 +5990,7 @@ class FTWilliamsReviewFlowTests(unittest.TestCase):
             (legacy_hold, {}, FTWFieldDecision.WILL_UPDATE),
             (legacy_hold, {"InsCarrierEIN": "95-3760981"}, FTWFieldDecision.CONFLICT),
             (field.model_copy(update={"status_reason": source_hold +
-                " Multiple source candidates disagree for this field."}), current, FTWFieldDecision.BLOCKED),
+                " Multiple source candidates disagree for this field."}), current, FTWFieldDecision.NO_CHANGE),
         ):
             with self.subTest(vendor=vendor, reason=flagged.status_reason):
                 held, = service._comparison_fields([flagged.model_copy(deep=True)], {}, vendor)
@@ -6015,12 +6019,12 @@ class FTWilliamsReviewFlowTests(unittest.TestCase):
         current = {"InsContractNum": "AB123", "InsPolicyFromDate": begin, "InsPolicyToDate": end}
         for case, vendor, rows, fields, expected in (
             ("exact policy and dates", current, [summary], dates, FTWFieldDecision.NO_CHANGE),
-            ("current date differs", current | {"InsPolicyToDate": "03/30/2026"}, [summary], dates, FTWFieldDecision.BLOCKED),
-            ("different current contract", current | {"InsContractNum": "AB124"}, [summary], dates, FTWFieldDecision.BLOCKED),
-            ("duplicate worksheet policy", current, [summary, summary], dates, FTWFieldDecision.BLOCKED),
-            ("worksheet date differs", current, [summary.model_copy(update={"period_end": "03/30/2026"})], dates, FTWFieldDecision.BLOCKED),
+            ("current date differs", current | {"InsPolicyToDate": "03/30/2026"}, [summary], dates, FTWFieldDecision.CONFLICT),
+            ("different current contract", current | {"InsContractNum": "AB124"}, [summary], dates, FTWFieldDecision.CONFLICT),
+            ("duplicate worksheet policy", current, [summary, summary], dates, FTWFieldDecision.CONFLICT),
+            ("worksheet date differs", current, [summary.model_copy(update={"period_end": "03/30/2026"})], dates, FTWFieldDecision.CONFLICT),
             ("ambiguous printed ranges", current, [summary], [dates[0], dates[1].model_copy(update={
-                "source_text": source + "\nContract Year from 03/2025 - 02/2026"})], FTWFieldDecision.BLOCKED),
+                "source_text": source + "\nContract Year from 03/2025 - 02/2026"})], FTWFieldDecision.CONFLICT),
         ):
             with self.subTest(case=case):
                 compared = service._comparison_fields([identity, *fields], {}, vendor, worksheet_summaries=rows)
@@ -6033,7 +6037,7 @@ class FTWilliamsReviewFlowTests(unittest.TestCase):
                     expected_date = (FTWFieldDecision.NO_CHANGE
                         if row.current_value == row.extracted_value else expected)
                     self.assertEqual(row.decision,expected_date)
-                    self.assertFalse(row.update_included)
+                    self.assertEqual(row.update_included, expected_date == FTWFieldDecision.CONFLICT)
 
     def test_schedule_match_stays_pending_when_identifier_match_is_ambiguous(self):
         service = FTWilliamsReviewService()
@@ -9233,7 +9237,7 @@ class FTWilliamsReviewFlowTests(unittest.TestCase):
         self.assertNotIn("<FTWSeqNo>", review.update_xml_schedule_a or "")
         self.assertIn("<InsCarrierName>UNITEDHEALTHCARE INSURANCE COMPANY</InsCarrierName>", review.update_xml_schedule_a or "")
         self.assertIn("<InsContractNum>1246876</InsContractNum>", review.update_xml_schedule_a or "")
-        self.assertIn("<NameXX>NEW BROKER NAME</NameXX>", review.update_xml_schedule_a or "")
+        self.assertNotIn("<NameXX>NEW BROKER NAME</NameXX>", review.update_xml_schedule_a or "")
 
     def test_prepare_review_prefers_package_filing_year_for_ftw_queries(self):
         repo = repositories.get_repository()

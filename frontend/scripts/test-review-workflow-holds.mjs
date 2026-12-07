@@ -113,7 +113,7 @@ const sourceHold = {
   extraction_status: "LOW_CONFIDENCE", decision: "BLOCKED", validation_status: "REVIEW_REQUIRED",
   validation_blocking: true, update_included: false, changed: false,
 };
-assert.equal(api.groupForComparison(sourceHold), "NEEDS_DECISION");
+assert.equal(api.groupForComparison(sourceHold), "TECHNICAL");
 assert.equal(api.reviewedStatusLabel("NEEDS_DECISION", undefined, sourceHold), "Needs review");
 const heldRow = renderToStaticMarkup(React.createElement(api.ReviewDecisionTableRow, {
   row: {fieldId: sourceHold.field_id, label: sourceHold.label, formLabel: "Schedule A", section: "Premiums",
@@ -131,7 +131,7 @@ const staged = {...sourceHold, staged_value: sourceHold.extracted_value};
 assert.equal(api.groupForComparison(staged), "WILL_UPDATE");
 assert.equal(api.reviewedStatusLabel("WILL_UPDATE", undefined, staged), "Staged · review before sending");
 assert.equal(api.isDecisionTabRow({staged: true, decision: "BLOCKED"}), false);
-assert.equal(api.isActionRequiredRow({staged: true, decision: "BLOCKED", validationBlocking: true}), true);
+assert.equal(api.isActionRequiredRow({staged: true, decision: "BLOCKED", validationBlocking: true}), false);
 
 // Exercise the actual controls and navigation using a local DOM, without API calls.
 const dom = new JSDOM("<div id='root'></div><section id='plan-year-conflict'></section><section id='schedule-a-broker-rows'></section><section id='filing-review-table'></section>");

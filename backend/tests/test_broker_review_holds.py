@@ -134,9 +134,9 @@ class BrokerReviewHoldTests(unittest.TestCase):
             schedule_a_broker_rows=[broker()],
             schedule_a_broker_matches=[ScheduleABrokerMatch(extracted_index=0, status="NEEDS_CONFIRMATION", resolved=False)],
         )
-        self.assertEqual(FTWilliamsReviewService._review_decision_count_updates(review)["decision_required_count"], 2)
+        self.assertEqual(FTWilliamsReviewService._review_decision_count_updates(review)["decision_required_count"], 1)
         review.schedule_a_broker_matches[0].resolved = True
-        self.assertEqual(FTWilliamsReviewService._review_decision_count_updates(review)["decision_required_count"], 2)
+        self.assertEqual(FTWilliamsReviewService._review_decision_count_updates(review)["decision_required_count"], 1)
         review.schedule_a_broker_rows[0].validation_results = []
         review.schedule_a_broker_rows[0].decision = "UNASSESSED"
         self.assertEqual(FTWilliamsReviewService._review_decision_count_updates(review)["decision_required_count"], 1)

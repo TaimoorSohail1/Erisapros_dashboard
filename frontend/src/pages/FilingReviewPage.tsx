@@ -62,7 +62,7 @@ type WorkflowStepKey = "INTAKE" | "EXTRACTION" | "FTW_LOADED" | "REVIEW" | "FTW_
 type FilterValue = "ALL" | string;
 type ContractTypeFilter = "ALL" | ScheduleAContractType;
 
-type ReviewRowGroup = "NEEDS_DECISION" | "WILL_UPDATE" | "SAME" | "MISSING" | "LOW_CONFIDENCE";
+type ReviewRowGroup = "NEEDS_DECISION" | "WILL_UPDATE" | "SAME" | "MISSING" | "LOW_CONFIDENCE" | "TECHNICAL";
 type ReviewToast = {
   code?: string | null;
   message: string;
@@ -375,10 +375,11 @@ export function FilingReviewPage() {
         : []
     ),
   ]);
-  const brokerActionRequiredCount = brokerRoster ? (brokerRoster.mode === "REPLACE" && brokerRoster.destination_ready !== false ? 0 : 1) : brokerActionRequiredIndexes.size;
+  const brokerActionRequiredCount = brokerRoster ? ((brokerRoster.mode === "REPLACE" || brokerRoster.write_strategy === "MERGE") && brokerRoster.destination_ready !== false ? 0 : 1) : brokerActionRequiredIndexes.size;
   const brokerUpdatesPending = hasPendingBrokerUpdate(ftwReview, brokerActionRequiredCount);
-  const hardValidationBlockerCount = fieldValidationBlockerRows.length + brokerValidationIssues.length;
-  const actionRequiredCount = actionRequiredRows.length + brokerActionRequiredCount + (planYearConflictRequired ? 1 : 0);
+  const hardValidationBlockerCount = fieldValidationBlockerRows.length + (brokerRoster?.write_strategy === "MERGE" ? 0 : brokerValidationIssues.length);
+  const representedYearConflict = ftwReview?.fields.some((field) => field.decision === "CONFLICT" && /(?:form_5500_part_i_[67]_plan_year|schedule_a_part_iv_4[de]_plan_year)/.test(field.rule_key || ""));
+  const actionRequiredCount = actionRequiredRows.length + Number(planYearConflictRequired && !representedYearConflict);
   const actionRequiredLabels = [
     ...actionRequiredRows.map((row) => row.label),
     ...(brokerRoster && brokerActionRequiredCount ? [brokerRoster.destination_ready === false
@@ -441,9 +442,9 @@ export function FilingReviewPage() {
   const scheduleAMatchLabel = scheduleAIsNew ? "New prepared" : ftwReview?.schedule_a_match ? "Matched" : "Pending";
   const scheduleASafetyReady = !expectsScheduleACurrent || scheduleACurrentLoaded || (scheduleAIsNew && Boolean(ftwReview?.schedule_a_records?.length));
   const scheduleABrokersReady = (
-    (brokerRoster ? brokerRoster.mode === "REPLACE"
+    (brokerRoster ? (brokerRoster.mode === "REPLACE" || brokerRoster.write_strategy === "MERGE")
       : !scheduleABrokerRows.length && ftwReview?.schedule_a_broker_match_complete !== false)
-    && brokerValidationIssues.length === 0
+    && (brokerRoster?.write_strategy === "MERGE" || brokerValidationIssues.length === 0)
   );
   const form5500SafetyReady = !expectsForm5500Current || form5500CurrentLoaded;
   const bringForwardRequired = Boolean(ftwReview?.bring_forward_required);
@@ -1065,7 +1066,7 @@ export function FilingReviewPage() {
       return;
     }
     setSelectedSendFieldIds(sendableUpdateRows.flatMap((row) => row.fieldId ? [row.fieldId] : []));
-    setIncludeSendBrokerUpdates(Boolean(brokerRoster?.mode === "REPLACE" && brokerRoster.destination_ready !== false));
+    setIncludeSendBrokerUpdates(Boolean(brokerRoster && (brokerRoster.mode === "REPLACE" || brokerRoster.write_strategy === "MERGE") && brokerRoster.destination_ready !== false));
     setShowTechnicalDrawer(false);
     setShowFtwSendConfirm(true);
   }
@@ -1850,17 +1851,18 @@ function isVerifiedNoChange(filing: FilingDetail | null | undefined) {
 
 function hasPendingBrokerUpdate(review: FTWilliamsReview | null | undefined, brokerDecisionCount: number) {
   const roster = review?.schedule_a_broker_roster;
-  return Boolean(review?.broker_updates_pending && !brokerDecisionCount && roster?.mode === "REPLACE"
-    && (roster.state === "VERIFIED" || roster.state === "VERIFIED_EMPTY") && roster.destination_ready !== false);
+  return Boolean(review?.broker_updates_pending && !brokerDecisionCount && roster && (roster.mode === "REPLACE" || roster.write_strategy === "MERGE")
+    && (["VERIFIED", "VERIFIED_EMPTY"].includes(roster.state) || roster.write_strategy === "MERGE") && roster.destination_ready !== false);
 }
 
 function PendingBrokerUpdateSummary({review, rows}: {review: FTWilliamsReview; rows: ScheduleABrokerRow[]}) {
   const roster = review.schedule_a_broker_roster!;
+  const automatic = roster.write_strategy === "MERGE";
   const paidRows = rows.filter(row => [row.commission_total, row.fee_total]
     .some(value => Number(String(value || "0").replace(/[$,\s]/g, "")) !== 0));
   return <section className="schedule-a-broker-panel card" id="schedule-a-broker-rows" aria-label="Pending verified broker update">
-    <h3>Verified broker update</h3>
-    <p>Existing brokers: {roster.existing_count}. Verified replacement: {roster.replacement_count}. This counts as one broker-list update. Normal filing and FT Williams write checks still apply.</p>
+    <h3>{automatic ? "Automatic broker update" : "Verified broker update"}</h3>
+    <p>{automatic ? "Usable extracted recipients update automatically; unmentioned existing brokers are preserved." : `Existing brokers: ${roster.existing_count}. Verified replacement: ${roster.replacement_count}.`} This counts as one broker-list update. Normal filing and FT Williams write checks still apply.</p>
     {review.ftw_editable !== true ? <p role="status">FT Williams has not confirmed this filing is editable. The verified broker changes cannot be sent yet.</p> : null}
     {paidRows.length ? <div className="schedule-a-broker-table-wrap"><table className="schedule-a-broker-table">
       <thead><tr><th>Broker / person</th><th>Address</th><th>Commission</th><th>Fees</th></tr></thead>
@@ -1873,7 +1875,7 @@ function PendingBrokerUpdateSummary({review, rows}: {review: FTWilliamsReview; r
 }
 
 function isVerifiedFTWilliamsUpdate(review: FTWilliamsReview | null | undefined) {
-  return !review?.broker_updates_pending && isVerifiedFTWilliamsSubmission(review);
+  return review?.update_progress !== "PARTIAL" && !review?.broker_updates_pending && isVerifiedFTWilliamsSubmission(review);
 }
 
 function isVerifiedFTWilliamsSubmission(review: FTWilliamsReview | null | undefined) {
@@ -1957,7 +1959,7 @@ function FTWUpdateSuccessNotice({
                   <tr key={result.field_id || result.tag || index}>
                     <th scope="row">{result.label}</th>
                     <td>{result.sent_value || "Blank"}</td>
-                    <td>{result.returned_value || "Blank"}</td>
+                    <td>{result.returned_value == null ? "Not returned" : result.returned_value || "Blank"}</td>
                     <td><span className={result.status === "VERIFIED" ? "receipt-status-verified" : "receipt-status-attention"}>{result.status === "VERIFIED" ? "Verified" : "Needs attention"}</span></td>
                   </tr>
                 ))}
@@ -4655,7 +4657,7 @@ function buildReviewDecisionRows(
   review: FTWilliamsReview | null,
   contractType: ScheduleAContractType,
   includeExcluded: boolean,
-  hideStructuredBrokerFields = false,
+  _hideStructuredBrokerFields = true,
 ): ReviewDecisionRow[] {
   const fieldById = new Map(fields.map((field) => [field.id, field]));
   const usedFieldIds = new Set<string>();
@@ -4663,7 +4665,7 @@ function buildReviewDecisionRows(
 
   (review?.fields ?? []).forEach((comparison, index) => {
     if (isRetiredReviewField(comparison)) return;
-    if (hideStructuredBrokerFields && isStructuredBrokerSummaryRule(comparison.rule_key)) return;
+    if (isStructuredBrokerSummaryRule(comparison.rule_key)) return;
     const extractedField = comparison.field_id ? fieldById.get(comparison.field_id) : undefined;
     if (!includeExcluded && !comparisonAllowedForContractType(comparison, extractedField, contractType)) return;
     if (comparison.field_id) usedFieldIds.add(comparison.field_id);
@@ -4671,7 +4673,7 @@ function buildReviewDecisionRows(
   });
 
   fields.forEach((field) => {
-    if (hideStructuredBrokerFields && isStructuredBrokerSummaryRule(fieldRuleKey(field))) return;
+    if (isStructuredBrokerSummaryRule(fieldRuleKey(field))) return;
     if (!includeExcluded && !fieldAllowedForContractType(field, contractType)) return;
     if (field.id && usedFieldIds.has(field.id)) return;
     if (field.status === "MATCHED" || field.status === "EDITED") return;
@@ -4691,6 +4693,7 @@ function isRetiredReviewField(field: ExtractedField | FTWilliamsComparisonField)
     rule_key?: string | null;
   };
   const ruleKey = keyedField.rule_key || keyedField.mapped_rule_key;
+  if (isStructuredBrokerSummaryRule(ruleKey)) return true;
   if (ruleKey && RETIRED_REVIEW_RULE_KEYS.has(ruleKey)) return true;
 
   const labels = "source_field_name" in field
@@ -4730,7 +4733,7 @@ function rowFromComparison(
   rejectedField?: ClientRejectedField,
 ): ReviewDecisionRow {
   const label = comparison.label || field?.mapped_label || field?.source_field_name || "FT Williams field";
-  const group = rejectedField ? "NEEDS_DECISION" : groupForComparison(comparison, field);
+  const group = rejectedField ? "TECHNICAL" : groupForComparison(comparison, field);
   const proposed = comparison.proposed_value || comparison.staged_value || field?.proposed_value || "";
   const normalized = comparison.validation_normalized_value;
   const original = proposed.trim().replace(/\s+/g, " ");
@@ -4787,26 +4790,27 @@ function rowFromExtractedField(field: ExtractedField): ReviewDecisionRow {
 function groupForComparison(comparison: FTWilliamsComparisonField, field?: ExtractedField): ReviewRowGroup {
   if (comparison.update_exclusion_reason?.startsWith("Managed in the Schedule A broker rows")) return "SAME";
   if (comparison.staged_value) return "WILL_UPDATE";
-  if (comparison.decision === "CONFLICT" || comparison.decision === "BLOCKED") return "NEEDS_DECISION";
+  if (comparison.decision === "CONFLICT") return "NEEDS_DECISION";
+  if (comparison.decision === "BLOCKED") return "TECHNICAL";
   if (comparison.decision === "WILL_UPDATE") return "WILL_UPDATE";
   if (comparison.decision === "SKIP_EMPTY") return "MISSING";
   if (comparison.decision === "KEEP_CURRENT" || comparison.decision === "NO_CHANGE") return "SAME";
-  if (comparison.validation_blocking) return "NEEDS_DECISION";
+  if (comparison.validation_blocking) return "TECHNICAL";
   if (field?.status === "EDITED") return comparison.changed && comparison.update_included ? "WILL_UPDATE" : "SAME";
   if (comparison.extraction_status === "MISSING" || field?.status === "MISSING") return "MISSING";
   if (comparison.extraction_status === "LOW_CONFIDENCE" || field?.status === "LOW_CONFIDENCE") {
     return comparison.changed && comparison.update_included ? "LOW_CONFIDENCE" : "SAME";
   }
-  if (comparison.extraction_status === "UNMAPPED" || field?.status === "UNMAPPED") return "NEEDS_DECISION";
+  if (comparison.extraction_status === "UNMAPPED" || field?.status === "UNMAPPED") return "TECHNICAL";
   if (comparison.changed && comparison.update_included) return "WILL_UPDATE";
-  if (comparison.changed) return "NEEDS_DECISION";
+  if (comparison.changed) return "TECHNICAL";
   return "SAME";
 }
 
 function groupForExtractedField(field: ExtractedField): ReviewRowGroup {
   if (field.status === "MISSING") return "MISSING";
   if (field.status === "LOW_CONFIDENCE") return "LOW_CONFIDENCE";
-  if (field.status === "UNMAPPED") return "NEEDS_DECISION";
+  if (field.status === "UNMAPPED") return "TECHNICAL";
   return field.status === "EDITED" ? "WILL_UPDATE" : "SAME";
 }
 
@@ -4831,6 +4835,7 @@ function issueForComparison(comparison: FTWilliamsComparisonField, field: Extrac
 }
 
 function statusLabelForGroup(group: ReviewRowGroup) {
+  if (group === "TECHNICAL") return "Prerequisite";
   if (group === "WILL_UPDATE") return "Will update";
   if (group === "MISSING") return "Missing";
   if (group === "LOW_CONFIDENCE") return "Low confidence";
@@ -4867,15 +4872,10 @@ function displayFtwChangeValue(value?: string | null) {
 }
 
 function isActionRequiredRow(row: ReviewDecisionRow) {
-  if (row.failedByFtw) return true;
-  if (row.decision) return row.decision === "CONFLICT" || row.decision === "BLOCKED";
-  if (row.validationBlocking) return true;
+  if (row.failedByFtw || row.validationBlocking) return false;
+  if (row.decision) return row.decision === "CONFLICT";
   if (row.extractedField?.status === "EDITED") return false;
-  return Boolean(
-    row.group === "NEEDS_DECISION" ||
-    row.group === "LOW_CONFIDENCE" ||
-    (row.group === "MISSING" && row.priority === "HIGH")
-  );
+  return row.group === "NEEDS_DECISION";
 }
 
 function isDecisionTabRow(row: ReviewDecisionRow) {
@@ -4931,6 +4931,7 @@ function fieldRuleKey(field: ExtractedField) {
 
 function compareReviewRows(a: ReviewDecisionRow, b: ReviewDecisionRow) {
   const groupOrder: Record<ReviewRowGroup, number> = {
+    TECHNICAL: 0,
     MISSING: 0,
     LOW_CONFIDENCE: 1,
     NEEDS_DECISION: 2,
@@ -5333,6 +5334,7 @@ function FTWilliamsLoadingPanel({ autoQuery, sendBusy }: { autoQuery: boolean; s
 }
 
 function sectionForField(field: ExtractedField) {
+  if (fieldRuleKey(field).startsWith("schedule_a_part_iii_")) return "Financial / Premium Info";
   const label = `${field.mapped_label || ""} ${field.ftw_field || ""} ${field.source_field_name}`.toLowerCase();
   if (label.includes("premium") || label.includes("claim") || label.includes("reserve") || label.includes("retention") || label.includes("taxes") || label.includes("dividend")) return "Financial / Premium Info";
   if (label.includes("insurance company") || label.includes("naic") || label.includes("carrier")) return "Insurance Carrier Info";

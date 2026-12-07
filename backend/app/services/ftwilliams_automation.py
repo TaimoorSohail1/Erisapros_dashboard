@@ -6,6 +6,8 @@ from datetime import datetime
 from uuid import uuid4
 
 from app.config import Settings, get_settings
+from app.services.automatic_update_policy import (automatic_selection, unresolved_ordinary_fields, field_owner,
+    POLICY_VERSION, schedule_prerequisites, schedule_target_error, contract_type_mismatch_requires_decision)
 from app.models import (
     ExtractedField,
     ExtractedFieldStatus,
@@ -21,7 +23,6 @@ from app.models import (
     FTWilliamsScheduleAMatchRequest,
     FormType,
     AuditLog,
-    ScheduleAContractType,
 )
 from app.repositories import Repository, get_repository
 from app.services.ftwilliams_review import FTWilliamsReviewService
@@ -100,6 +101,11 @@ class FTWAutomationPolicy:
             and review.update_verification_attempted
             and review.update_verification_success is True
             and review.update_remaining_count == 0
+            and review.update_progress != 'PARTIAL'
+            and not unresolved_ordinary_fields(review)
+            and not (review.plan_year_conflict and not review.plan_year_resolution)
+            and not review.broker_updates_pending
+            and not schedule_prerequisites(review)
         ):
             return self._decision(FTWAutomationStatus.COMPLETED, True, [], None)
 
@@ -189,6 +195,7 @@ class FTWAutomationPolicy:
             )
 
         reasons: list[str] = []
+        pending: list[str] = []
         if not review.configured:
             reasons.append("FT Williams is not configured.")
         if not review.current_query_success or review.current_query_complete is not True:
@@ -198,16 +205,12 @@ class FTWAutomationPolicy:
         if not review.plan_lookup or review.plan_lookup.status != FTWilliamsPlanLookupStatus.MATCHED:
             reasons.append("The FT Williams plan lookup is not uniquely matched.")
         if review.plan_year_conflict and not review.plan_year_resolution:
-            reasons.append("The plan-year conflict needs a user decision.")
-        if self._contract_type_mismatch_requires_decision(review) or not review.schedule_a_contract_type_confirmed:
-            reasons.append("The Schedule A contract type is not safely confirmed.")
-        if not review.schedule_a_broker_match_complete:
-            reasons.append("One or more broker rows need a matching decision.")
-        selected_target = review.schedule_a_match or {}
-        if (selected_target.get('create_new') and not selected_target.get('new_target_confirmed')
-                and not str(selected_target.get('contract') or '').strip()):
-            reasons.append("A source-supported contract/policy number is missing for the proposed new Schedule A.")
-        if any(
+            pending.append("The plan-year conflict needs a user decision.")
+        pending.extend(schedule_prerequisites(review))
+        automatic_merge = bool(review.schedule_a_broker_roster and review.schedule_a_broker_roster.write_strategy == 'MERGE')
+        if not review.schedule_a_broker_match_complete and not automatic_merge:
+            pending.append("Broker data has unresolved prerequisites; independent field changes can proceed.")
+        if not automatic_merge and any(
             str(row.decision or "").strip().upper() == "REVIEW_REQUIRED"
             or any(
                 str(result.status or "").strip().upper() == "ERROR"
@@ -215,14 +218,12 @@ class FTWAutomationPolicy:
             )
             for row in review.schedule_a_broker_rows
         ):
-            reasons.append("One or more broker rows have blocking validation errors.")
-
-        schedule_match_error = self._schedule_match_error(review)
-        if schedule_match_error:
-            reasons.append(schedule_match_error)
+            pending.append("One or more broker rows have blocking validation errors.")
 
         extracted_by_id = {str(field.id): field for field in fields if field.id}
         for comparison in review.fields:
+            if field_owner(comparison) == 'BROKERS':
+                continue
             extracted = extracted_by_id.get(str(comparison.field_id or ""))
             reviewer_confirmed = bool(
                 extracted and extracted.status == ExtractedFieldStatus.EDITED
@@ -234,9 +235,9 @@ class FTWAutomationPolicy:
                 field_decision == FTWFieldDecision.BLOCKED
                 and comparison.update_included
             ):
-                reasons.append(f"{comparison.label} has a blocking validation error.")
+                pending.append(f"{comparison.label} has a technical validation issue.")
             if field_decision == FTWFieldDecision.CONFLICT and not reviewer_confirmed:
-                reasons.append(f"{comparison.label} has conflicting extracted and FT Williams values.")
+                pending.append(f"{comparison.label} has conflicting extracted and FT Williams values.")
             if (
                 field_decision == FTWFieldDecision.WILL_UPDATE
                 and comparison.extraction_status == ExtractedFieldStatus.UNMAPPED
@@ -247,15 +248,17 @@ class FTWAutomationPolicy:
             # policy. Comparison/payload validation still enforces conflicts,
             # mappings, formats and destination identity; broker proof is separate.
 
+        selected_ids, broker_selected = automatic_selection(review)
         changed_fields = [
             field
             for field in review.fields
             if field.changed
             and field.update_included
             and field.decision == FTWFieldDecision.WILL_UPDATE
+            and field.field_id in selected_ids
         ]
         changed_forms = {field.form_type for field in changed_fields}
-        broker_updates_needed = self._broker_updates_needed(review)
+        broker_updates_needed = broker_selected
         # A verified no-op performs no vendor write. Edit permission is a
         # prerequisite for scalar or broker changes, not for recording that
         # the freshly queried destination already has the verified values.
@@ -300,11 +303,17 @@ class FTWAutomationPolicy:
                 reasons,
                 next_action,
             )
+        if not changed_fields and not broker_updates_needed and pending:
+            return self._decision(FTWAutomationStatus.ACTION_NEEDED, False,
+                                  list(dict.fromkeys(pending)), 'RESOLVE_ISSUES')
         if not changed_fields and not broker_updates_needed:
+            skipped = (review.schedule_a_broker_roster.merge_actions if review.schedule_a_broker_roster else [])
             return self._decision(
                 FTWAutomationStatus.COMPLETED,
                 True,
-                ["FT Williams already matches the verified extracted values; no update is needed."],
+                ["Usable updates are complete; unusable broker rows were skipped and existing entries preserved."
+                 if any(a.get('action') == 'SKIPPED' for a in skipped) else
+                 "FT Williams already matches the accepted values; no update is needed."],
                 None,
             )
         next_action = (
@@ -317,6 +326,8 @@ class FTWAutomationPolicy:
     @staticmethod
     def _broker_updates_needed(review: FTWilliamsReview) -> bool:
         roster = review.schedule_a_broker_roster
+        if roster and roster.write_strategy == 'MERGE':
+            return review.broker_updates_pending
         if (roster and roster.mode == 'REPLACE' and roster.state == 'VERIFIED_EMPTY'
                 and roster.existing_count > 0 and roster.replacement_count == 0):
             return True
@@ -350,48 +361,10 @@ class FTWAutomationPolicy:
 
     @staticmethod
     def _contract_type_mismatch_requires_decision(review: FTWilliamsReview) -> bool:
-        if not review.schedule_a_contract_type_mismatch:
-            return False
-        direct_experience_evidence = {
-            "LINE_9A_AMOUNT_PRESENT",
-            "EXPLICIT_EXPERIENCE_RATED",
-        }
-        evidence = {str(item or "").strip().upper() for item in review.schedule_a_contract_type_evidence}
-        ftw_used_default = "default rule" in str(review.ftw_schedule_a_contract_type_reason or "").lower()
-        if (
-            review.schedule_a_contract_type == ScheduleAContractType.EXPERIENCE_RATED
-            and float(review.schedule_a_contract_type_confidence or 0) >= 0.95
-            and evidence.intersection(direct_experience_evidence)
-            and ftw_used_default
-        ):
-            return False
-        return True
+        return contract_type_mismatch_requires_decision(review)
 
     def _schedule_match_error(self, review: FTWilliamsReview) -> str | None:
-        selected = review.schedule_a_match or {}
-        if not selected:
-            return "A Schedule A has not been safely matched or confirmed as new."
-        if selected.get("create_new"):
-            return FTWilliamsReviewService._padded_contract_review_error(selected, review.schedule_a_records)
-        score = int(selected.get("score") or 0)
-        strong_matches = int(selected.get("strong_matches") or 0)
-        match_reasons = [str(reason or "") for reason in selected.get("match_reasons") or []]
-        trusted_carrier_date_match = (
-            "Carrier name" in match_reasons
-            and match_reasons.count("Policy date") >= 2
-            and score >= 6
-        )
-        if (score < 12 or strong_matches < 1) and not trusted_carrier_date_match:
-            return "The selected Schedule A match is not strong enough for automatic sending."
-        selected_seq = str(selected.get("ftw_seq_no") or "").strip()
-        runner_scores = [
-            int(candidate.get("score") or 0)
-            for candidate in review.schedule_a_candidates
-            if str(candidate.get("ftw_seq_no") or "").strip() != selected_seq
-        ]
-        if runner_scores and score - max(runner_scores) < 4:
-            return "The Schedule A match is too close to another candidate."
-        return None
+        return schedule_target_error(review)
 
     def _test_target_error(self, review: FTWilliamsReview) -> str | None:
         settings = self.settings
@@ -908,7 +881,7 @@ class FTWAutomationService:
             processing = FTWAutomationDecision(
                 status=FTWAutomationStatus.PROCESSING,
                 eligible=True,
-                reasons=["The verified demo filing is being sent through the guarded FT Williams workflow."],
+                reasons=["Eligible updates are being sent through the guarded FT Williams workflow."],
                 next_action="VERIFY_FTW_UPDATE",
                 policy_version=self.settings.ftw_automation_policy_version,
             )
@@ -922,6 +895,7 @@ class FTWAutomationService:
                 )
             )
             try:
+                selected_ids, include_brokers = automatic_selection(active_review)
                 updated_review = await self.review_service.approve_and_update(
                     filing_id,
                     reason=f"Automated demo-plan update ({decision.policy_version})",
@@ -929,13 +903,22 @@ class FTWAutomationService:
                     refresh_current_before_update=True,
                     run_edit_checks=True,
                     override_blockers=False,
+                    selected_field_ids=selected_ids,
+                    include_broker_updates=include_brokers,
                 )
                 if updated_review is None:
                     raise ValueError("FT Williams did not return an update result.")
+                updated_review.decision_policy_version = POLICY_VERSION
+                partial = bool(updated_review.update_verification_success and (unresolved_ordinary_fields(updated_review)
+                    or updated_review.broker_updates_pending
+                    or schedule_prerequisites(updated_review)
+                    or (updated_review.plan_year_conflict and not updated_review.plan_year_resolution)
+                    or any(f.decision == FTWFieldDecision.WILL_UPDATE and f.changed for f in updated_review.fields)))
+                updated_review.update_progress = 'PARTIAL' if partial else ('COMPLETE' if updated_review.update_verification_success else 'PENDING')
                 await self.repo.upsert_ftwilliams_review(updated_review)
                 refreshed_filing = await self.repo.get_filing(filing_id) or filing
                 completed = self.policy.evaluate(refreshed_filing, updated_review, fields)
-                if completed.status != FTWAutomationStatus.COMPLETED:
+                if completed.status != FTWAutomationStatus.COMPLETED and not partial:
                     completed = FTWAutomationDecision(
                         status=FTWAutomationStatus.FAILED,
                         eligible=False,
@@ -948,12 +931,12 @@ class FTWAutomationService:
                     AuditLog(
                         filing_id=filing_id,
                         event=(
-                            "FTW_AUTOMATION_COMPLETED"
+                            "FTW_AUTOMATION_PARTIAL" if partial else "FTW_AUTOMATION_COMPLETED"
                             if completed.status == FTWAutomationStatus.COMPLETED
                             else "FTW_AUTOMATION_FAILED"
                         ),
                         message=(
-                            "Automated FT Williams update was verified by read-back."
+                            "Independent updates were verified; unresolved fields remain unchanged." if partial else "Automated FT Williams update was verified by read-back."
                             if completed.status == FTWAutomationStatus.COMPLETED
                             else "Automated FT Williams update did not pass read-back verification."
                         ),
