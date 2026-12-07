@@ -65,3 +65,50 @@ class VerifiedEvidenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(summary['verified_update_count'], 5)
         review.update_verification_success = False
         self.assertIsNone(self.service.verified_outcome_summary(review)['verified_update_count'])
+
+    async def test_created_record_literal_value_uses_assigned_sequence(self):
+        review = FTWilliamsReview(filing_id='filing',ftw_seq_no='3',update_readback_observations=[
+            {'form_type':'SCHEDULE_A','expected_sequence':'2','actual_sequence':'2','values':{'Premium':'148982'}},
+            {'form_type':'SCHEDULE_A','expected_sequence':None,'actual_sequence':'3','values':{'Premium':'577'}}])
+        self.assertEqual(self.service.literal_readback_value(review,{'form_type':'SCHEDULE_A','tag':'Premium'}),'577')
+        for observations in [
+            [review.update_readback_observations[1]]*2,
+            [{'form_type':'SCHEDULE_A','expected_sequence':'2','actual_sequence':'3','values':{'Premium':'wrong'}}],
+            [{'form_type':'SCHEDULE_A','expected_sequence':'3','actual_sequence':'4','values':{'Premium':'wrong'}}],
+        ]:
+            with self.subTest(observations=observations):
+                review.update_readback_observations=observations
+                self.assertIsNone(self.service.literal_readback_value(review,{'form_type':'SCHEDULE_A','tag':'Premium'}))
+
+    async def test_filing_get_derives_missing_literal_value_without_rewriting_receipt(self):
+        from app.models import Filing
+        from app.api.filings import get_filing
+        repo=repositories.get_repository();filing=await repo.create_filing(Filing(file_name='created.pdf',content_type='application/pdf',file_size=1,s3_key='original'))
+        review=FTWilliamsReview(filing_id=filing.id,ftw_seq_no='3',year='2025',status='UPDATE_SENT',
+            update_verification_attempted=True,update_verification_success=True,
+            update_results=[{'form_type':'SCHEDULE_A','tag':'Premium','status':'VERIFIED','sent_value':'577','returned_value':None,'returned_value_source':'NOT_RETURNED'}],
+            update_readback_observations=[{'form_type':'SCHEDULE_A','expected_sequence':None,'actual_sequence':'3','values':{'Premium':'577'}}],
+            update_receipt=FTWilliamsUpdateReceipt(receipt_id='original-receipt',action='SCHEDULE_A_CREATED',verified_at='2026-12-07T15:48:22',year='2025',ftw_seq_no='3'))
+        await repo.upsert_ftwilliams_review(review)
+        before=(await repo.get_ftwilliams_review(filing.id)).model_dump(mode='json')
+        detail=await get_filing(filing.id)
+        self.assertEqual(detail.ftw_review.update_results[0]['returned_value'],'577')
+        self.assertEqual(detail.ftw_review.update_results[0]['returned_value_source'],'VENDOR_READBACK')
+        self.assertEqual(detail.ftw_review.update_receipt,review.update_receipt)
+        self.assertEqual((await repo.get_ftwilliams_review(filing.id)).model_dump(mode='json'),before)
+
+    async def test_projection_preserves_existing_values_and_ambiguous_or_unbound_evidence(self):
+        review=FTWilliamsReview(filing_id='filing',ftw_seq_no='3',year='2025',update_verification_attempted=True,update_verification_success=True,
+            update_results=[{'form_type':'SCHEDULE_A','tag':'Premium','status':'VERIFIED','returned_value':None}],
+            update_readback_observations=[{'form_type':'SCHEDULE_A','expected_sequence':None,'actual_sequence':'3','values':{'Premium':'577'}}],
+            update_receipt=FTWilliamsUpdateReceipt(receipt_id='original',action='SCHEDULE_A_CREATED',verified_at='2026-12-07T15:48:22',year='2025',ftw_seq_no='3'))
+        for value in ['', '100']:
+            case=review.model_copy(deep=True);case.update_results[0]['returned_value']=value
+            self.assertEqual(self.service.with_literal_readback_results(case).update_results[0]['returned_value'],value)
+        for changes in [
+            {'year':'2026'}, {'ftw_seq_no':'2'}, {'update_verification_success':False}, {'update_receipt':None},
+            {'update_readback_observations':review.update_readback_observations*2},
+            {'update_receipt':review.update_receipt.model_copy(update={'ftw_seq_no':None})},
+        ]:
+            case=review.model_copy(deep=True,update=changes)
+            self.assertIsNone(self.service.with_literal_readback_results(case).update_results[0]['returned_value'])

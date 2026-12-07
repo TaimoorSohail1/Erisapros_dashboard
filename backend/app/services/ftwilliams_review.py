@@ -4157,13 +4157,49 @@ class FTWilliamsReviewService:
 
     @staticmethod
     def literal_readback_value(review: FTWilliamsReview, result: dict) -> str | None:
+        def same_schedule(observation):
+            sequence = str(review.ftw_seq_no or '')
+            expected = str(observation.get('expected_sequence') or '')
+            actual = str(observation.get('actual_sequence') or '')
+            # A newly created record has no expected sequence in the sent
+            # payload. Bind its durable observation to the assigned record.
+            # A contradictory expected/actual pair never supplies evidence.
+            return bool(sequence and (
+                (expected == sequence and (not actual or actual == sequence))
+                or (not expected and actual == sequence)))
         observations = [o for o in review.update_readback_observations
             if o.get("form_type") == result.get("form_type")
             and (result.get("form_type") != FormType.SCHEDULE_A.value
-                 or str(o.get("expected_sequence") or "") == str(review.ftw_seq_no or ""))]
+                 or same_schedule(o))]
         if len(observations) != 1:
             return None
         return observations[0].get("values", {}).get(result.get("tag"))
+
+    @classmethod
+    def with_literal_readback_results(cls, review: FTWilliamsReview) -> FTWilliamsReview:
+        """Project legacy missing result values from durable verified evidence.
+
+        This is a read-only response projection: receipts, source choices and
+        stored update outcomes are neither rewritten nor sent again.
+        """
+        if (not review.update_receipt or not review.update_verification_attempted
+                or review.update_verification_success is not True):
+            return review
+        receipt = review.update_receipt
+        if (not review.year or receipt.year != review.year
+                or (receipt.ftw_plan_url and review.ftw_plan_url and receipt.ftw_plan_url != review.ftw_plan_url)):
+            return review
+        projected = review.model_copy(update={'update_results':deepcopy(review.update_results)})
+        for result in projected.update_results:
+            if result.get('status') != 'VERIFIED' or result.get('returned_value') is not None:
+                continue
+            if (result.get('form_type') == FormType.SCHEDULE_A.value
+                    and (not receipt.ftw_seq_no or receipt.ftw_seq_no != review.ftw_seq_no)):
+                continue
+            value = cls.literal_readback_value(review, result)
+            if value is not None:
+                result.update(returned_value=value, returned_value_source='VENDOR_READBACK')
+        return projected
 
     @staticmethod
     def verified_outcome_summary(review: FTWilliamsReview) -> dict:

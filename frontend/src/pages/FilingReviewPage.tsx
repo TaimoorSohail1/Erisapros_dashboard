@@ -1957,7 +1957,7 @@ function FTWUpdateSuccessNotice({
                   <tr key={result.field_id || result.tag || index}>
                     <th scope="row">{result.label}</th>
                     <td>{result.sent_value || "Blank"}</td>
-                    <td>{result.returned_value || "Blank"}</td>
+                    <td>{result.returned_value == null ? "Not returned" : result.returned_value || "Blank"}</td>
                     <td><span className={result.status === "VERIFIED" ? "receipt-status-verified" : "receipt-status-attention"}>{result.status === "VERIFIED" ? "Verified" : "Needs attention"}</span></td>
                   </tr>
                 ))}
