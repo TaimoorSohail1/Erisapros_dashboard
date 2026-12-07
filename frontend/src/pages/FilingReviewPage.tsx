@@ -376,6 +376,7 @@ export function FilingReviewPage() {
     ),
   ]);
   const brokerActionRequiredCount = brokerRoster ? (brokerRoster.mode === "REPLACE" && brokerRoster.destination_ready !== false ? 0 : 1) : brokerActionRequiredIndexes.size;
+  const brokerUpdatesPending = hasPendingBrokerUpdate(ftwReview, brokerActionRequiredCount);
   const hardValidationBlockerCount = fieldValidationBlockerRows.length + brokerValidationIssues.length;
   const actionRequiredCount = actionRequiredRows.length + brokerActionRequiredCount + (planYearConflictRequired ? 1 : 0);
   const actionRequiredLabels = [
@@ -388,6 +389,7 @@ export function FilingReviewPage() {
     ...(planYearConflictRequired ? ["Plan year selection"] : []),
   ].filter((label, index, labels) => Boolean(label) && labels.indexOf(label) === index);
   const verifiedUpdateComplete = isVerifiedFTWilliamsUpdate(ftwReview);
+  const verifiedNoChangeComplete = isVerifiedNoChange(filing);
   const displayRows = useMemo(() => {
     const needle = search.trim().toLowerCase();
     return visibleReviewRows.filter((row) => {
@@ -605,7 +607,7 @@ export function FilingReviewPage() {
   }
 
   function reviewBlockingFields() {
-    setActiveTab(!needsDecisionRows.length && !planYearConflictRequired && !brokerActionRequiredCount && stagedRowCount ? "WILL_UPDATE" : "NEEDS_DECISION");
+    setActiveTab(!needsDecisionRows.length && !planYearConflictRequired && !brokerActionRequiredCount && (stagedRowCount || brokerUpdatesPending) ? "WILL_UPDATE" : "NEEDS_DECISION");
     setStatusFilter("ALL");
     setPriorityFilter("ALL");
     setSectionFilter("ALL");
@@ -613,7 +615,7 @@ export function FilingReviewPage() {
     setContractTypeFilter("ALL");
     const target = planYearConflictRequired ? "plan-year-conflict"
       : actionRequiredRows.length ? "filing-review-table"
-      : brokerActionRequiredCount ? "schedule-a-broker-rows" : "filing-review-table";
+      : brokerActionRequiredCount || brokerUpdatesPending ? "schedule-a-broker-rows" : "filing-review-table";
     window.requestAnimationFrame(() => document.getElementById(target)?.scrollIntoView({ behavior: "smooth", block: "start" }));
   }
 
@@ -1188,6 +1190,8 @@ export function FilingReviewPage() {
           </details>
           {verifiedUpdateComplete ? (
             <span className="automation-no-action"><CheckCircle2 size={16} /> FT Williams verified</span>
+          ) : verifiedNoChangeComplete ? (
+            <span className="automation-no-action"><CheckCircle2 size={16} /> No changes needed</span>
           ) : (
             <button className="button" type="button" disabled={reviewInteractionBusy || Boolean(filing.automation_validation_run_id)} onClick={requestFtwSend}>
               {ftwSendBusy ? <InlineLoader label="Sending to FT Williams" /> : <><ShieldCheck size={16} /> Send to FT Williams</>}
@@ -1270,7 +1274,7 @@ export function FilingReviewPage() {
 
             <div className="approval-count-tabs">
               <ReviewCountTab active={activeTab === "NEEDS_DECISION"} icon={<AlertTriangle size={15} />} label={verifiedUpdateComplete ? "Review Notes" : "Decisions Needed"} count={actionRequiredCount - stagedRowCount} onClick={() => setActiveTab("NEEDS_DECISION")} />
-              <ReviewCountTab active={activeTab === "WILL_UPDATE"} label="Will Update FTW" count={willUpdateRows.length} onClick={() => setActiveTab("WILL_UPDATE")} />
+              <ReviewCountTab active={activeTab === "WILL_UPDATE"} label="Will Update FTW" count={willUpdateRows.length + Number(brokerUpdatesPending)} onClick={() => setActiveTab("WILL_UPDATE")} />
               <ReviewCountTab active={activeTab === "ALL"} icon={<ListChecks size={15} />} label="All Fields" count={reviewRows.length || totalFields} onClick={() => setActiveTab("ALL")} />
             </div>
 
@@ -1413,6 +1417,7 @@ export function FilingReviewPage() {
                 <SearchX size={18} />
                 {activeTab === "NEEDS_DECISION" && automationRequiresOperatorAction(filing, actionRequiredCount)
                   ? "No field decisions are required. Complete the workflow action above to continue."
+                  : activeTab === "WILL_UPDATE" && brokerUpdatesPending ? "Verified broker changes are listed below."
                   : "No fields match this view."}
               </div>
             ) : null}
@@ -1433,6 +1438,9 @@ export function FilingReviewPage() {
               ) : null}
             </div>
 
+            {activeTab === "WILL_UPDATE" && brokerUpdatesPending ? (
+              <PendingBrokerUpdateSummary review={ftwReview!} rows={scheduleABrokerRows} />
+            ) : null}
             {activeTab === "ALL" || (activeTab === "NEEDS_DECISION" && brokerActionRequiredCount > 0) ? (
               <ScheduleABrokerRowsPanel
                 busy={ftwBusy}
@@ -1715,7 +1723,7 @@ function AutomationWorkflowNotice({
   const waitingForManualSend = status === "SAFE_TO_SEND"
     && filing.automation_next_action === "MANUAL_SEND";
   const presentation = status === "COMPLETED"
-    ? { label: "Completed", title: "FT Williams update verified", tone: "ready" }
+    ? { label: "Completed", title: isVerifiedNoChange(filing) ? "No changes needed" : "FT Williams update verified", tone: "ready" }
     : waitingForManualSend
       ? {
           label: "Ready",
@@ -1744,6 +1752,7 @@ function AutomationWorkflowNotice({
               ? "All checks are complete. Review the changes below, then send them to FT Williams."
               : showReasonList
               ? "Automation paused safely. Review the pending decisions below to continue."
+              : isVerifiedNoChange(filing) ? "Verified values already match FT Williams. No update was sent."
               : reasons[0] || "No manual action is required while the automated workflow is running."}
           </p>
         </div>
@@ -1815,7 +1824,9 @@ function AutomationSimpleSummary({
         <h2>{completed ? "This filing is complete" : "No review is required right now"}</h2>
         <p>
           {completed
-            ? "ERISAPros verified the saved FT Williams values. The detailed comparison remains available for audit purposes."
+            ? isVerifiedNoChange(filing)
+              ? "Verified source values already match FT Williams. No update was sent. The detailed comparison remains available for audit purposes."
+              : "ERISAPros verified the saved FT Williams values. The detailed comparison remains available for audit purposes."
             : "ERISAPros is matching, validating, sending, and verifying this filing automatically. You can leave this page."}
         </p>
       </div>
@@ -1829,6 +1840,36 @@ function AutomationSimpleSummary({
       </button>
     </section>
   );
+}
+
+function isVerifiedNoChange(filing: FilingDetail | null | undefined) {
+  return Boolean(filing?.automation_status === "COMPLETED"
+    && filing.verified_update_action === "NO_CHANGE" && filing.verified_update_count === 0
+    && !filing.ftw_review?.broker_updates_pending);
+}
+
+function hasPendingBrokerUpdate(review: FTWilliamsReview | null | undefined, brokerDecisionCount: number) {
+  const roster = review?.schedule_a_broker_roster;
+  return Boolean(review?.broker_updates_pending && !brokerDecisionCount && roster?.mode === "REPLACE"
+    && (roster.state === "VERIFIED" || roster.state === "VERIFIED_EMPTY") && roster.destination_ready !== false);
+}
+
+function PendingBrokerUpdateSummary({review, rows}: {review: FTWilliamsReview; rows: ScheduleABrokerRow[]}) {
+  const roster = review.schedule_a_broker_roster!;
+  const paidRows = rows.filter(row => [row.commission_total, row.fee_total]
+    .some(value => Number(String(value || "0").replace(/[$,\s]/g, "")) !== 0));
+  return <section className="schedule-a-broker-panel card" id="schedule-a-broker-rows" aria-label="Pending verified broker update">
+    <h3>Verified broker update</h3>
+    <p>Existing brokers: {roster.existing_count}. Verified replacement: {roster.replacement_count}. This counts as one broker-list update. Normal filing and FT Williams write checks still apply.</p>
+    {review.ftw_editable !== true ? <p role="status">FT Williams has not confirmed this filing is editable. The verified broker changes cannot be sent yet.</p> : null}
+    {paidRows.length ? <div className="schedule-a-broker-table-wrap"><table className="schedule-a-broker-table">
+      <thead><tr><th>Broker / person</th><th>Address</th><th>Commission</th><th>Fees</th></tr></thead>
+      <tbody>{paidRows.map((row,index) => <tr key={index}><td>{row.name}</td>
+        <td>{[row.address_line_1,row.address_line_2,row.city,row.state,row.zip_code].filter(Boolean).join(", ")}</td>
+        <td>{row.commission_total ?? "Unconfirmed"}</td><td>{row.fee_total ?? "Unconfirmed"}</td></tr>)}</tbody>
+    </table></div> : <p>No brokers in the verified replacement list.</p>}
+    <p>Use All Fields to inspect the complete broker list.</p>
+  </section>;
 }
 
 function isVerifiedFTWilliamsUpdate(review: FTWilliamsReview | null | undefined) {

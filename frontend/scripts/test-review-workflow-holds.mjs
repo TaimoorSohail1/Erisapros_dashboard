@@ -11,7 +11,7 @@ import ts from "typescript";
 
 const source = await readFile(new URL("../src/pages/FilingReviewPage.tsx", import.meta.url), "utf8");
 const ast = ts.createSourceFile("review.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-const names = ["automationNeedsNoOperatorAction", "ScheduleAGroupOverview", "brokerRowValidationIssues", "AutomationWorkflowNotice", "PlanYearConflictPanel", "localAgentStatusLabel", "uniqueAutomationReasonLabels", "reviewBlockingFields", "groupForComparison", "reviewedStatusLabel", "isActionRequiredRow", "isDecisionTabRow", "ReviewDecisionTableRow"];
+const names = ["isVerifiedNoChange", "automationNeedsNoOperatorAction", "ScheduleAGroupOverview", "brokerRowValidationIssues", "AutomationWorkflowNotice", "PlanYearConflictPanel", "localAgentStatusLabel", "uniqueAutomationReasonLabels", "reviewBlockingFields", "groupForComparison", "reviewedStatusLabel", "isActionRequiredRow", "isDecisionTabRow", "ReviewDecisionTableRow"];
 const declarations = [];
 function collect(node) {
   if (ts.isFunctionDeclaration(node) && names.includes(node.name?.text)) declarations.push(node);
@@ -25,7 +25,7 @@ const context = {
   formatFilingDisplayName: (name) => name,
   React, ...icons, planYearConflictRequired: true, actionRequiredRows: [], brokerActionRequiredCount: 1,
   Link: ({ to, children, ...props }) => React.createElement("a", { href: to, ...props }, children),
-  needsDecisionRows: [], stagedRowCount: 0,
+  needsDecisionRows: [], stagedRowCount: 0, brokerUpdatesPending: false,
   setActiveTab() {}, setStatusFilter() {}, setPriorityFilter() {}, setSectionFilter() {},
   setFormFilter() {}, setContractTypeFilter() {},
 };
@@ -149,6 +149,11 @@ assert.equal(destinations.at(-1), "schedule-a-broker-rows");
 context.actionRequiredRows = [{ label: "Premium" }];
 api.reviewBlockingFields();
 assert.equal(destinations.at(-1), "filing-review-table");
+context.actionRequiredRows = [];
+context.brokerActionRequiredCount = 0;
+context.brokerUpdatesPending = true;
+api.reviewBlockingFields();
+assert.equal(destinations.at(-1), "schedule-a-broker-rows", "A workflow prerequisite must reveal pending verified broker writes even with zero scalar decisions.");
 const root = createRoot(document.getElementById("root"));
 const props = { conflict: { worksheet_begin: "01/01/2025", ftw_form_begin: "10/01/2025" }, onResolve: (value) => actions.push(value) };
 await act(async () => root.render(React.createElement(api.PlanYearConflictPanel, { ...props, busy: true })));
