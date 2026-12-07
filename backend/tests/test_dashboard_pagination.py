@@ -70,13 +70,27 @@ def test_invalid_page_inputs_rejected():
         dashboard_page([], page_size=432)
 
 
+def test_duplicate_packages_keep_latest_record_before_filtering_and_counting():
+    old = filing("Company", 1, status="NEEDS_REVIEW").model_copy(update={"s3_key": "sharefile-package/same"})
+    new = filing("Company", 2, status="APPROVED").model_copy(update={"s3_key": old.s3_key,
+        "updated_at": old.updated_at + timedelta(seconds=1)})
+    page = dashboard_page([old, new])
+    assert page["total_filings"] == page["totals"]["filings"] == 1
+    assert page["totals"]["ready_to_send"] == 1
+    assert dashboard_page([old, new], status="NEEDS_REVIEW")["total_filings"] == 0
+    assert [f["id"] for f in dashboard_company_filings([old, new], "Company")] == [new.id]
+
+
 def test_http_routes_validate_filters_and_resolve_before_filing_id(monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from app.api import filings
-    from unittest.mock import AsyncMock
+    from app.repositories import MemoryRepository
     rows = [filing(f"Company {i}", i) for i in range(60)]
-    monkeypatch.setattr(filings, "list_filings", AsyncMock(return_value={"filings": rows}))
+    repo = MemoryRepository()
+    repo.filings = {row.id: row for row in rows}
+    monkeypatch.setattr(filings, "get_repository", lambda: repo)
+    monkeypatch.setattr("app.repositories.get_repository", lambda: repo)
     app = FastAPI()
     app.include_router(filings.router)
     with TestClient(app) as client:

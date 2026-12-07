@@ -281,6 +281,13 @@ class Repository:
     async def list_filings(self) -> list[Filing]: ...
     async def list_filing_package_summaries(self) -> list[Filing]: ...
     async def list_dashboard_filings(self) -> list[Filing]: ...
+    async def get_dashboard_page(self, *, page=1, page_size=25, **filters):
+        from app.services.dashboard import dashboard_page
+        return dashboard_page(await self.list_dashboard_filings(), page=page, page_size=page_size, **filters)
+
+    async def get_dashboard_company(self, company_key, **filters):
+        from app.services.dashboard import dashboard_company_filings
+        return dashboard_company_filings(await self.list_dashboard_filings(), company_key, **filters)
     async def get_filing(self, filing_id: str) -> Filing | None: ...
     async def get_filings_by_ids(self, filing_ids: set[str]) -> list[Filing]: ...
     async def update_filing(self, filing_id: str, values: dict) -> Filing | None: ...
@@ -630,6 +637,14 @@ class MongoRepository(Repository):
             projection,
         ).sort("created_at", -1).to_list(100)
         return [from_mongo(doc, Filing) for doc in docs]
+
+    async def get_dashboard_page(self, *, page=1, page_size=25, **filters):
+        from app.services.dashboard_mongo import mongo_dashboard_page
+        return await mongo_dashboard_page(self, page=page, page_size=page_size, **filters)
+
+    async def get_dashboard_company(self, company_key, **filters):
+        from app.services.dashboard_mongo import mongo_dashboard_company
+        return await mongo_dashboard_company(self, company_key, **filters)
 
     async def list_dashboard_filings(self) -> list[Filing]:
         # The dashboard does not need extraction payloads, worksheet tables,
