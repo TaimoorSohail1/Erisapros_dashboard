@@ -145,23 +145,16 @@ def dashboard_filters(
 @router.get("/dashboard")
 async def get_dashboard_page(page: int = Query(1, ge=1), page_size: int = Query(25, ge=10, le=50),
                              filters: dict = Depends(dashboard_filters)):
-    from app.services.dashboard import dashboard_page, dashboard_snapshot
     if page_size not in {10, 25, 50}:
         raise HTTPException(status_code=422, detail="Company page size must be 10, 25, or 50")
-    async def load():
-        return (await list_filings())["filings"]
-    rows = await dashboard_snapshot(get_repository(), load)
-    return dashboard_page(rows, page=page, page_size=page_size, **filters)
+    return await retry_repository_read(lambda repo: repo.get_dashboard_page(page=page, page_size=page_size, **filters))
 
 
 @router.get("/dashboard/company")
 async def get_dashboard_company(company_key: str = Query(..., min_length=1, max_length=500),
                                 filters: dict = Depends(dashboard_filters)):
-    from app.services.dashboard import dashboard_company_filings, dashboard_snapshot
-    async def load():
-        return (await list_filings())["filings"]
-    rows = await dashboard_snapshot(get_repository(), load)
-    return {"filings": dashboard_company_filings(rows, company_key, **filters)}
+    rows = await retry_repository_read(lambda repo: repo.get_dashboard_company(company_key, **filters))
+    return {"filings": rows}
 
 
 @router.get("/{filing_id}", response_model=FilingDetail)

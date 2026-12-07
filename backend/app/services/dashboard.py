@@ -70,8 +70,19 @@ def _order(filing):
 
 
 def _visible(rows):
-    return [f for f in rows if f.intake_source != "MANUAL"
-            and f.status not in {"DELETED", "SUPERSEDED"} and not f.schedule_a_parent_filing_id]
+    visible = [f for f in rows if f.intake_source != "MANUAL"
+               and f.status not in {"DELETED", "SUPERSEDED"} and not f.schedule_a_parent_filing_id]
+    latest = {}
+    for filing in visible:
+        key = next((str(d["package_key"]) for d in filing.package_documents if d.get("package_key")), None)
+        if key is None and filing.s3_key.startswith("sharefile-package/"):
+            key = filing.s3_key.removeprefix("sharefile-package/")
+        key = ("package", key) if key is not None else ("filing", filing.id)
+        previous = latest.get(key)
+        order = lambda item: (_timestamp(item.updated_at), _timestamp(item.created_at), item.id or "")
+        if previous is None or order(filing) > order(previous):
+            latest[key] = filing
+    return list(latest.values())
 
 
 def _matches(f, *, search="", status="ALL", contract="ALL", lifecycle="ALL", since=None):
