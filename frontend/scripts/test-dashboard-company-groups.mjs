@@ -73,8 +73,8 @@ assert.match(
 );
 assert.match(
   page,
-  /item\.status === "NEEDS_REVIEW" && item\.automation_status !== "COMPLETED"/,
-  "Completed automation must not remain in the Needs Review KPI.",
+  /value=\{totals\.needs_review\}/,
+  "Needs Review KPI must use the server total; completed exclusion is covered by backend pagination tests.",
 );
 assert.match(
   page,
@@ -84,8 +84,8 @@ assert.match(
 
 assert.match(
   page,
-  /groupFilingsByCompany\(filteredFilings\)/,
-  "Filtered filings should be grouped by company before pagination.",
+  /getDashboardPage\(params, controller\.signal\)/,
+  "Company filtering and pagination must happen on the server; runtime pagination tests cover page navigation.",
 );
 assert.match(
   page,

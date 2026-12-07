@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "../router";
-import { deleteFiling, listFilings } from "../api";
+import { deleteFiling, getDashboardCompany, getDashboardPage, type DashboardCompanySummary, type DashboardPageResponse } from "../api";
 import type { Filing, FilingStatus, FTWAutomationStatus, ScheduleAContractType } from "../types";
 import { StatusBadge } from "../ui/StatusBadge";
 import { InlineLoader, Skeleton } from "../ui/Loading";
@@ -42,6 +42,7 @@ type DashboardCompanyGroup = {
   key: string;
   name: string;
   filings: Filing[];
+  summary?: DashboardCompanySummary;
 };
 
 export function DashboardPage() {
@@ -63,29 +64,42 @@ export function DashboardPage() {
   const [deleteError, setDeleteError] = useState("");
   const [deletingFilingId, setDeletingFilingId] = useState<string | null>(null);
   const previousFilingsRef = useRef<Filing[] | null>(null);
+  const [dashboard, setDashboard] = useState<DashboardPageResponse | null>(null);
+  const [retry, setRetry] = useState(0);
+  const [companyLoading, setCompanyLoading] = useState(false);
+  const [companyErrors, setCompanyErrors] = useState<Record<string, string>>({});
+  const filterParams = useMemo(() => {
+    const params = new URLSearchParams({ search, status: statusFilter, contract: contractTypeFilter, lifecycle: lifecycleFilter });
+    if (dateFilter !== "ALL") {
+      const since = new Date();
+      since.setHours(0, 0, 0, 0);
+      if (dateFilter !== "TODAY") since.setDate(since.getDate() - (dateFilter === "LAST_7" ? 6 : 29));
+      params.set("since", since.toISOString());
+    }
+    return params.toString();
+  }, [search, statusFilter, contractTypeFilter, lifecycleFilter, dateFilter]);
 
   useEffect(() => {
     let active = true;
     let requestInFlight = false;
     let timer: number | undefined;
+    const controller = new AbortController();
 
     async function load({ announceChanges = false }: { announceChanges?: boolean } = {}) {
       if (requestInFlight) return;
       requestInFlight = true;
       let nextPollMs = DASHBOARD_IDLE_POLL_MS;
       try {
-        const rows = await listFilings();
+        const params = new URLSearchParams(filterParams);
+        params.set("page", String(currentPage));
+        params.set("page_size", String(rowsLimit));
+        const result = await getDashboardPage(params, controller.signal);
         if (!active) return;
-        const shareFileRows = rows.filter((item) => item.intake_source !== "MANUAL");
-        const toastMessage = announceChanges ? dashboardChangeToast(previousFilingsRef.current, shareFileRows) : null;
-        previousFilingsRef.current = shareFileRows;
-        setFilings(shareFileRows);
-        nextPollMs = shareFileRows.some(
-          (item) => isProcessingStatus(item.status) || automationIsActive(item.automation_status),
-        )
+        setDashboard(result);
+        setMessage("");
+        nextPollMs = result.companies.some((group) => group.summary.automation_active)
           ? DASHBOARD_ACTIVE_POLL_MS
           : DASHBOARD_IDLE_POLL_MS;
-        if (toastMessage) setToast(toastMessage);
       } catch (error) {
         if (active) setMessage(error instanceof Error ? error.message : "Could not load filings");
       } finally {
@@ -98,56 +112,61 @@ export function DashboardPage() {
     void load();
     return () => {
       active = false;
+      controller.abort();
       if (timer) window.clearTimeout(timer);
     };
-  }, []);
+  }, [filterParams, currentPage, rowsLimit, retry]);
 
-  const sortedFilings = useMemo(
-    () => [...filings].sort(compareDashboardFilings),
-    [filings],
-  );
-  const needsReview = filings.filter(
-    (item) => item.status === "NEEDS_REVIEW" && item.automation_status !== "COMPLETED",
-  );
-  const readyToSend = filings.filter((item) => item.status === "APPROVED");
-  const allCompanyGroups = useMemo(() => groupFilingsByCompany(sortedFilings), [sortedFilings]);
+  const totalCompanies = dashboard?.total_companies || 0;
+  const totalFilings = dashboard?.total_filings || 0;
+  const totals = dashboard?.totals || { companies: 0, filings: 0, needs_review: 0, ready_to_send: 0 };
+  const totalPages = Math.max(1, Math.ceil(totalCompanies / rowsLimit));
+  const pageStartIndex = totalCompanies ? ((dashboard?.page || 1) - 1) * rowsLimit : 0;
+  const pageEndIndex = Math.min(pageStartIndex + rowsLimit, totalCompanies);
+  const visibleGroups: DashboardCompanyGroup[] = (dashboard?.companies || []).map((group) => ({
+    ...group, filings: filings.filter((filing) => filingCompanyGroupKey(filing) === group.key),
+  }));
 
-  const filteredFilings = useMemo(() => {
-    const needle = search.trim().toLowerCase();
-    return sortedFilings
-      .filter((filing) => {
-        const displayName = formatFilingDisplayName(filing.file_name);
-        const haystack = [
-          filing.file_name,
-          displayName,
-          filingClientName(filing),
-          filingPlanIdentity(filing),
-          filing.dashboard_plan_name || xmlValue(filing.proposed_xml, "PlanName"),
-        ].join(" ").toLowerCase();
-        const matchesSearch = !needle || haystack.includes(needle);
-        const matchesStatus = statusFilter === "ALL" || filing.status === statusFilter;
-        const matchesDate = matchesDateFilter(filing.created_at, dateFilter);
-        const matchesContractType = contractTypeFilter === "ALL" || (filing.schedule_a_contract_type || "UNKNOWN") === contractTypeFilter;
-        const completed = filing.automation_status === "COMPLETED";
-        const matchesLifecycle = lifecycleFilter === "ALL"
-          || (lifecycleFilter === "COMPLETED" ? completed : !completed);
-        return matchesSearch && matchesStatus && matchesDate && matchesContractType && matchesLifecycle;
-      });
-  }, [contractTypeFilter, dateFilter, lifecycleFilter, search, sortedFilings, statusFilter]);
-
-  const groupedFilings = useMemo(() => groupFilingsByCompany(filteredFilings), [filteredFilings]);
-  const totalPages = Math.max(1, Math.ceil(groupedFilings.length / rowsLimit));
-  const pageStartIndex = groupedFilings.length ? (currentPage - 1) * rowsLimit : 0;
-  const pageEndIndex = Math.min(pageStartIndex + rowsLimit, groupedFilings.length);
-  const visibleGroups = groupedFilings.slice(pageStartIndex, pageEndIndex);
+  useEffect(() => {
+    let active = true;
+    const controller = new AbortController();
+    const keys = (dashboard?.companies || []).filter((group) => expandedGroupKeys.has(group.key)).map((group) => group.key);
+    if (!keys.length) { setCompanyLoading(false); return; }
+    setCompanyLoading(true);
+    setCompanyErrors({});
+    async function loadCompanies() {
+      const results = new Map<string, Filing[]>();
+      const pending = [...keys];
+      // Expanding a page must not start 50 simultaneous requests.
+      await Promise.all(Array.from({ length: Math.min(4, keys.length) }, async () => {
+        while (active && pending.length) {
+          const key = pending.shift()!;
+          const params = new URLSearchParams(filterParams);
+          params.set("company_key", key);
+          try {
+            const rows = await getDashboardCompany(params, controller.signal);
+            if (active) results.set(key, rows);
+          } catch (error) {
+            if (active) setCompanyErrors((current) => ({ ...current, [key]: error instanceof Error ? error.message : "Could not load company filings" }));
+          }
+        }
+      }));
+      if (active) {
+        setFilings((current) => [...current.filter((f) => !results.has(filingCompanyGroupKey(f))), ...[...results.values()].flat()]);
+        setCompanyLoading(false);
+      }
+    }
+    void loadCompanies();
+    return () => { active = false; controller.abort(); };
+  }, [dashboard, expandedGroupKeys, filterParams, retry]);
 
   useEffect(() => {
     setCurrentPage(1);
   }, [search, statusFilter, dateFilter, contractTypeFilter, lifecycleFilter, rowsLimit]);
 
   useEffect(() => {
-    setCurrentPage((page) => Math.min(page, totalPages));
-  }, [totalPages]);
+    if (dashboard) setCurrentPage((page) => Math.min(page, totalPages));
+  }, [dashboard, totalPages]);
 
   useEffect(() => {
     try {
@@ -181,6 +200,7 @@ export function DashboardPage() {
         message: `${formatFilingDisplayName(target.file_name)} was removed from ERISAPros only. ShareFile was not changed.`,
       });
       setDeleteTarget(null);
+      setRetry((value) => value + 1);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Could not remove this filing from the dashboard.";
       setDeleteError(message);
@@ -225,20 +245,20 @@ export function DashboardPage() {
         />
       ) : null}
       <section className="dashboard-kpi-grid">
-        <DashboardKpi loading={initialLoading} icon={<FileText size={24} />} value={filings.length} label="Total Filings" tone="info" note="Tracked packages" />
-        <DashboardKpi loading={initialLoading} icon={<HelpCircle size={24} />} value={needsReview.length} label="Needs Review" tone="warn" note={filings.length ? `${Math.round((needsReview.length / filings.length) * 100)}% of total` : "0% of total"} />
-        <DashboardKpi loading={initialLoading} icon={<CheckCircle2 size={24} />} value={readyToSend.length} label="Ready to Send" tone="ready" note={filings.length ? `${Math.round((readyToSend.length / filings.length) * 100)}% of total` : "0% of total"} />
+        <DashboardKpi loading={initialLoading} icon={<FileText size={24} />} value={totals.filings} label="Total Filings" tone="info" note="Tracked packages" />
+        <DashboardKpi loading={initialLoading} icon={<HelpCircle size={24} />} value={totals.needs_review} label="Needs Review" tone="warn" note={totals.filings ? `${Math.round((totals.needs_review / totals.filings) * 100)}% of total` : "0% of total"} />
+        <DashboardKpi loading={initialLoading} icon={<CheckCircle2 size={24} />} value={totals.ready_to_send} label="Ready to Send" tone="ready" note={totals.filings ? `${Math.round((totals.ready_to_send / totals.filings) * 100)}% of total` : "0% of total"} />
         <DashboardKpi loading={!ftwFailuresState.updatedAt && ftwFailuresState.loading} icon={<XCircle size={24} />} value={ftwFailureCount} label="FTW Failed" tone="danger" featured={ftwFailureCount > 0} note={ftwFailureCount ? "Needs attention" : "Clear"} />
       </section>
 
-      {message ? <div className="dashboard-message card">{message}</div> : null}
+      {message ? <div className="dashboard-message card">{message} <button className="button secondary" onClick={() => setRetry((value) => value + 1)}>Retry</button></div> : null}
 
       <div className="dashboard-workbench">
         <section className="dashboard-table-panel card">
           <div className="dashboard-table-head">
             <div>
               <h2>Companies &amp; Filings</h2>
-              <p>{initialLoading ? "Loading ShareFile packages…" : `${allCompanyGroups.length} compan${allCompanyGroups.length === 1 ? "y" : "ies"} · ${filings.length} filing${filings.length === 1 ? "" : "s"}`}</p>
+              <p>{initialLoading ? "Loading ShareFile packages…" : `${totals.companies} compan${totals.companies === 1 ? "y" : "ies"} · ${totals.filings} filing${totals.filings === 1 ? "" : "s"}`}</p>
             </div>
             <div className="dashboard-table-controls">
               <FilterDropdown
@@ -337,6 +357,8 @@ export function DashboardPage() {
                         key={`company-${group.key}`}
                         onToggle={() => toggleCompanyGroup(group.key)}
                       />,
+                      ...(expanded && companyErrors[group.key] ? [<tr key={`error-${group.key}`}><td colSpan={8}>{companyErrors[group.key]} <button onClick={() => setRetry((value) => value + 1)}>Retry</button></td></tr>] : []),
+                      ...(expanded && !group.filings.length && companyLoading ? [<tr key={`loading-${group.key}`}><td colSpan={8}><InlineLoader label="Loading company filings" /></td></tr>] : []),
                       ...(expanded
                         ? group.filings.map((filing) => (
                           <DashboardFilingRow
@@ -358,7 +380,7 @@ export function DashboardPage() {
           ) : null}
 
           <div className="dashboard-table-footer">
-            <span>{initialLoading ? <InlineLoader label="Loading filings" /> : <>Showing {groupedFilings.length ? pageStartIndex + 1 : 0}-{pageEndIndex} of {groupedFilings.length} compan{groupedFilings.length === 1 ? "y" : "ies"} · {filteredFilings.length} filing{filteredFilings.length === 1 ? "" : "s"}</>}</span>
+            <span>{initialLoading ? <InlineLoader label="Loading filings" /> : <>Showing {totalCompanies ? pageStartIndex + 1 : 0}-{pageEndIndex} of {totalCompanies} compan{totalCompanies === 1 ? "y" : "ies"} · {totalFilings} filing{totalFilings === 1 ? "" : "s"}</>}</span>
             <div>
               <button
                 className="button secondary"
@@ -589,10 +611,12 @@ function DashboardCompanyRow({
 }) {
   const summary = dashboardCompanySummary(group);
   const coverage = dashboardCompanyCoverage(group);
-  const decisions = group.filings.reduce((total, filing) => total + filingDecisionCount(filing), 0);
-  const blocked = group.filings.reduce((total, filing) => total + (filing.blocked_field_count || 0), 0);
+  const decisions = group.summary?.decisions ?? group.filings.reduce((total, filing) => total + filingDecisionCount(filing), 0);
+  const blocked = group.summary?.blocked ?? group.filings.reduce((total, filing) => total + (filing.blocked_field_count || 0), 0);
+  const filingCount = group.summary?.filing_count ?? group.filings.length;
   const latestFiling = group.filings[0];
-  const planIdentities = new Set(group.filings.map(filingPlanIdentity).filter((value) => value !== "Plan pending"));
+  const latestDate = group.summary?.latest_created_at || latestFiling.created_at;
+  const planIdentities = new Set(group.summary?.plans ?? group.filings.map(filingPlanIdentity).filter((value) => value !== "Plan pending"));
   return (
     <tr className={`dashboard-company-row dashboard-company-${summary.tone}`}>
       <td>
@@ -609,13 +633,13 @@ function DashboardCompanyRow({
           <span className="dashboard-company-icon"><Building2 size={20} /></span>
           <span>
             <strong>{group.name}</strong>
-            <small>{group.filings.length} Schedule A filing{group.filings.length === 1 ? "" : "s"}</small>
+            <small>{filingCount} Schedule A filing{filingCount === 1 ? "" : "s"}</small>
           </span>
         </button>
       </td>
       <td>
         <div className="dashboard-company-plan-summary">
-          <strong>{planIdentities.size || group.filings.length} plan{(planIdentities.size || group.filings.length) === 1 ? "" : "s"}</strong>
+          <strong>{planIdentities.size || filingCount} plan{(planIdentities.size || filingCount) === 1 ? "" : "s"}</strong>
           <small>{planIdentities.size === 1 ? [...planIdentities][0] : "Multiple plans / contracts"}</small>
         </div>
       </td>
@@ -643,13 +667,13 @@ function DashboardCompanyRow({
       </td>
       <td>
         <div className="dashboard-uploaded-on">
-          <span>{shortDate(latestFiling.created_at)}</span>
-          <small>Latest {shortTime(latestFiling.created_at)}</small>
+          <span>{shortDate(latestDate)}</span>
+          <small>Latest {shortTime(latestDate)}</small>
         </div>
       </td>
       <td>
         <button className="button dashboard-company-open-button" onClick={onToggle} type="button">
-          {expanded ? "Close" : "Open"} <span aria-hidden="true">({group.filings.length})</span>
+          {expanded ? "Close" : "Open"} <span aria-hidden="true">({filingCount})</span>
         </button>
       </td>
       <td className="more-col" />
@@ -1212,6 +1236,15 @@ function filingCompanyGroupKey(filing: Filing) {
 }
 
 function dashboardCompanySummary(group: DashboardCompanyGroup) {
+  if (group.summary) {
+    const s = group.summary;
+    if (s.completed === s.filing_count) return { label: "Completed", detail: "All filings completed", tone: "ready" as const };
+    if (s.failed) return { label: "Needs attention", detail: `${s.failed} filing${s.failed === 1 ? "" : "s"} failed`, tone: "danger" as const };
+    if (s.needs_review) return { label: "Needs review", detail: `${s.needs_review} filing${s.needs_review === 1 ? " requires" : "s require"} decisions`, tone: "warn" as const };
+    if (s.processing) return { label: "Processing", detail: `${s.processing} filing${s.processing === 1 ? "" : "s"} in progress`, tone: "info" as const };
+    if (s.ready === s.filing_count) return { label: "Ready", detail: "All filings reviewed", tone: "ready" as const };
+    return { label: "In progress", detail: `${s.ready} of ${s.filing_count} ready`, tone: "info" as const };
+  }
   const completed = group.filings.filter((filing) => filing.automation_status === "COMPLETED").length;
   const activeFilings = group.filings.filter((filing) => filing.automation_status !== "COMPLETED");
   const failed = activeFilings.filter((filing) => filing.status === "FAILED" || filing.status === "REJECTED").length;
@@ -1228,6 +1261,13 @@ function dashboardCompanySummary(group: DashboardCompanyGroup) {
 }
 
 function dashboardCompanyCoverage(group: DashboardCompanyGroup) {
+  if (group.summary) {
+    const s = group.summary;
+    if (!s.measured) return { headline: "Coverage pending", detail: "Available after extraction", pending: true, barClass: "confidence-missing", width: "0%" };
+    const completion = s.field_total ? s.found / s.field_total : 0;
+    return { headline: `${s.found} of ${s.field_total} fields`, detail: `${percent(completion)} complete · ${s.measured}/${s.filing_count} measured`,
+      pending: false, barClass: completion >= 0.8 ? "confidence-medium" : completion > 0 ? "confidence-low" : "confidence-missing", width: percent(completion) };
+  }
   const measuredFilings = group.filings.filter((filing) => !dashboardPipelineStage(filing).pendingMetrics);
   if (!measuredFilings.length) {
     return {
