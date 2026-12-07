@@ -129,3 +129,36 @@ def test_stored_contract_recovery_preserves_reviewer_choice_and_other_errors():
     held = field.model_copy(update={'validation_results':[ExtractionValidationResult(validator='unrelated_source_error',status='ERROR',reason='Needs separate evidence')]})
     corrected = benefit_identity_updates(content,pages,[held])[0][1]
     assert corrected.proposed_value == '' and corrected.status == ExtractedFieldStatus.LOW_CONFIDENCE
+
+
+def test_stored_lettered_premium_replaces_wrong_excerpt_after_grouping():
+    from app.models import ExtractedField, ExtractedFieldStatus, FormType, DocumentType, ExtractionValidationResult
+    from app.services.schedule_a_benefit_identity import benefit_identity_updates
+    field = ExtractedField(filing_id='test', source_field_name='10a. Total premiums or subscription charges paid to carrier',
+        normalized_field_name='premium', mapped_rule_key='schedule_a_part_iii_10a_total_premiums_or_subscription_charges_paid_to_carrier',
+        value='577', proposed_value='', page=1, source_text='Insurance Fees and Commissions Paid',
+        form_type=FormType.SCHEDULE_A, source_document_type=DocumentType.SCHEDULE_A,
+        status=ExtractedFieldStatus.LOW_CONFIDENCE,
+        status_reason='Extraction requires review; automatic proposal withheld. The available source text disagrees with the extracted value.',
+        validation_results=[ExtractionValidationResult(validator='source_value_conflict', status='ERROR', reason='The available source text disagrees with the extracted value.')])
+    content = packet('5892_200');pages = extract_pdf_layout_text_pages(content)
+    updates = benefit_identity_updates(content, pages, [field])
+    assert len(updates) == 1
+    recovered = updates[0][1]
+    assert recovered.value == recovered.proposed_value == '577'
+    assert recovered.status == ExtractedFieldStatus.MATCHED
+    assert 'Nonexperience-Rated' in recovered.source_text and '$577' in recovered.source_text
+    assert not any(v.status == 'ERROR' for v in recovered.validation_results)
+    for change in [{'status':ExtractedFieldStatus.EDITED}, {'keep_current_context':{'value':'577'}}]:
+        assert benefit_identity_updates(content,pages,[field.model_copy(update=change)]) == []
+
+
+@pytest.mark.parametrize('old,new', [
+    ('Nonexperience-Rated', 'Experience-Rated'),
+    ('$577', '$577\n(a) Total Premiums or Subscription Charges Paid $578'),
+    ('$577', '$577\nUnassigned additional premium $100'),
+])
+def test_lettered_premium_does_not_accept_ambiguous_financial_sections(old,new):
+    from app.services.schedule_a_lettered_coverage import lettered_coverage_identity
+    content = packet('5892_200',replace={old:new})
+    assert not any(f.field_name.startswith('10a.') for f in lettered_coverage_identity(content,extract_pdf_layout_text_pages(content)))

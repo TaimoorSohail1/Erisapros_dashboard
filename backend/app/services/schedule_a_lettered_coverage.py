@@ -53,6 +53,17 @@ def lettered_coverage_header(text):
             'quotes': [m[0].strip() for m in matches] + [period[0].strip()] * 2}
 
 
+def _nonexperience_premium(text):
+    boundary = _one(r'^\s*PART\s+III\s*:\s*Welfare\s+Benefit\s+Contract\s+Information\s*$', text)
+    if boundary is None:
+        return None
+    # The whole financial section must have one explicit nonexperience role.
+    # Unknown continuations and duplicate amounts cannot corroborate it.
+    return re.fullmatch(r'\s*7[.)]\s*\(b\)\s*(?:X\s+)?Dental\s+(?:X\s+)?Vision\s*'
+        r'9[.)]\s*Nonexperience-Rated\s+Contracts\s*\(a\)\s*Total\s+Premiums\s+or\s+Subscription\s+Charges\s+Paid\s+'
+        r'\$\s*(\d+(?:,\d{3})*(?:\.\d{2})?)\s*', text[boundary.end():], re.I)
+
+
 def lettered_coverage_identity(content, pages):
     # A whole packet cannot supply one scalar set. Group it first.
     if len(pages) != 1 or pages[0][0] != 1:
@@ -77,10 +88,18 @@ def lettered_coverage_identity(content, pages):
     labels = ['1a. Name of Insurance Company', '1b. Insurance Carrier EIN', '1c. NAIC Code',
               '1d. Contract/Policy Number', '1e. Persons Covered (End of Policy Year)',
               '1f. Policy Year Beginning Date', '1g. Policy Year Ending Date']
-    return [NormalizedExtractionField(field_name=label, value=value, candidate_values=[value],
+    fields = [NormalizedExtractionField(field_name=label, value=value, candidate_values=[value],
                 confidence=.99, page=1, source_text=quote,
                 evidence=[SourceEvidence(provider='Independent complete lettered Coverage roles', page=1, source_text=quote)])
             for label, value, quote in zip(labels, selected['values'], selected['quotes'])]
+    premium, peer_premium = _nonexperience_premium(pages[0][1]), _nonexperience_premium(other)
+    if premium is not None and peer_premium is not None and premium[1] == peer_premium[1]:
+        quote = premium[0].strip()
+        fields.append(NormalizedExtractionField(
+            field_name='10a. Total premiums or subscription charges paid to carrier',
+            value=premium[1], candidate_values=[premium[1]], confidence=.99, page=1, source_text=quote,
+            evidence=[SourceEvidence(provider='Independent complete lettered nonexperience premium role',page=1,source_text=quote)]))
+    return fields
 
 
 def _commission_block(text):
@@ -107,9 +126,7 @@ def _commission_block(text):
     # Only the known bounded checkbox line and labelled nonexperience premium
     # may follow this recipient block. Unknown fees, addenda or other amounts
     # must remain unresolved rather than being silently declared absent.
-    financial = re.fullmatch(r'\s*7[.)]\s*\(b\)\s*(?:X\s+)?Dental\s+(?:X\s+)?Vision\s*'
-        +r'9[.)]\s*Nonexperience-Rated\s+Contracts\s*\(a\)\s*Total\s+Premiums\s+or\s+Subscription\s+Charges\s+Paid\s+'
-        +money+r'\s*', text[end.end():], re.I)
+    financial = _nonexperience_premium(text)
     if not financial:
         return None
     # All original currency tokens belong to the section total, recipient
