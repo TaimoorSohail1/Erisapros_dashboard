@@ -19,7 +19,7 @@ def source(period='03/01/2025-02/28/2026', extra=''):
         'c NAIC 12345', 'd Contract ID Number 000042', 'Contracts 167',
         'e Number of persons covered 314', 'f Policy from/to '+period,
         '2 Insurance Fees and Commissions:', 'Part III: Welfare Benefit Contract Information']
-    if extra: lines.append(extra)
+    if extra: lines.extend(extra.splitlines())
     writer=PdfWriter();page=writer.add_blank_page(width=612,height=792)
     font=DictionaryObject({NameObject('/Type'):NameObject('/Font'),NameObject('/Subtype'):NameObject('/Type1'),NameObject('/BaseFont'):NameObject('/Courier')})
     page[NameObject('/Resources')]=DictionaryObject({NameObject('/Font'):DictionaryObject({NameObject('/F1'):writer._add_object(font)})})

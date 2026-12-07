@@ -48,7 +48,9 @@ def parent_field_binding(fields):
 
 def group_documents(documents,selected,*,name,key,sha,size):
     # Child views must never be rediscovered as ShareFile intake packages.
-    identity_keys={'document_type','file_name','content_type','file_size','s3_key','s3_bucket','storage_path','source_sha256'}
+    # Filing year is comparison context, not ShareFile intake identity. Losing
+    # it sends fiscal-year child views to the policy-ending/default year.
+    identity_keys={'document_type','file_name','content_type','file_size','s3_key','s3_bucket','storage_path','source_sha256','filing_year'}
     return [{**{k:v for k,v in d.items() if k in identity_keys},
         **({'file_name':name,'s3_key':key,'source_sha256':sha,'file_size':size} if d is selected else {})}
         for d in documents]

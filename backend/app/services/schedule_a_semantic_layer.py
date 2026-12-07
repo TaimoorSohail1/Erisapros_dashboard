@@ -871,9 +871,43 @@ def _find_field_evidence(
     return page_candidates[0] if len(page_candidates) == 1 else None
 
 
+def _premium_section_owners(document: SemanticDocument) -> dict[SemanticLine, str | None]:
+    """Keep generic premium labels inside their explicit printed section.
+
+    Heading numbers vary between carrier reports. Their experience versus
+    nonexperience wording is the role. Unknown context remains unchanged;
+    parallel conflicting headings do not establish a single section owner.
+    """
+    marker=re.compile(r'\b(?P<non>non[- ]*)?experience(?:d)?[- ]+rated\s+contracts?\b',re.I)
+    header=re.compile(r'^(?:\d+[.)]?\s*)?(?P<non>non[- ]*)?experience(?:d)?[- ]+rated\s+contracts?\b',re.I)
+    rows={}
+    for line in document.lines:rows.setdefault((line.page,line.row),[]).append(line)
+    state={};owners={}
+    for (page,_),lines in sorted(rows.items()):
+        modes={bool(m['non']) for line in lines for m in marker.finditer(line.normalized)}
+        if len(modes)>1:
+            state[page]=None
+        else:
+            if any(re.match(r'^(?:part\s+i\b|1[.)]\s*coverage\b)',line.normalized,re.I) for line in lines):state[page]=None
+            for line in lines:
+                heading=header.match(line.normalized)
+                if heading:
+                    # Flattened two-column forms can place an inapplicable
+                    # section caption above a neighbouring section's values.
+                    # Keep those values as unknown candidates, not as verified
+                    # ownership and not as amounts to discard.
+                    inapplicable=re.search(r'\b(?:not\s+applicable|does\s+not\s+apply)\b',line.normalized,re.I)
+                    state[page]=None if inapplicable else ('NONEXPERIENCE' if heading['non'] else 'EXPERIENCE')
+                if re.match(r'^10a(?:[.)]|\s)\s*',line.normalized,re.I):state[page]='NONEXPERIENCE'
+        for line in lines:owners[line]=state.get(page)
+    return owners
+
+
 def _premium_candidates(document: SemanticDocument) -> list[SemanticCandidate]:
     candidates: list[SemanticCandidate] = []
+    owners=_premium_section_owners(document)
     for line in document.lines:
+        if owners.get(line)=='EXPERIENCE':continue
         normalized = line.normalized
         page_text = document.pages.get(line.page, "")
         direct = re.search(
