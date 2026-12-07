@@ -122,7 +122,7 @@ def test_approved_broker_roster_is_not_replaced_by_new_source_recovery():
     asyncio.run(run())
 
 
-def test_complete_payments_do_not_approve_unclear_ein_or_contract_roles():
+def test_group_role_is_recovered_but_complete_payments_do_not_approve_unclear_ein():
     from app.models import Filing,ExtractedField,FormType,DocumentType,ExtractedFieldStatus
     from app.repositories import MemoryRepository
     from app.services.schedule_a_source_verification import verify_stored_schedule_a_source
@@ -137,5 +137,9 @@ def test_complete_payments_do_not_approve_unclear_ein_or_contract_roles():
         before={f.id:f.model_dump(mode='json') for f in fields}
         with patch('app.services.storage.StorageService.load_pdf',return_value=content):saved,after=await verify_stored_schedule_a_source(repo,filing,fields)
         assert saved.schedule_a_broker_roster.mode=='REPLACE'
-        assert {f.id:f.model_dump(mode='json') for f in after if f.id in before}==before
+        ein=next(f for f in after if f.mapped_rule_key.endswith('1b_insurance_carrier_ein'))
+        contract=next(f for f in after if f.mapped_rule_key.endswith('1d_contract_policy_number'))
+        assert ein.model_dump(mode='json')==before[ein.id]
+        assert contract.value=='NPS09' and contract.status==ExtractedFieldStatus.MATCHED
+        assert 'Group Number' in contract.source_text
     asyncio.run(run())

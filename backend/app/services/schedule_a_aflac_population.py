@@ -39,3 +39,21 @@ def aflac_population(content,pages):
         +'\nGroup Covered Count: '+count+'\nPLAN YEAR '+start+'-'+end)
     return [NormalizedExtractionField(field_name='1e. Persons Covered (End of Policy Year)',value=count,candidate_values=[count],confidence=.99,page=page,source_text=quote,
         evidence=[SourceEvidence(provider='Schedule A covered-lives column',page=page,source_text=quote)])]
+
+
+def earnings_report_group_roles(content,pages):
+    """Recover group and premium from the same independently read labelled row.
+
+    A CONTRACT NUMBER cell on this report is not labelled carrier EIN. This
+    proof deliberately establishes no EIN, regardless of current FTW equality.
+    """
+    fields=aflac_population(content,pages)
+    if not fields:return []
+    selected=labelled_group_count(pages)
+    group,premium,count,start,end=selected
+    quote='Group Number | Total Premium Collected | Group Covered Count\n'+group+' | $'+premium+' | '+count
+    page=fields[0].page
+    fields.extend(NormalizedExtractionField(field_name=label,value=value,candidate_values=[value],confidence=.99,page=page,
+        source_text=quote,evidence=[SourceEvidence(provider='Independent earnings-report group and premium roles',page=page,source_text=quote)])
+        for label,value in [('1d. Contract/Policy Number',group),('10a. Total premiums or subscription charges paid to carrier',premium)])
+    return fields

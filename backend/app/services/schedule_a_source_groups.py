@@ -37,6 +37,11 @@ def _carrier_header(text):
     """Completed carrier report identity, independent of filename or FTW data."""
     flat = re.sub(r'\s+', ' ', text).strip()
     has = lambda label: label.casefold() in flat.casefold()
+    from app.services.schedule_a_lettered_coverage import lettered_coverage_header
+    lettered = lettered_coverage_header(text)
+    if lettered:
+        values = lettered['values']
+        return ('Completed lettered Coverage', values[3], values[1], tuple(values[5:7]), tuple(values))
     eins = set(re.findall(r'\b[0-9]{2}-[0-9]{7}\b', flat))
     if (re.search(r'Schedule A\s*/\s*5500', flat, re.I)
             and all(has(label) for label in ('Plan Name', 'Plan Number'))

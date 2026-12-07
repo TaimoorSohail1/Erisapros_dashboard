@@ -16,6 +16,7 @@ LABELS={
     'schedule_a_part_i_1e_persons_covered_end_of_policy_year':'1e. Persons Covered (End of Policy Year)',
     'schedule_a_part_i_1f_policy_year_beginning_date':'1f. Policy Year Beginning Date',
     'schedule_a_part_i_1g_policy_year_ending_date':'1g. Policy Year Ending Date',
+    'schedule_a_part_iii_10a_total_premiums_or_subscription_charges_paid_to_carrier':'10a. Total premiums or subscription charges paid to carrier',
 }
 LEGACY_REASON='Extraction requires review; automatic proposal withheld. Multiple source candidates disagree for this field.'
 LEGACY_MISSING_QUOTE=('Extraction requires review; automatic proposal withheld. '
@@ -93,11 +94,14 @@ def _labelled_identity(pages):
 
 
 def _corroborated_benefit_identity(content,pages):
+    from app.services.schedule_a_lettered_coverage import lettered_coverage_identity
+    lettered=lettered_coverage_identity(content,pages)
+    if lettered:return lettered
     from app.services.schedule_a_policy_pair_cells import native_policy_pair_dates
     pair=native_policy_pair_dates(content,pages)
     if pair:return pair
-    from app.services.schedule_a_aflac_population import aflac_population
-    aflac=aflac_population(content,pages)
+    from app.services.schedule_a_aflac_population import earnings_report_group_roles
+    aflac=earnings_report_group_roles(content,pages)
     if aflac:return aflac
     from app.services.schedule_a_nva_population import nva_population
     population=nva_population(content,pages)
@@ -237,11 +241,13 @@ def reconcile_benefit_identity(result,content,pages):
         return (field.decision in {'EDITED','IGNORED','KEEP_CURRENT'}
             or any(v.status=='PASS' and re.search(r'client[- ]approved|the client approved',v.reason or '',re.I)
                 for v in field.validation_results))
-    independent={'Independent physical primary carrier role','Schedule A covered-lives column'}
-    if (labels <= {'1a. Name of Insurance Company','1e. Persons Covered (End of Policy Year)'}
+    independent={'Independent physical primary carrier role','Schedule A covered-lives column',
+        'Independent earnings-report group and premium roles'}
+    if (labels <= {'1a. Name of Insurance Company','1e. Persons Covered (End of Policy Year)',
+            '1d. Contract/Policy Number','10a. Total premiums or subscription charges paid to carrier'}
             and all(any(e.provider in independent for e in f.evidence) for f in recovered)):
-        # These two readers prove independent scalar roles. A reviewed carrier
-        # must not hide an otherwise verified population (or the reverse).
+        # These readers prove separately labelled scalar roles. A reviewed
+        # role must not hide a different verified role in the same source.
         protected={f.field_name for f in old if owned(f)}
         recovered=[f for f in recovered if f.field_name not in protected]
         if not recovered:return
