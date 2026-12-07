@@ -46,7 +46,8 @@ def test_payment_continuation_pages_do_not_hide_a_unique_group_count():
     content=aflac(pages=10)
     fields=corroborated_benefit_identity(content,extract_pdf_layout_text_pages(content))
     assert {f.field_name:f.value for f in fields}=={
-        '1a. Name of Insurance Company':'AFLAC','1e. Persons Covered (End of Policy Year)':'7'}
+        '1a. Name of Insurance Company':'AFLAC','1e. Persons Covered (End of Policy Year)':'7',
+        '1d. Contract/Policy Number':'GROUP42','10a. Total premiums or subscription charges paid to carrier':'100.00'}
 
 
 @pytest.mark.parametrize('fault',['wrong_heading','wrong_value','duplicate'])
