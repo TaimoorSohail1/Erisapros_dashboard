@@ -102,6 +102,46 @@ class AutomaticBrokerSendTests(unittest.IsolatedAsyncioTestCase):
         refreshed = await self.service.prepare_review(self.filing.id, send_queries=True)
         self.assertFalse(refreshed.broker_updates_pending)
 
+    async def test_new_group_readback_keeps_its_own_sequence_without_inventing_vendor_benefit_flags(self):
+        import hashlib
+        from app.models import Filing,ScheduleASourceGroupContext
+        from app.services.automation_validation import source_binding
+        from app.services.schedule_a_group_workflow import parent_field_binding
+        digest=hashlib.sha256(self.source).hexdigest()
+        parent=await self.repo.create_filing(Filing(file_name='Parent.pdf',content_type='application/pdf',
+            file_size=len(self.source),s3_key='parent-original',schedule_a_grouping_state='READY',
+            package_documents=[{'document_type':'SCHEDULE_A','file_name':'Parent.pdf','s3_key':'parent-original',
+                'source_sha256':digest,'filing_year':'2025'}]))
+        shared=await self.repo.add_fields([field.model_copy(deep=True,update={'id':None,'filing_id':parent.id})
+            for field in self.fields.values() if field.form_type=='FORM_5500'])
+        await self.repo.update_filing(parent.id,{'schedule_a_group_ids':[self.filing.id]})
+        context=ScheduleASourceGroupContext(group_key='life',original_source_key='parent-original',
+            original_source_sha256=digest,original_file_name='Parent.pdf',pages=[1],view_sha256=digest,
+            parent_source_binding=source_binding(parent),parent_field_binding=parent_field_binding(shared),
+            benefit='LIFE INSURANCE',ready=True)
+        await self.repo.update_filing(self.filing.id,{'schedule_a_parent_filing_id':parent.id,'schedule_a_source_group':context})
+        policy=self.fields['schedule_a_part_i_1d_contract_policy_number']
+        policy.value=policy.proposed_value='NEW-GROUP-333'
+        await self.repo.replace_fields(self.filing.id,list(self.fields.values()))
+        await self.service.prepare_review(self.filing.id,send_queries=True)
+        new_review=await self.service.select_schedule_a_match(self.filing.id,FTWilliamsScheduleAMatchRequest(
+            create_new=True,confirm_new_target=True,carrier='Example Insurance Company',
+            carrier_ein='98-7654321',contract='NEW-GROUP-333'))
+        before=deepcopy(self.vendor.schedules)
+        result=await self.service.send_approved_update(self.filing.id,
+            FTWilliamsSendUpdateRequest(selected_field_ids=[c.field_id for c in new_review.fields
+                if c.update_included and c.changed and c.decision=='WILL_UPDATE'],include_broker_updates=True))
+        self.assertTrue(result.update_verification_success,result.error_message)
+        self.assertTrue(result.broker_update_verified)
+        created=next(seq for seq in self.vendor.schedules if seq not in before)
+        self.assertEqual(result.ftw_seq_no,created)
+        self.assertEqual(result.update_receipt.ftw_seq_no,created)
+        for seq in before:self.assertEqual(self.vendor.schedules[seq],before[seq])
+        self.assertNotIn('LifeInsurInd',self.vendor.schedules[created],'Matching context must not become fabricated wire data.')
+        refreshed=await self.service.prepare_review(self.filing.id,send_queries=True)
+        self.assertEqual(refreshed.ftw_seq_no,created)
+        self.assertFalse(refreshed.broker_updates_pending)
+
     async def test_automation_sends_independent_fields_and_brokers_and_keeps_real_conflict_open(self):
         from app.config import get_settings
         from app.models import FTWilliamsQueryResponse, FTWilliamsStatusItem

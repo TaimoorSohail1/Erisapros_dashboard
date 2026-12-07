@@ -254,6 +254,7 @@ class FTWilliamsReviewService:
         reuse_current_snapshot: bool = False,
         apply_automatic_derivations: bool = True,
         preloaded: tuple | None = None,
+        verified_group_target: str | None = None,
     ) -> FTWilliamsReview:
         repo = get_repository()
         if preloaded is None:
@@ -333,6 +334,7 @@ class FTWilliamsReviewService:
         schedule_a_current: dict[str, str] = {}
         matched_schedule_a: FTWilliamsStatusItem | None = None
         automatic_schedule_a_match: dict | None = None
+        invalidate_automatic_create = False
         schedule_a_candidates: list[dict] = []
         schedule_a_records: list[dict] = []
         error_message: str | None = self._authoritative_plan_lookup_error(plan_lookup)
@@ -401,7 +403,12 @@ class FTWilliamsReviewService:
                     existing_review,
                     reuse_current_snapshot=reuse_current_snapshot,
                     source_group_benefit=filing.schedule_a_source_group.benefit if filing.schedule_a_source_group else None,
+                    **({'verified_group_target':verified_group_target} if verified_group_target else {}),
                 )
+                if query_result.get('invalidate_automatic_create') and not query_result.get('automatic_schedule_a_match'):
+                    invalidate_automatic_create=True
+                    create_new_schedule_a=False
+                    new_schedule_desc=None
                 query_request_xmls.extend(query_result["query_request_xmls"])
                 query_response_xmls.extend(query_result["query_response_xmls"])
                 form_5500_current = query_result["form_5500_current"]
@@ -460,7 +467,7 @@ class FTWilliamsReviewService:
                         preservation_note = "FT Williams current data could not be refreshed; the last valid snapshot was preserved for safety."
                         error_message = "; ".join(filter(None, [preservation_note, error_message]))
 
-        schedule_destination_missing = bring_forward_required and not active_failure
+        schedule_destination_missing = (bring_forward_required and not active_failure) or invalidate_automatic_create
         if schedule_destination_missing:
             # The saved sequence or create-new choice was prepared against a
             # schedule inventory that the current-year query no longer returns.
@@ -3027,6 +3034,7 @@ class FTWilliamsReviewService:
         *,
         reuse_current_snapshot: bool = False,
         source_group_benefit: str | None = None,
+        verified_group_target: str | None = None,
     ) -> dict:
         target_year = str(query_payload_base.get("year") or "").strip()
         result = await self._run_current_queries_for_year(
@@ -3035,6 +3043,7 @@ class FTWilliamsReviewService:
             existing_review,
             reuse_current_snapshot=reuse_current_snapshot,
             source_group_benefit=source_group_benefit,
+            **({'verified_group_target':verified_group_target} if verified_group_target else {}),
         )
         expects_form_5500 = any(field.form_type == FormType.FORM_5500 for field in fields)
         expects_schedule_a = any(field.form_type == FormType.SCHEDULE_A for field in fields)
@@ -3092,8 +3101,9 @@ class FTWilliamsReviewService:
         *,
         reuse_current_snapshot: bool = False,
         source_group_benefit: str | None = None,
+        verified_group_target: str | None = None,
     ) -> dict:
-        from app.services.schedule_a_group_workflow import source_group_matching_fields
+        from app.services.schedule_a_group_workflow import source_group_matching_fields,source_group_eligible_statuses
         matching_fields=source_group_matching_fields(fields,source_group_benefit)
         snapshot = await self._current_data_snapshot(
             query_payload_base,
@@ -3113,9 +3123,13 @@ class FTWilliamsReviewService:
         existing_match = existing_review.schedule_a_match if existing_review else None
         existing_create_new = bool((existing_match or {}).get("create_new"))
         tied_schedule_a = False
+        invalidate_automatic_create = False
         if schedule_statuses:
             schedule_a_candidates = self._schedule_candidate_payloads(schedule_statuses, matching_fields)
             schedule_a_records = self._schedule_record_payloads(schedule_statuses)
+            group_statuses=source_group_eligible_statuses(schedule_statuses,source_group_benefit,
+                existing_review,query_payload_base.get('year'),verified_sequence=verified_group_target)
+            group_sequences={str(status.ftw_seq_no or '') for status in group_statuses}
             manual_sequence = (
                 str((existing_match or {}).get("ftw_seq_no") or "").strip()
                 if str((existing_match or {}).get("source") or "").upper() == "MANUAL"
@@ -3123,8 +3137,8 @@ class FTWilliamsReviewService:
             )
             if existing_create_new:
                 created_record = self._matching_existing_schedule_a_for_create(
-                    fields,
-                    schedule_a_records,
+                    matching_fields,
+                    [record for record in schedule_a_records if str(record.get('ftw_seq_no') or '') in group_sequences],
                     expected_schedule_desc=str(
                         (existing_match or {}).get("schedule_desc")
                         or (existing_match or {}).get("description")
@@ -3147,6 +3161,17 @@ class FTWilliamsReviewService:
                 # After FT Williams creates it, the exact contract + carrier
                 # identity safely reconciles the decision to the assigned row.
                 schedule_a_error = None
+                if (not matched_schedule_a and source_group_benefit
+                        and (existing_match or {}).get('source')=='AUTO_NEW_SCHEDULE_A'
+                        and not (existing_match or {}).get('new_target_confirmed')
+                        and existing_review is not None and not existing_review.update_attempted_count
+                        and not existing_review.update_response_xml):
+                    ambiguous_created=self._matching_existing_schedule_a_for_create(fields,schedule_a_records,
+                        expected_schedule_desc=str((existing_match or {}).get('schedule_desc') or ''))
+                    if ambiguous_created and str(ambiguous_created.get('ftw_seq_no') or '') not in group_sequences:
+                        existing_create_new=False
+                        invalidate_automatic_create=True
+                        schedule_a_error='The source-group benefit is not confirmed for the existing Schedule A. Select its destination before updating.'
                 if (
                     not matched_schedule_a
                     and (existing_match or {}).get("source") == "AUTO_NEW_SCHEDULE_A"
@@ -3187,7 +3212,7 @@ class FTWilliamsReviewService:
                     None,
                 )
             elif not existing_create_new:
-                top_matches = self._top_schedule_a_matches(matching_fields, schedule_statuses)
+                top_matches = self._top_schedule_a_matches(matching_fields, group_statuses)
                 tied_schedule_a = len(top_matches) > 1
                 if len(top_matches) == 1:
                     matched_schedule_a = top_matches[0]
@@ -3203,7 +3228,7 @@ class FTWilliamsReviewService:
             if tied_schedule_a:
                 schedule_a_error = "Multiple eligible FT Williams Schedule A records share the highest match score. Select the correct record to continue."
             elif not matched_schedule_a and not existing_create_new:
-                schedule_a_error = (
+                schedule_a_error = schedule_a_error or (
                     "FT Williams Schedule A records were found, but none safely matched the extracted "
                     "carrier, EIN, NAIC, or contract. Select the correct existing record or create a new Schedule A."
                 )
@@ -3236,6 +3261,7 @@ class FTWilliamsReviewService:
             "schedule_a_current": schedule_a_current,
             "matched_schedule_a": matched_schedule_a,
             "automatic_schedule_a_match": automatic_schedule_a_match,
+            "invalidate_automatic_create": invalidate_automatic_create,
             "schedule_a_candidates": schedule_a_candidates,
             "schedule_a_records": schedule_a_records,
             "error_message": error_message,
@@ -3895,7 +3921,18 @@ class FTWilliamsReviewService:
                     )
 
         clear_ftw_current_snapshot_cache()
-        reconciled = await self.prepare_review(filing_id, send_queries=True)
+        reconciliation_context={}
+        source_filing=await repo.get_validation_filing(filing_id) if sent_schedule_a and verification_success is True else None
+        if source_filing and source_filing.schedule_a_source_group:
+            # Only this request's successful literal readback can establish a
+            # newly created group's sequence before its receipt is persisted.
+            selected_sequence=str((review.schedule_a_match or {}).get('ftw_seq_no') or '')
+            own_sequences={str(observation.get('actual_sequence') or '') for observation in verification_observations
+                if observation.get('form_type')==FormType.SCHEDULE_A.value
+                and str(observation.get('expected_sequence') or '')==('' if created_schedule_a else selected_sequence)
+                and observation.get('actual_sequence')}
+            if len(own_sequences)==1:reconciliation_context['verified_group_target']=own_sequences.pop()
+        reconciled = await self.prepare_review(filing_id, send_queries=True,**reconciliation_context)
         broker_update_verified = verification_success is True and await self._acknowledge_verified_broker_review(
             filing_id, review, reconciled, verification_observations,
             broker_updates_selected=selected_field_ids is None or include_broker_updates,

@@ -452,4 +452,19 @@ def test_fresh_comparison_keeps_the_unique_source_benefit_match_and_score(monkey
             mismatched=await service.prepare_review(children[1].id,send_queries=True)
         assert mismatched.ftw_seq_no is None
         assert not (mismatched.schedule_a_match or {}).get('create_new')
+        # A different child may have created this same contract while this
+        # automatic proposal waited. Missing benefit flags are not ownership.
+        proposal=review.model_copy(deep=True,update={'ftw_seq_no':None,'schedule_a_match':{
+            'create_new':True,'source':'AUTO_NEW_SCHEDULE_A','schedule_desc':'STANDARD',
+            'contract':'POLICY-42','carrier_ein':'12-3456789','carrier':'Example Insurance Company'}})
+        await repo.upsert_ftwilliams_review(proposal)
+        unknown=statuses[1].model_copy(deep=True)
+        unknown.query_results={k:v for k,v in unknown.query_results.items() if k!='LongTermDisabInd'}
+        unknown.query_results['ScheduleDesc']='STANDARD'
+        with patch.object(service,'_prepare_plan_lookup',new=AsyncMock(return_value=lookup)),\
+             patch.object(service,'_current_data_snapshot',new=AsyncMock(return_value={**snapshot,'schedule_statuses':[unknown]})),\
+             patch('app.services.schedule_a_source_verification.verify_stored_schedule_a_source',side_effect=unchanged):
+            ambiguous=await service.prepare_review(children[1].id,send_queries=True)
+        assert ambiguous.schedule_a_match is None,'Neither reuse the sibling nor retain the stale automatic create.'
+        assert ambiguous.current_query_complete is True
     asyncio.run(run())
