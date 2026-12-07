@@ -2607,6 +2607,19 @@ function WorkflowDetailDialog({
   const updateVerified = isVerifiedFTWilliamsUpdate(review);
   const submissionVerified = isVerifiedFTWilliamsSubmission(review);
   const eligibleChanges = willUpdateCount > 0 || Boolean(review?.broker_updates_pending);
+  // A potential change count and an enabled preflight action do not establish
+  // readiness. The backend owns destination and coupled-change prerequisites.
+  const pendingUpdateLabel = review?.status === "UPDATE_FAILED" || filing.automation_status === "FAILED"
+    ? "Update needs attention"
+    : !eligibleChanges
+      ? actionRequiredCount ? "Conflicts need review" : "No eligible changes"
+      : filing.automation_status === "ACTION_NEEDED"
+        ? "Action needed before sending"
+        : filing.automation_status === "PROCESSING"
+          ? "Checking selected changes"
+          : filing.automation_status === "SAFE_TO_SEND" && ftwReadyToSend
+            ? "Ready to send"
+            : "Selected changes need checks";
   const attempted = review?.update_attempted_count || 0;
   const confirmed = review?.update_confirmed_count || 0;
   const remaining = review?.update_remaining_count || 0;
@@ -2823,7 +2836,7 @@ function WorkflowDetailDialog({
             <>
               <WorkflowStatus
                 tone={updateVerified ? "success" : submissionVerified || review?.status === "UPDATE_UNKNOWN" || ftwReadyToSend ? "warning" : "neutral"}
-                label={updateVerified ? "Update verified" : submissionVerified ? "Selected updates verified · filing incomplete" : review?.update_access_status === "GRANTED" ? "Accepted · verification needs attention" : review?.status === "UPDATE_UNKNOWN" ? "Verification required" : ftwReadyToSend && eligibleChanges ? "Ready to send" : actionRequiredCount ? "Conflicts need review" : "No eligible changes"}
+                label={updateVerified ? "Update verified" : submissionVerified ? "Selected updates verified · filing incomplete" : review?.update_access_status === "GRANTED" ? "Accepted · verification needs attention" : review?.status === "UPDATE_UNKNOWN" ? "Verification required" : pendingUpdateLabel}
               />
               <p className="workflow-explanation">After sending, ERISAPros refreshes FT Williams and verifies every returned value automatically.</p>
               <WorkflowActivity items={[

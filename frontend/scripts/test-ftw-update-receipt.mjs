@@ -47,9 +47,10 @@ const components=runInNewContext(`${runtime}\n({WorkflowDetailDialog,isVerifiedF
 });
 const verified={status:'UPDATE_SENT',update_verification_attempted:true,update_verification_success:true,
   update_access_status:'GRANTED',update_attempted_count:5,update_confirmed_count:5,update_remaining_count:0};
-function dialog(review){return renderToStaticMarkup(React.createElement(components.WorkflowDetailDialog,{
-  filing:{file_name:'Case.pdf',ftw_review:review},step:'FTW_UPDATE',scheduleCandidates:[],
+function dialog(review,options={}){return renderToStaticMarkup(React.createElement(components.WorkflowDetailDialog,{
+  filing:{file_name:'Case.pdf',ftw_review:review,...options.filing},step:'FTW_UPDATE',scheduleCandidates:[],
   actionRequiredCount:2,foundCount:28,totalFields:32,willUpdateCount:0,ftwCurrentLoaded:true,
+  ...options.props,
 }));}
 const partial=dialog({...verified,update_progress:'PARTIAL',decision_required_count:2});
 assert.match(partial,/Selected updates verified/);
@@ -65,6 +66,21 @@ assert.doesNotMatch(failed,/Selected updates verified/);
 const conflictsOnly=dialog({status:'CURRENT_QUERIED',decision_required_count:2});
 assert.match(conflictsOnly,/Conflicts need review/);
 assert.doesNotMatch(conflictsOnly,/Ready to send/,'A filing with only conflicts has no eligible update to send.');
+for (const review of [
+  {status:'CURRENT_QUERIED',schedule_a_match:null,will_update_count:10},
+  {status:'CURRENT_QUERIED',decision_required_count:3,will_update_count:5},
+]) {
+  const held=dialog(review,{filing:{automation_status:'ACTION_NEEDED'},
+    props:{willUpdateCount:review.will_update_count,ftwReadyToSend:true}});
+  assert.match(held,/Action needed before sending/);
+  assert.doesNotMatch(held,/Ready to send/,'Potential changes are not proof that backend prerequisites passed.');
+}
+const manualPending=dialog({status:'CURRENT_QUERIED'},{filing:{automation_status:'DISABLED'},
+  props:{willUpdateCount:5,ftwReadyToSend:true}});
+assert.match(manualPending,/Selected changes need checks/);
+assert.doesNotMatch(manualPending,/Ready to send/);
+assert.match(dialog({status:'CURRENT_QUERIED'},{filing:{automation_status:'SAFE_TO_SEND'},
+  props:{willUpdateCount:5,ftwReadyToSend:true}}),/Ready to send/);
 console.log('Partial submission dialog distinguishes verified writes from filing completion.');
 
 assert.equal(typeof components.timedOutFtwResultToast,'function');
