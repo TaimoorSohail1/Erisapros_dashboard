@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { runInNewContext } from 'node:vm';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import * as icons from 'lucide-react';
+import ts from 'typescript';
+
+const source=await readFile(new URL('../src/pages/FilingReviewPage.tsx',import.meta.url),'utf8');
+const ast=ts.createSourceFile('review.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+const names=['hasPendingBrokerUpdate','PendingBrokerUpdateSummary','isVerifiedNoChange','AutomationWorkflowNotice','AutomationSimpleSummary','localAgentStatusLabel','uniqueAutomationReasonLabels'];
+const functions=ast.statements.filter(n=>ts.isFunctionDeclaration(n)&&names.includes(n.name?.text));
+assert.equal(functions.length,names.length,'The actual review page must implement both broker write visibility and no-change presentation.');
+const runtime=ts.transpileModule(functions.map(n=>n.getText(ast)).join('\n'),{compilerOptions:{jsx:ts.JsxEmit.React,target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
+const api=runInNewContext(`${runtime}\n({${names.join(',')}})`,{React,...icons});
+const roster={mode:'REPLACE',state:'VERIFIED',destination_ready:true,existing_count:3,replacement_count:3};
+const review={broker_updates_pending:true,schedule_a_broker_roster:roster};
+assert.equal(api.hasPendingBrokerUpdate(review,0),true);
+for(const changed of [null,{...review,broker_updates_pending:false},{...review,schedule_a_broker_roster:{...roster,mode:'PRESERVE'}},{...review,schedule_a_broker_roster:{...roster,destination_ready:false}},{...review,schedule_a_broker_roster:{...roster,state:'NEEDS_REVIEW'}}])assert.equal(api.hasPendingBrokerUpdate(changed,0),false);
+assert.equal(api.hasPendingBrokerUpdate(review,1),false,'Unresolved broker rows belong in Decisions Needed.');
+assert.equal(api.hasPendingBrokerUpdate({...review,schedule_a_broker_roster:{...roster,state:'VERIFIED_EMPTY',replacement_count:0}},0),true);
+const markup=renderToStaticMarkup(React.createElement(api.PendingBrokerUpdateSummary,{review,rows:[
+ {name:'Confirmed Broker',commission_total:'4862.13',fee_total:'352.11',address_line_1:'123 Main St',city:'Boston',state:'MA',zip_code:'02110'},
+ {name:'Unpaid source entry',commission_total:'0',fee_total:'0'}]}));
+assert.match(markup,/Verified broker update/);assert.match(markup,/Confirmed Broker/);assert.match(markup,/4862\.13/);assert.match(markup,/352\.11/);assert.match(markup,/123 Main St/);
+assert.match(markup,/FT Williams has not confirmed this filing is editable/);
+assert.doesNotMatch(markup,/Unpaid source entry|<button|Approve/,'Displaying a verified write must not request another approval.');
+const empty=renderToStaticMarkup(React.createElement(api.PendingBrokerUpdateSummary,{review:{...review,schedule_a_broker_roster:{...roster,state:'VERIFIED_EMPTY',replacement_count:0}},rows:[]}));
+assert.match(empty,/No brokers in the verified replacement list/);
+const noChange={automation_status:'COMPLETED',verified_update_action:'NO_CHANGE',verified_update_count:0,ftw_review:{broker_updates_pending:false}};
+assert.equal(api.isVerifiedNoChange(noChange),true);
+assert.equal(api.isVerifiedNoChange({...noChange,ftw_review:{broker_updates_pending:true}}),false);
+assert.equal(api.isVerifiedNoChange({...noChange,verified_update_action:'UPDATE'}),false);
+const notice=renderToStaticMarkup(React.createElement(api.AutomationWorkflowNotice,{filing:noChange,decisionLabels:[],localAgentStatus:null,onReview(){throw Error('No action while rendering');}}));
+assert.match(notice,/No changes needed/);assert.doesNotMatch(notice,/FT Williams update verified/);
+const summary=renderToStaticMarkup(React.createElement(api.AutomationSimpleSummary,{filing:noChange,foundCount:35,totalFields:35,willUpdateCount:0,onOpenAdvancedReview(){}}));
+assert.match(summary,/No update was sent/);
+assert.match(source,/count=\{willUpdateRows\.length \+ Number\(brokerUpdatesPending\)\}/);
+assert.match(source,/activeTab === "WILL_UPDATE" && brokerUpdatesPending/);
+assert.match(source,/<PendingBrokerUpdateSummary review=\{ftwReview!\} rows=\{scheduleABrokerRows\}/);
+console.log('Pending broker writes and verified no-change presentation passed.');

@@ -19,7 +19,7 @@ assert.match(source, /async function viewFtwAuditPdf[\s\S]*?setAuditPdfBusy\(tru
 assert.match(source, /disabled=\{auditPdfBusy\}[\s\S]*?InlineLoader label="Preparing verified PDF"/, "The verified PDF button must disable itself and show progress while opening evidence.");
 assert.match(source, /<th>Sent<\/th>[\s\S]*?<th>FT Williams returned<\/th>[\s\S]*?<th>Status<\/th>/, "The receipt must show sent and returned field values with status.");
 assert.match(source, /isVerifiedFTWilliamsUpdate\(review\)/, "The receipt must remain gated by verified read-back success.");
-assert.match(source, /verifiedUpdateComplete \? \([\s\S]*?FT Williams verified[\s\S]*?: \([\s\S]*?Send to FT Williams/, "A completed filing must replace the send action with a verified state.");
+assert.match(source, /verifiedUpdateComplete \? \([\s\S]*?FT Williams verified[\s\S]*?verifiedNoChangeComplete \? \([\s\S]*?No changes needed[\s\S]*?: \([\s\S]*?Send to FT Williams/, "A completed update or verified no-change result must replace the send action with its accurate outcome.");
 assert.match(source, /key: "REVIEW"[\s\S]*?state: updateSent \? "done"/, "A verified update must show the review workflow step as complete.");
 assert.match(styles, /\.ftw-update-receipt-details/, "The receipt field evidence must have a responsive details surface.");
 assert.match(qaHarness, /scenario === "verified-update"/, "Visual QA must include a read-only verified update receipt scenario.");
