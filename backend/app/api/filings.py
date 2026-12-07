@@ -2,7 +2,7 @@ import asyncio
 from copy import deepcopy
 from datetime import datetime
 from urllib.parse import urlsplit
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from app.auth import require_field_rule_admin
 from app.config import get_settings
 from app.models import (
@@ -134,6 +134,36 @@ def _stage_schedule_a_update(field: FTWilliamsComparisonField) -> FTWilliamsComp
     return field.model_copy(update={"staged_value": None}) if field.staged_value else field
 
 
+def dashboard_filters(
+    search: str = Query("", max_length=300), status: str = "ALL",
+    contract: str = Query("ALL", pattern="^(ALL|UNKNOWN|NEEDS_REVIEW|EXPERIENCE_RATED|NONEXPERIENCE_RATED)$"),
+    lifecycle: str = Query("ALL", pattern="^(ALL|ACTIVE|COMPLETED)$"), since: datetime | None = None,
+):
+    return dict(search=search, status=status, contract=contract, lifecycle=lifecycle, since=since)
+
+
+@router.get("/dashboard")
+async def get_dashboard_page(page: int = Query(1, ge=1), page_size: int = Query(25, ge=10, le=50),
+                             filters: dict = Depends(dashboard_filters)):
+    from app.services.dashboard import dashboard_page, dashboard_snapshot
+    if page_size not in {10, 25, 50}:
+        raise HTTPException(status_code=422, detail="Company page size must be 10, 25, or 50")
+    async def load():
+        return (await list_filings())["filings"]
+    rows = await dashboard_snapshot(get_repository(), load)
+    return dashboard_page(rows, page=page, page_size=page_size, **filters)
+
+
+@router.get("/dashboard/company")
+async def get_dashboard_company(company_key: str = Query(..., min_length=1, max_length=500),
+                                filters: dict = Depends(dashboard_filters)):
+    from app.services.dashboard import dashboard_company_filings, dashboard_snapshot
+    async def load():
+        return (await list_filings())["filings"]
+    rows = await dashboard_snapshot(get_repository(), load)
+    return {"filings": dashboard_company_filings(rows, company_key, **filters)}
+
+
 @router.get("/{filing_id}", response_model=FilingDetail)
 async def get_filing(filing_id: str):
     repo = get_repository()
@@ -226,6 +256,8 @@ async def delete_filing_from_dashboard(filing_id: str):
     if not updated:
         raise HTTPException(status_code=404, detail="Filing not found")
 
+    from app.services.dashboard import invalidate_dashboard_snapshot
+    invalidate_dashboard_snapshot(repo)
     cancelled_ftw_job_ids = await FTWLocalAgentService(
         repo=repo
     ).cancel_undispatched_jobs_for_filing(filing_id)

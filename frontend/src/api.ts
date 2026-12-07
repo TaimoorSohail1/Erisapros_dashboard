@@ -160,7 +160,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   return response.json();
 }
 
-async function requestWithTimeout<T>(path: string, options: RequestInit = {}, timeoutMs = 8_000): Promise<T> {
+async function requestWithTimeout<T>(path: string, options: RequestInit = {}, timeoutMs = 8_000, timeoutMessage = "FT Williams data took too long to load. Please retry."): Promise<T> {
   const controller = new AbortController();
   const externalSignal = options.signal;
   const abortFromExternal = () => controller.abort(externalSignal?.reason);
@@ -171,7 +171,7 @@ async function requestWithTimeout<T>(path: string, options: RequestInit = {}, ti
     return await request<T>(path, { ...options, signal: controller.signal });
   } catch (error) {
     if (controller.signal.aborted && !externalSignal?.aborted) {
-      throw new Error("FT Williams data took too long to load. Please retry.");
+      throw new Error(timeoutMessage);
     }
     throw error;
   } finally {
@@ -182,6 +182,29 @@ async function requestWithTimeout<T>(path: string, options: RequestInit = {}, ti
 
 export async function listFilings(): Promise<Filing[]> {
   const payload = await request<{ filings: Filing[] }>("/filings");
+  return payload.filings;
+}
+
+export interface DashboardCompanySummary {
+  filing_count: number; completed: number; failed: number; needs_review: number;
+  ready: number; processing: number; measured: number; found: number; field_total: number;
+  plans: string[]; decisions: number; blocked: number; latest_created_at: string; automation_active: boolean;
+}
+
+export interface DashboardPageResponse {
+  companies: Array<{ key: string; name: string; summary: DashboardCompanySummary }>;
+  page: number; page_size: number; total_companies: number; total_filings: number;
+  totals: { companies: number; filings: number; needs_review: number; ready_to_send: number };
+  updated_at: string;
+}
+
+export function getDashboardPage(params: URLSearchParams, signal: AbortSignal): Promise<DashboardPageResponse> {
+  return requestWithTimeout(`/filings/dashboard?${params}`, { signal }, 8_000, "Dashboard data took too long to load. Please retry.");
+}
+
+export async function getDashboardCompany(params: URLSearchParams, signal: AbortSignal): Promise<Filing[]> {
+  const payload = await requestWithTimeout<{ filings: Filing[] }>(`/filings/dashboard/company?${params}`, { signal }, 8_000,
+    "Company filings took too long to load. Please retry.");
   return payload.filings;
 }
 
