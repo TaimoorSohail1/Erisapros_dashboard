@@ -333,7 +333,8 @@ export function FilingReviewPage() {
   const missingOther = reviewRelevantFields.filter((field) => field.status === "MISSING" && field.priority !== "HIGH");
   const lowConfidence = reviewRelevantFields.filter((field) => field.status === "LOW_CONFIDENCE");
   const unmapped = reviewRelevantFields.filter((field) => field.status === "UNMAPPED");
-  const extracted = reviewRelevantFields.filter((field) => hasValue(field) && field.status !== "UNMAPPED");
+  const extracted = reviewRelevantFields.filter((field) => field.priority !== "IGNORE"
+    && field.status !== "MISSING" && field.status !== "UNMAPPED" && hasValue(field));
   const matched = reviewRelevantFields.filter((field) => field.status === "MATCHED" || field.status === "EDITED");
   const actionFields = useMemo(
     () => [...missingHigh, ...lowConfidence, ...unmapped, ...missingOther].sort(compareFields),
