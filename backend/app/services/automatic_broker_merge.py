@@ -103,7 +103,7 @@ def merge_brokers(rows, current, previous_matches=()):
                 # when the source expresses it using a different line split.
                 if not row.address_line_1 and not row.address_line_2:
                     row.address_line_1, row.address_line_2 = existing.address_line_1, existing.address_line_2
-            schedule_a_broker_update_values([row])
+            schedule_a_broker_update_values([row], allow_partial_addresses=True)
         except (ValueError, FTWPayloadValidationError) as exc:
             match.status, match.resolved, match.reason = 'SKIPPED', True, str(exc)
             actions.append({'extracted_index': match.extracted_index, 'action': 'SKIPPED', 'reason': str(exc)})

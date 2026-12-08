@@ -437,7 +437,8 @@ def _schedule_a_record_document_xml(
                 values.pop(str(tag), None)
     broker_overrides: dict[str, str] = {}
     if schedule_a_broker_rows:
-        broker_overrides.update(schedule_a_broker_update_values(schedule_a_broker_rows))
+        broker_overrides.update(schedule_a_broker_update_values(
+            schedule_a_broker_rows, allow_partial_addresses=merge_broker_roster))
     # Preserve any additional extracted rows, but never let stale extraction
     # replace the reviewer's final values for the selected broker fields.
     broker_overrides.update(field_broker_overrides)
@@ -973,6 +974,7 @@ def schedule_a_broker_update_values(
     rows: list,
     *,
     require_complete: bool = True,
+    allow_partial_addresses: bool = False,
 ) -> dict[str, str]:
     values: dict[str, str] = {}
     for index, row in enumerate(rows or [], start=1):
@@ -980,6 +982,7 @@ def schedule_a_broker_update_values(
             row,
             index,
             require_complete=require_complete,
+            allow_partial_addresses=allow_partial_addresses,
         )
         if row_values:
             values.update(row_values)
@@ -1229,7 +1232,8 @@ def schedule_a_replacement_data_gaps(
             expected_brokers = schedule_a_broker_multipart_rows(
                 current_values if merge_broker_roster else {},
                 query_subparts=(record.get("query_subparts") or {}) if merge_broker_roster else {},
-                overrides=schedule_a_broker_update_values(schedule_a_broker_rows or []),
+                overrides=schedule_a_broker_update_values(
+                    schedule_a_broker_rows or [], allow_partial_addresses=merge_broker_roster),
                 preserve_zero_compensation=True,preserve_all_current=merge_broker_roster)
             if not merge_broker_roster:
                 expected_brokers = _without_superseded_unpaid_broker_placeholders(
@@ -1377,6 +1381,7 @@ def _schedule_a_broker_row_update_values(
     index: int,
     *,
     require_complete: bool = True,
+    allow_partial_addresses: bool = False,
 ) -> dict[str, str]:
     # A None slot means "preserve the current FT Williams row at this index".
     # It is produced by the broker matcher and is not an incomplete new row.
@@ -1458,7 +1463,10 @@ def _schedule_a_broker_row_update_values(
         if str(text or "").strip() or re.fullmatch(
             r"(?:AddressLine1|AddressLine2|City|State|ZipCode)\d+", tag):
             normalized[tag] = str(text)
-    if require_complete and address_state(row) == 'PARTIAL' and (isinstance(row, dict) or not partial_address_confirmed(row)):
+    # The automatic merge policy accepts supplied optional address components.
+    # This explicit writer context does not waive recipient/payment or actual
+    # vendor-format checks, and does not manufacture reviewer confirmation.
+    if require_complete and not allow_partial_addresses and address_state(row) == 'PARTIAL' and (isinstance(row, dict) or not partial_address_confirmed(row)):
         raise FTWPayloadValidationError([FTWFieldValidationIssue(
             tag=f"AddressLine1{index}", value=_broker_row_attr(row, "address_line_1"),
             reason="Partial broker address requires review or explicit Save and send as-is.",
