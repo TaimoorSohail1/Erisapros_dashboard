@@ -137,6 +137,29 @@ They are not committed to the repository or published to Slack/Sheets.
 
 ## Production versions
 
+### Shortened-value receipt regression found during live testing
+
+An ordinary carrier name longer than FT Williams' 70-character limit was
+correctly shortened by the outgoing contract and the whole payload passed actual
+vendor readback. The per-field outcome still compared the original source text,
+leaving 16 of 17 fields credited and creating a false conflict on refresh.
+
+The correction records the actual serialized field value separately from the
+original source value. A successful literal readback can acknowledge the allowed
+shortened representation only for the same source, field, plan/year and target.
+Later source edits, changed current values, missing proof and different targets
+retain ordinary conflict behavior. Legacy false failures require their saved
+literal proof and query identity; no additional vendor send is used for recovery.
+
+The send/refresh regression failed before the fix. Eight new integration checks
+cover carrier and Form 5500 sponsor names, legacy recovery, changed current/source
+values, missing proof, another plan's evidence and compound-address receipts.
+The final focused checks passed 82 tests and 26 subtests. Before the additional
+compound-address guard, the full local backend suite passed 3,706 tests and 330 subtests,
+with three skipped and one SDK deprecation warning. The exact production-image
+build and live retest are release gates still to be recorded; these local checks
+do not claim the correction is already live.
+
 The production release branch is `codex/automated-ftw-workflow`.
 The last verified stable backend is commit
 `8772d71b76a82b75bcc59cd9f3754450a324d568`, API task definition 260 and worker 249,
