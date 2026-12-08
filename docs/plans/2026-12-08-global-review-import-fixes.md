@@ -204,3 +204,46 @@ regression reproduced the skipped write and now verifies No is written as 2,
 ordinary conflicts and original extraction survive, and a second run does not
 resend the update. A separate policy test covers the prior-receipt shortcut.
 This additional completion fix is not live until its exact build is deployed.
+
+## Current validation checkpoint — 2026-12-08 14:33 UTC
+
+PR #217 is merged and live on API revision 270 / worker revision 259, image
+digest `89cc469613f0760d75cc2fa0e17669263fac52234019c90dd0635ef4d9b5b222`.
+Health is 200; services and target health are stable; task error checks are clear.
+Published HTML, JavaScript and CSS match their tested build hashes. Intake is
+enabled and content ownership remains enabled. The exact Linux build passed
+3,821 tests with 44 skips; local completion-policy regressions also passed.
+
+Browser coverage now includes every one of the 224 retained cohort ledger views,
+plus retests of all seven initially stale Q11 screens. No current browser result
+places Question 11 in Decisions Needed. The final native automation pass exited
+successfully with 224 observations and zero execution exceptions. The three
+completed-child Q11 canaries all obtained fresh complete current snapshots and
+show No / wire 2, with no remaining Q11 proposal behind completion. This proves
+coverage, not completion of every filing: real conflicts, account restrictions,
+destination/year prerequisites and retained vendor failures remain independent.
+
+The ledger has 49 surviving original clients; Woodland remains deliberately
+deleted. Four roots were subsequently superseded during normal source handling,
+leaving 220 active views at the final preservation snapshot. All 31 baseline
+reviewer choices remain unchanged. Six ordinary cached source values changed
+during existing source recovery/normalization; no fields disappeared. Migration's
+earlier exact preservation proof retains all 17,938 fields and 328 review contexts
+before those authorized native refreshes. Orange still has eight active canonical
+roots and eight READY content owners despite mixed display-name capitalization.
+
+The final comparison audit found zero equivalent-value conflicts and zero scalar
+broker actions owned by the structured broker writer. The reported Orange address
+still has a real source ZIP difference, 1094 versus 10940; it is not comma-only.
+
+**Latency follow-up remains in progress.** A native production-route canary
+accepted a new durable choice in 3,037 ms, while twenty idempotent retries were
+approximately 0.13 seconds (retry p95 140 ms). It saved successfully without
+changing the already chosen value. Retry timings are not ordinary-save p95.
+A real localhost Mongo wire-delay regression reproduced serial-admission latency
+at 1.25 seconds with 120 ms per database request. Admission now reads only its
+binding metadata concurrently, reuses the field snapshot under its existing CAS,
+and obtains an inserted atomic record in one operation. The focused native
+Memory/Mongo decision suite passed 23 tests and four subtests before the final
+save-verification assertion was added. Full regressions, review, exact build,
+deployment and repeated live timings for this additional optimization remain.
