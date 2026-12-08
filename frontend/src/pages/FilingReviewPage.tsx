@@ -3446,7 +3446,7 @@ function SentExtractionWarning({ result, review }: {
   const warnings = sentExtractionWarnings(result, review);
   if (!warnings.length) return null;
   const explanation = `${warnings.join(" ")} This is an informational extraction note; the sent value was verified in FT Williams. No action is required.`;
-  return <span className="sent-extraction-warning" tabIndex={0} title={explanation} aria-label={`Sent with extraction warning. ${explanation}`}>Sent with extraction warning</span>;
+  return <span className="sent-extraction-warning" tabIndex={0} title={explanation} aria-label={`Low confidence. ${explanation}`}>Low confidence</span>;
 }
 
 function verificationResultDetail(

@@ -54,6 +54,9 @@ const markup = [
 ];
 for (const html of markup) {
   assert.match(html, /class="sent-extraction-warning"/);
+  assert.match(html, />Low confidence<\/span>/);
+  assert.match(html, /aria-label="Low confidence\./);
+  assert.doesNotMatch(html, /Sent with extraction warning/);
   assert.match(html, /title="Source page\/text is unavailable/);
   assert.match(html, /tabindex="0"/);
   assert.match(html, /No action is required/);
