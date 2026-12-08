@@ -677,10 +677,11 @@ class FTWilliamsReviewService:
         # replacement value in XML whenever another field keeps that form live.
         preservation_review = FTWilliamsReview(filing_id=filing_id, fields=comparison_fields, **identity)
         self._apply_preserved_current_decisions(filing, original_fields, preservation_review)
+        verified_wire_ids = self._apply_verified_wire_equivalence(preservation_review, existing_review)
         kept_field_ids = {
             field.field_id for field in comparison_fields
             if field.decision == FTWFieldDecision.KEEP_CURRENT
-        }
+        } | verified_wire_ids
         safe_form_5500_fields = [field for field in safe_form_5500_fields if field.id not in kept_field_ids]
         safe_schedule_a_fields = [field for field in safe_schedule_a_fields if field.id not in kept_field_ids]
         ftw_plan_url = self._ftw_plan_page_url(browser_identity, identity.get("year")) if bring_forward_required else None
@@ -3808,13 +3809,22 @@ class FTWilliamsReviewService:
             for response in responses
             if response.operation == "update_schedule_a"
         }
+        wire_documents = {FormType.FORM_5500: self._update_documents(review.update_xml_5500, 'DOL5500Data')}
+        schedule_documents = self._schedule_update_documents_with_sequences(review)
+        wire_documents[FormType.SCHEDULE_A] = [document for document in schedule_documents
+            if str(document.get('__ftw_seq_no') or '') == str(review.ftw_seq_no or '')]
         attempted_fields = {
             self._comparison_field_key(field): {
                 "field_id": field.field_id,
                 "tag": field.ftw_tag,
                 "label": field.label,
                 "form_type": field.form_type.value if field.form_type else None,
-                "sent_value": field.proposed_value,
+                "source_value": field.proposed_value,
+                "wire_source_context_sha256": review.source_context_sha256,
+                "wire_target": {key: str(getattr(review, key) or '') for key in
+                                ('ftw_customer_id', 'ftw_plan_id', 'year', 'ftw_seq_no')},
+                "sent_value": (wire_documents.get(field.form_type) or [{}])[0].get(field.ftw_tag, field.proposed_value)
+                    if len(wire_documents.get(field.form_type) or []) == 1 else field.proposed_value,
             }
             for field in review.fields
             if field.changed and field.update_included and field.form_type in sent_form_types
@@ -3948,6 +3958,22 @@ class FTWilliamsReviewService:
         if broker_update_verified:
             # Advance only to the snapshot proved by this successful write.
             reconciled = await self.prepare_review(filing_id, send_queries=False)
+        if verification_success is True:
+            # Only this attempt's complete literal readback may acknowledge a
+            # shorter authorized wire value before its receipt is persisted.
+            wire_proof = review.model_copy(update={
+                'update_results': list(attempted_fields.values()),
+                'update_verification_attempted': True, 'update_verification_success': True,
+                'update_verification_mismatches': [],
+                'update_readback_observations': verification_observations})
+            if created_schedule_a and any(o.get('form_type') == FormType.SCHEDULE_A.value
+                    and not o.get('expected_sequence')
+                    and str(o.get('actual_sequence')) == str(reconciled.ftw_seq_no)
+                    for o in verification_observations):
+                wire_proof.ftw_seq_no = reconciled.ftw_seq_no
+            self._apply_verified_wire_equivalence(reconciled, wire_proof)
+            for key, value in self._review_decision_count_updates(reconciled).items():
+                setattr(reconciled, key, value)
         remaining_field_keys = self._remaining_attempted_keys(attempted_field_keys, reconciled)
         remaining_count = len(remaining_field_keys)
         confirmed_count = max(0, attempted_count - remaining_count)
@@ -4392,6 +4418,74 @@ class FTWilliamsReviewService:
             and not verification_mismatches
         )
 
+    def _verified_shortened_wire_value(self, proof: FTWilliamsReview, result: dict) -> str | None:
+        """Recognize only a successful, literal readback of allowed shortening."""
+        if (not proof.update_verification_attempted or proof.update_verification_success is not True
+                or proof.update_verification_mismatches or proof.active_failure):
+            return None
+        if result.get('wire_source_context_sha256', proof.source_context_sha256) != proof.source_context_sha256:
+            return None
+        target = result.get('wire_target')
+        if target is None:
+            # Legacy outcomes recorded the original source as sent_value.
+            # Bind their literal proof to its actual query identities before
+            # acknowledging an authorized representation, never a new target.
+            target = {}
+            for attribute, tag in [('ftw_customer_id','FTWCustomerID'),('ftw_plan_id','FTWPlanID'),('year','Year')]:
+                values = set(re.findall(r'<'+tag+r'>([^<]+)</'+tag+r'>',proof.update_verification_request_xml or ''))
+                if len(values) != 1:
+                    return None
+                target[attribute] = values.pop().strip()
+        if any(not target.get(key) or str(target[key]) != str(getattr(proof,key) or '')
+               for key in ('ftw_customer_id','ftw_plan_id','year')):
+            return None
+        sequence = str(target.get('ftw_seq_no') or '')
+        if (result.get('form_type') == FormType.SCHEDULE_A.value and sequence
+                and sequence != str(proof.ftw_seq_no or '')):
+            return None
+        source = result.get('source_value', result.get('sent_value'))
+        try:
+            normalized = normalize_ftw_update_value(FormType(result.get('form_type')), result.get('tag'), source,
+                                                    uppercase_text=True)
+        except (ValueError, TypeError, FTWPayloadValidationError):
+            return None
+        if (len(normalized) >= len(re.sub(r'\s+', ' ', str(source or '')).strip())
+                or not values_meaningfully_different(source, normalized, tag=result.get('tag'))):
+            return None
+        wire = result.get('sent_value') if 'source_value' in result else normalized
+        literal = self.literal_readback_value(proof, result)
+        if (wire != normalized or literal is None
+                or not self._readback_values_equal(wire, literal, tag=result.get('tag'))):
+            return None
+        return wire
+
+    def _apply_verified_wire_equivalence(self, current: FTWilliamsReview,
+                                         proof: FTWilliamsReview | None) -> set[str]:
+        if (not proof or not current.source_context_sha256
+                or current.source_context_sha256 != proof.source_context_sha256
+                or any(str(getattr(current,k) or '') != str(getattr(proof,k) or '')
+                       for k in ('ftw_customer_id','ftw_plan_id','year','ftw_seq_no'))):
+            return set()
+        acknowledged = set()
+        results = {str(r.get('field_id')):r for r in proof.update_results if r.get('field_id')}
+        source_key = lambda v: re.sub(r'\s+', ' ', str(v or '')).strip().casefold()
+        for field in current.fields:
+            result = results.get(str(field.field_id))
+            if (not result or result.get('tag') != field.ftw_tag or field.validation_blocking
+                    or field.decision == FTWFieldDecision.KEEP_CURRENT
+                    or result.get('form_type') != (field.form_type.value if field.form_type else None)
+                    or source_key(field.proposed_value) != source_key(result.get('source_value',result.get('sent_value')))):
+                continue
+            wire = self._verified_shortened_wire_value(proof, result)
+            if wire is None or values_meaningfully_different(field.current_value,wire,tag=field.ftw_tag):
+                continue
+            field.changed, field.update_included = False, False
+            field.decision = FTWFieldDecision.NO_CHANGE
+            field.decision_reason = 'FT Williams matches the verified shortened value from this source.'
+            field.update_exclusion_reason = field.decision_reason
+            acknowledged.add(field.field_id)
+        return acknowledged
+
     def _reconcile_preserved_update_outcome(
         self,
         existing_review: FTWilliamsReview | None,
@@ -4410,6 +4504,10 @@ class FTWilliamsReviewService:
             return None
 
         results = [dict(result) for result in existing_review.update_results]
+        for result in results:
+            # Freeze a legacy outcome's original source binding even when a
+            # subsequent refresh prepares a review from different source bytes.
+            result.setdefault('wire_source_context_sha256', existing_review.source_context_sha256)
         fields_by_id = {
             str(field.field_id): field
             for field in refreshed_fields
@@ -4435,6 +4533,10 @@ class FTWilliamsReviewService:
                     )
                 if field is None:
                     continue
+                wire = self._verified_shortened_wire_value(existing_review, result)
+                if wire is not None:
+                    result.setdefault('source_value', result.get('sent_value'))
+                    result['sent_value'] = wire
                 verified = not values_meaningfully_different(
                     field.current_value,
                     result.get("sent_value"),
