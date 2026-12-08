@@ -58,8 +58,9 @@ async def process_package_extraction_job(filing_id: str, job_id: str, documents:
                     return False
                 run = await AtomicRecords(repo, 'filing_import_outbox').get(job_id)
                 snapshot_key = run.get('snapshot_key', job_id) if run else job_id
-                await AtomicRecords(repo, 'filing_import_snapshots').insert(snapshot_key, {
-                    'created_at': datetime.utcnow(), 'filing_id': filing_id,
+                from app.services.import_history import save_import_history
+                await save_import_history(repo, snapshot_key, {
+                    'filing_id': filing_id,
                     'filing': latest.model_dump(mode='json'),
                     'fields': [f.model_dump(mode='json') for f in await repo.list_fields(filing_id)],
                     'review': review.model_dump(mode='json') if review else None,

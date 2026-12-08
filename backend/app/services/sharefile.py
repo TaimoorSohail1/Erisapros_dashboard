@@ -2112,12 +2112,14 @@ class ShareFileService:
                     return {
                         "id": folder_id,
                         "path_parts": path_parts[: index + 1],
+                        "folder_ids_by_depth": {str(k): v for k, v in folder_ids.items() if str(k).isdigit() and int(k) <= index},
                     }
         parent_id = file_item.get("parent_id")
         if parent_id:
             return {
                 "id": parent_id,
                 "path_parts": folders,
+                "folder_ids_by_depth": folder_ids,
             }
         return None
 
@@ -2133,6 +2135,7 @@ class ShareFileService:
             package_root["id"],
             package_root["path_parts"],
             root_folder_id=package_root["id"],
+            folder_ids_by_depth=package_root.get('folder_ids_by_depth'),
         )
         candidates = [item for item in self._dedupe_scanned_files(files)
                       if not self._is_excluded_package_document(item)]
@@ -2984,6 +2987,7 @@ class ShareFileService:
                     "file_size": len(file_bytes),
                     "source_sha256": hashlib.sha256(file_bytes).hexdigest(),
                     "original_sha256": hashlib.sha256(downloaded_bytes).hexdigest(),
+                    "import_scope": owner.get('scope') if owner else None,
                     "document_type": document_type.value,
                     "s3_key": storage["key"],
                     "s3_bucket": storage.get("bucket"),
@@ -2992,6 +2996,7 @@ class ShareFileService:
                     "sharefile_item_id": file_item["id"],
                     "sharefile_parent_id": file_item["parent_id"],
                     "sharefile_path": file_item["path"],
+                    "sharefile_folder_ids_by_depth": self._mongo_safe_string_keyed_dict(file_item.get('folder_ids_by_depth') or {}),
                     "sharefile_modified_at": file_item.get("modified_at"),
                     "sharefile_created_at": file_item.get("created_at"),
                     "sharefile_downloaded_at": datetime.utcnow().isoformat(),

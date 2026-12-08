@@ -19,6 +19,23 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
+def source_scope(service, token, primary):
+    """Stable client folder identity survives path prefixes and display renames."""
+    folders = primary.get('path_parts', [])[:-1]
+    year_indexes = [i for i, part in enumerate(folders) if service._is_year_filing_segment(str(part))]
+    year_index = year_indexes[-1] if year_indexes else None
+    year = re.search(r'\b20\d{2}\b', str(folders[year_index])).group() if year_index is not None else None
+    client_index = None
+    if year_index is not None:
+        client_index = year_index - 2 if year_index > 1 and '5500' in folders[year_index - 1].lower() else year_index - 1
+    folder_ids = primary.get('folder_ids_by_depth') or {}
+    client_folder_id = (folder_ids.get(client_index) or folder_ids.get(str(client_index))) if client_index is not None else None
+    # Missing hierarchy is unresolved scope, not evidence that similarly named
+    # folders belong to the same client. Do not merge their different source IDs.
+    client_identity = client_folder_id or ('unresolved-source:' + primary['id'])
+    return [primary.get('workspace_id') or token.subdomain, token.subdomain, token.apicp, client_identity, year]
+
+
 class ContentImports:
     def __init__(self, service, repo):
         self.service = service
@@ -36,17 +53,8 @@ class ContentImports:
             return await self.service._create_filing_package_unclaimed(
                 client, token, package_key, files, downloads=downloads)
         primary = schedules[0]
-        client_name = re.sub(r'\s+', ' ', self.service._client_name_for(primary) or '').strip().casefold()
-        # The declared filing folder is authoritative; a policy end-year in a
-        # filename must not move a packet into another filing year.
-        folders = primary.get('path_parts', [])[:-1]
-        years = [re.search(r'\b20\d{2}\b', str(p)).group() for p in folders
-                 if self.service._is_year_filing_segment(str(p))]
-        year = years[-1] if years else None
-        scope = [primary.get('workspace_id') or token.subdomain, token.subdomain, token.apicp, client_name, year]
-        if not client_name or not year:
-            # Unresolved scopes may reuse the same source ID, never merge
-            # unrelated clients or years merely because their bytes match.
+        scope = source_scope(self.service, token, primary)
+        if not scope[-1]:
             scope.append(sorted(f['id'] for f in schedules))
         hashes = sorted(hashlib.sha256(downloads[f['id']]).hexdigest() for f in schedules)
         key = digest([scope, hashes])

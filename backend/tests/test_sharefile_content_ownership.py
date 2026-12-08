@@ -161,7 +161,10 @@ class ContentOwnershipTests(unittest.IsolatedAsyncioTestCase):
         # A refresh must not label an old receipt as verification of its new
         # comparison. The receipt survives in the immutable run history.
         from app.services.atomic_records import AtomicRecords
-        snapshots = await AtomicRecords(self.repo, 'filing_import_snapshots').find({'filing_id': filing.id})
+        from app.services.import_history import load_import_history
+        records = await AtomicRecords(self.repo, 'filing_import_snapshots').find({'filing_id': filing.id})
+        self.assertTrue(all('fields' not in r and 'review' not in r for r in records))
+        snapshots = [await load_import_history(r) for r in records]
         self.assertTrue(any(s['filing']['verified_receipt_id'] == 'existing-receipt' and
                             s['filing']['verified_update_count'] == 3 for s in snapshots))
         self.assertIn('<InsCarrierName>CHOSEN CARRIER</InsCarrierName>', (await self.repo.get_filing(filing.id)).proposed_xml)
@@ -232,3 +235,20 @@ class ContentOwnershipTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result['failed'], 0, result)
         self.assertEqual([f.id for f in await self.repo.list_filings()], [reserved.id])
         self.assertEqual(len(await self.repo.list_extraction_jobs(reserved.id)), 1)
+
+    async def test_same_display_name_in_two_client_folders_is_not_one_content_owner(self):
+        service = ShareFileService()
+        await self._baseline(service)
+        self.tree['f_sa'].append(fixture._file('original', 'Original Schedule A.pdf'))
+        self.payloads['original'] = b'%PDF-1.4 same carrier'
+        self.tree['allshared'].append(fixture._folder('different-client', 'The International Group TEST'))
+        self.tree['different-client'] = [fixture._folder('different-5500', '5500 Filing')]
+        self.tree['different-5500'] = [fixture._folder('different-year', '2025 Filing')]
+        self.tree['different-year'] = [fixture._folder('different-schedules', "Schedule A's"), fixture._file('other-worksheet', '5500 Plan Worksheet.docx')]
+        self.tree['different-schedules'] = [fixture._file('other-client-source', 'Original Schedule A.pdf')]
+        self.payloads['other-client-source'] = self.payloads['original']
+        self.payloads['other-worksheet'] = self.payloads['d_ws']
+        with self.enable_ownership():
+            result = await service.sync_changes(BackgroundTasks(), process_new_files=True)
+            self.assertEqual(result['failed'], 0, result)
+        self.assertEqual(len(await self.repo.list_filings()), 2)

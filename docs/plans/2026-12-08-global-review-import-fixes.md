@@ -84,3 +84,11 @@ skips and 330 passing subtests; its one failure was an outdated index fixture
 that omitted the new collections. After updating that fixture, all 13 repository
 resilience tests passed. The frontend production build and `test:review-ui`
 contracts passed. These checks do not substitute for browser/live validation.
+
+Further boundary checks: identical client display names in different physical
+client folders remain separate. Stable client-folder IDs survive full/partial
+scan path prefixes. Compressed immutable history lives in file storage with
+SHA-256 references in MongoDB, avoiding large repeated database snapshots.
+Canonical selection preserves verified receipts, then reviewer choices, then
+the oldest record; active/uncertain writes, different destinations and choices
+that need rebinding block consolidation until reconciled.
