@@ -27,6 +27,7 @@ from app.models import (
 from app.repositories import Repository, get_repository
 from app.services.ftwilliams_review import FTWilliamsReviewService
 from app.services.ftwilliams_tags import resolve_ftw_tag, values_meaningfully_different
+from app.services.question_11_policy import has_pending_question_11_update
 
 
 _AUTOMATION_LOCKS: dict[str, asyncio.Lock] = {}
@@ -87,7 +88,8 @@ class FTWAutomationPolicy:
             return self._decision(FTWAutomationStatus.ACTION_NEEDED,False,
                 ['Each Schedule A in this source package is evaluated independently.'],'EVALUATE_SOURCE_GROUPS')
 
-        if filing.automation_status == FTWAutomationStatus.COMPLETED and filing.automation_completed_at:
+        pending_question_11 = has_pending_question_11_update(review)
+        if filing.automation_status == FTWAutomationStatus.COMPLETED and filing.automation_completed_at and not pending_question_11:
             return self._decision(
                 FTWAutomationStatus.COMPLETED,
                 True,
@@ -98,6 +100,7 @@ class FTWAutomationPolicy:
         if (
             review
             and review.status == FTWilliamsReviewStatus.UPDATE_SENT
+            and not pending_question_11
             and review.update_verification_attempted
             and review.update_verification_success is True
             and review.update_remaining_count == 0
@@ -578,7 +581,9 @@ class FTWAutomationService:
                         ["Another automation worker is updating this FT Williams plan year."],
                         "WAIT_FOR_ACTIVE_RUN",
                     )
-            if filing and filing.schedule_a_parent_filing_id and filing.automation_status != FTWAutomationStatus.COMPLETED:
+            if filing and filing.schedule_a_parent_filing_id and (
+                filing.automation_status != FTWAutomationStatus.COMPLETED or has_pending_question_11_update(review)
+            ):
                 # A parent's previews can all predate its first child's write.
                 # Refresh each child after obtaining the shared plan lease;
                 # its own normal pre-send query still detects later changes.

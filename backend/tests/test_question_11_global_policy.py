@@ -62,6 +62,36 @@ class Question11Tests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved.keep_current_context,context)
         self.assertEqual(saved.proposed_value,'No')
 
+    async def test_previous_completion_does_not_skip_a_new_automatic_no_update(self):
+        from datetime import datetime
+        from app.config import Settings
+        from app.services.ftwilliams_automation import FTWAutomationService
+        from app.models import FTWilliamsQueryResponse,FTWilliamsStatusItem
+        original_query=self.vendor.run_query
+        async def vendor_query(payload):
+            if payload.operation=='edit_checks_5500':
+                return FTWilliamsQueryResponse(operation=payload.operation,configured=True,sent=True,success=True,
+                    request_xml='<query />',raw_response='<ftwLinkResponse><Status><ErrorCode>0</ErrorCode></Status></ftwLinkResponse>',
+                    statuses=[FTWilliamsStatusItem(type='5500',error_code='0')])
+            return await original_query(payload)
+        self.vendor.run_query=vendor_query
+        await self.repo.add_fields([ExtractedField(filing_id=self.filing.id,source_field_name='Question 11',
+            normalized_field_name='question11',mapped_rule_key=KEY,value='Yes',proposed_value='Yes',form_type=FormType.SCHEDULE_A)])
+        self.vendor.schedules['2']['InsFailProvideInfoInd']='1'
+        review=await self.service.prepare_review(self.filing.id,send_queries=True)
+        await self.repo.update_filing(self.filing.id,{'automation_status':'COMPLETED','automation_completed_at':datetime.utcnow()})
+        settings=Settings(_env_file=None,ftw_automation_enabled=True,ftw_automation_auto_send_enabled=True,
+            ftwlink_schedule_a_updates_enabled=True,ftwlink_schedule_a_single_record_only=False,
+            ftw_auto_edit_checks_enabled=False,ftw_pdf_audit_enabled=False,
+            ftw_automation_allowed_targets_json='[{"ftw_customer_id":"11","ftw_plan_id":"22","year":"2025"}]')
+        decision=await FTWAutomationService(repo=self.repo,review_service=self.service,settings=settings).run(self.filing.id,review=review)
+        self.assertEqual(self.vendor.schedules['2']['InsFailProvideInfoInd'],'2',str(decision))
+        self.assertEqual(self.vendor.schedules['2']['InsPrsnCoveredEoyCnt'],'10','Ordinary conflicts still require review.')
+        self.assertEqual(next(f for f in await self.repo.list_fields(self.filing.id) if f.mapped_rule_key==KEY).value,'Yes')
+        sent=len(self.vendor.sent)
+        await FTWAutomationService(repo=self.repo,review_service=self.service,settings=settings).run(self.filing.id)
+        self.assertEqual(len(self.vendor.sent),sent,'An already applied automatic No must not be sent again.')
+
 def test_missing_published_question_11_has_an_automatic_proposal_without_inventing_extraction():
     result=map_extraction_to_rules('test',[],form_type=FormType.SCHEDULE_A)
     field=next(f for f in result['fields'] if f.mapped_rule_key==KEY)
