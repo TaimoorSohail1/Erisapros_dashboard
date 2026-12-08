@@ -1,6 +1,6 @@
 # Global automatic updates and Schedule A source priority
 
-Status: shared policy released; first-50 live validation in progress. See
+Status: shared policy released; frozen first-50 browser validation completed. See
 `docs/qa/global-automatic-updates-2026-12-08.md` for release and preservation evidence.
 
 ## Decision
