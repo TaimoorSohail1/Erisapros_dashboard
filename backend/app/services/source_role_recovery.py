@@ -262,10 +262,17 @@ async def recover_stored_source_roles(repo, filing, fields):
         logger.warning('Source-role recovery unavailable for %s (%s)', filing.id, type(exc).__name__)
         return filing, fields
     updates = []
+    from app.services.schedule_a_source_verification import _reviewer_owned
+    selected_year = any(value.get('selected_year') for value in observations.values())
     for field in fields:
-        if not _candidate(field) or sum(f.mapped_rule_key == field.mapped_rule_key for f in fields) != 1:
+        # Once a reporting-year tab is established, every automatic Schedule A
+        # value explicitly attributed to another tab belongs to the old year.
+        # Cleanup must also cover financial roles this reader does not extract.
+        stale_workbook_field = (selected_year and field.page is not None
+            and field.page not in selected_pages and field.form_type == FormType.SCHEDULE_A
+            and field.mapped_rule_key and not _reviewer_owned(field))
+        if not (_candidate(field) or stale_workbook_field) or sum(f.mapped_rule_key == field.mapped_rule_key for f in fields) != 1:
             continue
-        selected_year = any(value.get('selected_year') for value in observations.values())
         wrong_year = bool(selected_year and field.page not in selected_pages)
         observation = observations.get(field.mapped_rule_key)
         if not observation:
