@@ -158,7 +158,7 @@ async def preserve_import_fields(repo, filing_id, fields):
 def retained_import_fields(previous, fields):
     """Prepare an identity-preserving replacement without writing it yet."""
     from collections import defaultdict
-    from app.models import ExtractedFieldStatus
+    from app.services.schedule_a_group_workflow import _has_reviewer_choice
     def identity(f):
         return (f.form_type, f.source_document_type, f.mapped_rule_key, f.xml_tag,
                 f.ftw_field, f.source_field_name, f.value)
@@ -175,7 +175,7 @@ def retained_import_fields(previous, fields):
         field.decision_revision = before.decision_revision
         field.pending_decision_id = before.pending_decision_id
         field.applied_decision_id = before.applied_decision_id
-        if before.status == ExtractedFieldStatus.EDITED or before.keep_current_context or before.pending_decision_id:
+        if _has_reviewer_choice(before) or before.pending_decision_id:
             field.proposed_value = before.proposed_value
             field.status = before.status
             field.status_reason = before.status_reason

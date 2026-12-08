@@ -168,3 +168,17 @@ applied. Finally both services resume intake with content ownership enabled.
 This prevents uploads during consolidation from bypassing the new ownership
 registry. Native Memory/Mongo tests prove NEW sources remain discoverable and
 are admitted after resume, while already accepted outbox work continues.
+
+PRs #214 and #215 are merged and their compatible services are deployed. New
+ShareFile intake remains temporarily paused until ownership verification and
+the final enablement rollout complete. The applied backfill linked 201 content
+groups, archived 101 redundant roots and six redundant child views, and retained
+both records in one different-destination group. Source fields and receipts are
+retained; the preservation comparison and live validation are still in progress.
+
+A native rescan regression additionally reproduced loss of explicit Mark Missing
+and Ignore choices on unchanged source values. Rescans now reuse the same reviewer
+ownership rule as source-group refreshes. Forty focused import/consolidation
+tests and four subtests passed against memory and isolated Mongo repositories.
+The current production data audit found no additional such reviewer-owned fields.
+This follow-up still requires exact-commit build and deployment before completion.
