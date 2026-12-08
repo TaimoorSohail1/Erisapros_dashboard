@@ -15,6 +15,63 @@ class AsyncDecisionTests(unittest.IsolatedAsyncioTestCase):
     def request(self):
         return SimpleNamespace(headers={'prefer':'respond-async'},state=SimpleNamespace(user={'sub':'test-reviewer'}))
 
+    async def test_paused_async_admission_never_falls_back_to_synchronous_vendor_work(self):
+        from fastapi import HTTPException
+        from app.config import get_settings
+        field = self.fields['form_5500_part_ii_14_active_participants_at_end']
+        with patch.object(get_settings(), 'field_decision_async_enabled', False):
+            with self.assertRaises(HTTPException) as error:
+                await update_field(self.filing.id, field.id, FieldEditRequest(
+                    proposed_value='101', request_id='paused-admission', expected_revision=0), self.request())
+        self.assertEqual(error.exception.status_code, 503)
+
+    async def test_later_automation_failure_does_not_relabel_a_saved_choice_as_failed(self):
+        from app.services.field_decisions import FieldDecisionService
+        await self.service.prepare_review(self.filing.id, send_queries=True)
+        field = self.fields['form_5500_part_ii_14_active_participants_at_end']
+        command = FieldEditRequest(proposed_value='102', request_id='saved-before-automation', expected_revision=0)
+        response = await update_field(self.filing.id, field.id, command, self.request())
+        operation = json.loads(response.body)['operation_id']
+        service = FieldDecisionService(self.repo)
+        await service.process_once()
+        self.assertEqual((await service.status(self.filing.id, operation))['state'], 'SAVED')
+        with patch('app.api.filings.continue_ftw_automation', new=AsyncMock(side_effect=ValueError('FTW temporarily unavailable'))):
+            await service.process_once()
+        self.assertEqual((await service.status(self.filing.id, operation))['state'], 'SAVED')
+        self.assertEqual((await service.field(self.filing.id, field.id)).proposed_value, '102')
+
+    async def test_database_acknowledgement_failure_after_field_write_resumes_same_command(self):
+        from pymongo.errors import NetworkTimeout
+        from app.services.field_decisions import FieldDecisionService
+        await self.service.prepare_review(self.filing.id, send_queries=True)
+        field = self.fields['form_5500_part_ii_14_active_participants_at_end']
+        response = await update_field(self.filing.id, field.id, FieldEditRequest(
+            proposed_value='102', request_id='database-write-ack', expected_revision=0), self.request())
+        operation = json.loads(response.body)['operation_id']
+        service = FieldDecisionService(self.repo)
+        original = self.repo.add_event
+        attempts = 0
+        async def interrupted(event):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise NetworkTimeout('Simulated database acknowledgement interruption')
+            return await original(event)
+        with patch.object(self.repo, 'add_event', side_effect=interrupted):
+            await service.process_once()
+            self.assertEqual((await service.status(self.filing.id, operation))['state'], 'QUEUED')
+            self.assertEqual((await service.field(self.filing.id, field.id)).pending_decision_id, operation)
+            future = datetime.utcnow() + timedelta(seconds=3)
+            class FutureClock(datetime):
+                @classmethod
+                def utcnow(cls): return future
+            with patch('app.services.field_decisions.datetime', FutureClock):
+                await service.process_once()
+        result = await service.status(self.filing.id, operation)
+        self.assertEqual(result['state'], 'SAVED')
+        self.assertEqual(result['field'].proposed_value, '102')
+        self.assertIsNone(result['field'].pending_decision_id)
+
     async def test_keep_current_acknowledges_before_fresh_vendor_query_and_retries_same_request_once(self):
         await self.service.prepare_review(self.filing.id,send_queries=True)
         field=self.fields['form_5500_part_ii_14_active_participants_at_end']

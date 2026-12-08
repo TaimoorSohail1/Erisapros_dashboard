@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 from bson import ObjectId
 from fastapi import HTTPException
+from pymongo.errors import PyMongoError
 from app.models import ExtractedField,FieldEditRequest
 from app.services.atomic_records import AtomicRecords
 
@@ -115,7 +116,10 @@ class FieldDecisionService:
 
     async def process_once(self):
         now=datetime.utcnow()
-        candidates=await self.jobs.find({'$or':[{'state':{'$in':['RESERVING','QUEUED']}},{'state':'VERIFYING','lease_until':{'$lte':now}},{'state':'SAVED','automation_pending':True}]},40)
+        candidates=await self.jobs.find({'$and':[
+            {'$or':[{'retry_at':None},{'retry_at':{'$lte':now}}]},
+            {'$or':[{'state':{'$in':['RESERVING','QUEUED']}},{'state':'VERIFYING','lease_until':{'$lte':now}},{'state':'SAVED','automation_pending':True}]},
+        ]},40)
         candidates.sort(key=lambda j:(j['state']=='SAVED',j['created_at']))
         for job in candidates:
             owner=str(uuid4());fid=job['filing_id']
@@ -126,6 +130,7 @@ class FieldDecisionService:
             try:
                 job=await self.jobs.get(job['_id'])
                 if job['state']=='SAVED':
+                    await self._clear_pending(job)
                     if await self.pending(fid):continue
                     from app.api.filings import continue_ftw_automation
                     review=await self.repo.get_ftwilliams_review(fid)
@@ -135,7 +140,7 @@ class FieldDecisionService:
                 if job['state']=='RESERVING':
                     if not await self._reserve(job):raise ValueError('The field changed before the queued choice could be reserved.')
                 elif job['state'] not in {'QUEUED','VERIFYING'}:continue
-                job=await self.jobs.update(job['_id'],{'state':'VERIFYING','owner':owner,'lease_until':datetime.utcnow()+timedelta(seconds=90),'updated_at':datetime.utcnow()})
+                job=await self.jobs.update(job['_id'],{'state':'VERIFYING','owner':owner,'lease_until':datetime.utcnow()+timedelta(seconds=90),'retry_at':None,'updated_at':datetime.utcnow()})
                 filing=await self.repo.get_filing(fid);field=await self.field(fid,job['field_id'])
                 from app.services.ftwilliams_review import FTWilliamsReviewService
                 if not filing or filing.status in {'DELETED','SUPERSEDED'}:raise ValueError('This filing is no longer active.')
@@ -151,7 +156,8 @@ class FieldDecisionService:
                     'field_snapshot':job['field_snapshot'],'field_binding':job['field_binding']})
                 try:await update_field(fid,field.id,FieldEditRequest(**job['payload']),request)
                 finally:active_decision.reset(token)
-                await self.jobs.update(job['_id'],{'state':'SAVED','automation_pending':True,'owner':None,'lease_until':None,'updated_at':datetime.utcnow()},where={'owner':owner})
+                saved=await self.jobs.update(job['_id'],{'state':'SAVED','automation_pending':True,'owner':None,'lease_until':None,'updated_at':datetime.utcnow()},where={'owner':owner})
+                if not saved:return True
                 await self._clear_pending(job)
                 return True
             except asyncio.CancelledError as exc:
@@ -159,10 +165,28 @@ class FieldDecisionService:
                     asyncio.current_task().uncancel()
                     return True
                 raise
+            except PyMongoError:
+                # A write can succeed before its acknowledgement is lost. Keep
+                # the same command/pending marker and resume from applied_decision_id.
+                current=await self.jobs.get(job['_id'])
+                if current and current['state']!='SAVED' and current.get('owner')!=owner:return True
+                state='SAVED' if current and current['state']=='SAVED' else 'QUEUED'
+                await self.jobs.update(job['_id'],{'state':state,'owner':None,'lease_until':None,
+                    'retry_at':datetime.utcnow()+timedelta(seconds=2),'updated_at':datetime.utcnow()})
+                logger.warning('Database acknowledgement interrupted a decision for filing %s; same command will resume.',fid)
+                return True
             except Exception as exc:
+                if job['state']=='SAVED':
+                    # Saving and later automation have independent outcomes.
+                    await self.jobs.update(job['_id'],{'automation_pending':True,
+                        'retry_at':datetime.utcnow()+timedelta(seconds=30),'updated_at':datetime.utcnow()})
+                    logger.warning('Automation after a saved decision will retry for filing %s.',fid)
+                    return True
                 # A stale/failed choice never appears saved and never authorizes a send.
                 error=exc.detail if isinstance(exc,HTTPException) and isinstance(exc.detail,str) else str(exc) if isinstance(exc,ValueError) else 'The choice could not be verified. Refresh and try again.'
-                await self.jobs.update(job['_id'],{'state':'FAILED','error':error[:400],'owner':None,'lease_until':None,'updated_at':datetime.utcnow()})
+                expected_owner={'state':'RESERVING','owner':None} if job['state']=='RESERVING' else {'owner':owner}
+                failed=await self.jobs.update(job['_id'],{'state':'FAILED','error':error[:400],'owner':None,'lease_until':None,'updated_at':datetime.utcnow()},where=expected_owner)
+                if not failed:return True
                 await self._clear_pending(job)
                 logger.warning('Field decision failed for filing %s: %s',fid,type(exc).__name__)
                 return True
@@ -186,12 +210,12 @@ class FieldDecisionService:
 
 async def run_field_decision_worker():
     from app.repositories import get_repository
-    from app.config import get_settings
     async def lane():
         while True:
             try:
-                if get_settings().field_decision_async_enabled:
-                    if await FieldDecisionService(get_repository()).process_once():continue
+                # Admission can be paused for rollback; already accepted work
+                # must still drain before any compatible worker is removed.
+                if await FieldDecisionService(get_repository()).process_once():continue
             except asyncio.CancelledError:raise
             except Exception:logger.exception('Durable field decision worker will retry.')
             await asyncio.sleep(.5)

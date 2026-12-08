@@ -29,6 +29,7 @@ import { brokerMatchChoices, brokerCurrentRows, type BrokerMatchChoice } from ".
 import { useDialogFocus } from "../ui/useDialogFocus";
 import {
   ApiRequestError,
+  FieldDecisionUnconfirmedError,
   confirmFTWilliamsBringForward,
   getFiling,
   getFieldDecision,
@@ -599,6 +600,13 @@ export function FilingReviewPage() {
       });
       return true;
     } catch (error) {
+      if (error instanceof FieldDecisionUnconfirmedError) {
+        setToast({ tone: "warning", title: "Save confirmation pending", message: error.message, sticky: true });
+        // A lost response may still have accepted a durable command. Discover
+        // it from the server rather than labelling the choice as a failed save.
+        void getFiling(id).then(setFiling).catch(() => undefined);
+        return false;
+      }
       const validationMessage = error instanceof Error ? error.message : "Please correct this value.";
       setFieldValidationErrors((current) => ({ ...current, [fieldId]: validationMessage }));
       setSelectedFieldId(fieldId);

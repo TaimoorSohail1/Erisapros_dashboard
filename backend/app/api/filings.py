@@ -420,7 +420,9 @@ async def re_evaluate_filing_rules(
 @router.patch("/{filing_id}/fields/{field_id}")
 async def update_field(filing_id: str, field_id: str, payload: FieldEditRequest, request: Request = None):
     repo = get_repository()
-    if request and 'respond-async' in getattr(request,'headers',{}).get('prefer','').lower() and get_settings().field_decision_async_enabled:
+    if request and 'respond-async' in getattr(request,'headers',{}).get('prefer','').lower():
+        if not get_settings().field_decision_async_enabled:
+            raise HTTPException(503, 'Decision saving is temporarily paused. Please retry shortly.', headers={'Retry-After': '2'})
         from fastapi.responses import JSONResponse
         from app.services.field_decisions import FieldDecisionService
         claims=getattr(request.state,'user',{})

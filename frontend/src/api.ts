@@ -40,6 +40,13 @@ export class ApiRequestError extends Error {
   }
 }
 
+export class FieldDecisionUnconfirmedError extends Error {
+  constructor() {
+    super("The save could not be confirmed. Refresh before retrying; your choice may still finish.");
+    this.name = "FieldDecisionUnconfirmedError";
+  }
+}
+
 function isClientFacingError(value: unknown): value is ClientFacingError {
   if (!value || typeof value !== "object") return false;
   const candidate = value as Partial<ClientFacingError>;
@@ -348,12 +355,22 @@ export async function updateField(
   proposedValue: string,
   options?: { markMissing?: boolean; decision?: "SET_VALUE" | "KEEP_CURRENT"; expectedRevision?: number; requestId?: string },
 ): Promise<{ field: ExtractedField; proposed_xml: string; ftw_review?: FTWilliamsReview | null } | FieldDecisionOperation> {
-  return request("/filings/" + filingId + "/fields/" + fieldId, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json", "Prefer": "respond-async" },
-    body: JSON.stringify({ proposed_value: proposedValue, mark_missing: Boolean(options?.markMissing), decision: options?.decision || "SET_VALUE",
-      expected_revision: options?.expectedRevision ?? 0, request_id: options?.requestId ?? crypto.randomUUID() })
-  });
+  const body = JSON.stringify({ proposed_value: proposedValue, mark_missing: Boolean(options?.markMissing), decision: options?.decision || "SET_VALUE",
+    expected_revision: options?.expectedRevision ?? 0, request_id: options?.requestId ?? crypto.randomUUID() });
+  const path = "/filings/" + filingId + "/fields/" + fieldId;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await requestWithTimeout(path, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", "Prefer": "respond-async" },
+        body,
+      }, 8_000, "Save confirmation timed out.");
+    } catch (error) {
+      if (error instanceof ApiRequestError && error.status > 0 && error.status < 500 && error.status !== 408) throw error;
+      if (attempt < 2) await new Promise((resolve) => window.setTimeout(resolve, 200 * (attempt + 1)));
+    }
+  }
+  throw new FieldDecisionUnconfirmedError();
 }
 
 
