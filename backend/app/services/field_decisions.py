@@ -114,7 +114,12 @@ class FieldDecisionService:
         if job['field_id']!=field_id or job['payload']!=body:raise HTTPException(409,'Request ID conflict.')
         if job['state']=='RESERVING':
             if not await self._reserve(job,field=f):
-                await self.jobs.update(key,{'state':'FAILED','error':'The field changed or another choice is pending. Refresh and retry.'})
+                failed=await self.jobs.update(key,{'state':'FAILED','error':'The field changed or another choice is pending. Refresh and retry.'},
+                                              where={'state':'RESERVING','owner':None})
+                if not failed:
+                    latest=await self.jobs.get(key)
+                    if latest and latest['state'] in {'QUEUED','VERIFYING','SAVED'}:
+                        return self.ack(latest)
                 raise HTTPException(409,'The field changed or another choice is pending. Refresh and retry.')
             job=await self.jobs.update(key,{'state':'QUEUED','updated_at':datetime.utcnow()},where={'state':'RESERVING'}) or await self.jobs.get(key)
         return self.ack(job)

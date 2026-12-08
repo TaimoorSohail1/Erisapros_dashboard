@@ -247,3 +247,11 @@ and obtains an inserted atomic record in one operation. The focused native
 Memory/Mongo decision suite passed 23 tests and four subtests before the final
 save-verification assertion was added. Full regressions, review, exact build,
 deployment and repeated live timings for this additional optimization remain.
+
+The full local latency-candidate suite passed 3,863 tests, three skips and 338
+subtests. A subsequent real Mongo response-delay test then reproduced a worker
+finishing before the insert acknowledgement: admission could incorrectly change
+SAVED to FAILED. Admission now conditionally fails only an unclaimed RESERVING
+command and otherwise returns the existing queued/verifying/saved result. This
+additional race fix must pass its focused/full regressions and a new exact build;
+the earlier latency candidate must not be deployed in its place.
