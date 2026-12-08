@@ -1,7 +1,8 @@
 # Global automatic updates: review and validation
 
-Status: shared policy and follow-up fixes are live. First-50 live validation is
-in progress; this document does not claim all selected filings are resolved.
+Status: shared policy and follow-up fixes are live. Frozen first-50 browser
+validation is complete. This does not claim all selected filings are resolved:
+genuine conflicts and separate prerequisites remain visible.
 
 ## Live behavior
 
@@ -87,7 +88,7 @@ Private snapshots and customer reports are not committed to the repository.
 The user confirmed human review and pre-release manual QA for PR #194 and
 approved release. The user also explicitly authorized subsequent in-scope
 fixes, PR merges, deployment and retesting without waiting for further routine
-approval. Browser access is restored and live validation is running.
+approval. Browser access was restored and the frozen live validation completed.
 
 | PR | Change | Evidence |
 | --- | --- | --- |
@@ -108,27 +109,54 @@ built-app smoke test. Source-format regressions cover original-reading
 preservation, manual and completed states, confirmed targets, unknown outcomes,
 verified rollback and real prepare/send/readback with repeat-query behavior.
 
-## First-50 live validation progress
+## Final first-50 live validation
 
 The frozen scope remains 50 client keys and 321 views; it has not been replaced
-with a smaller set of passing cases. At 00:38 UTC on December 8, browser observations
-cover 217 views across 36 clients. All 87 historically completed filing views and all five
+with a smaller set of passing cases. Browser observations cover all 321 views
+across all 50 clients. All 87 historically completed filing views and all five
 grouping overviews were visited read-only. Unfinished eligible filings are
 refreshed through the normal UI; conflicts, unknown destinations, invalid formats,
 account restrictions and Bring Forward requirements are not bypassed.
 
-An intermediate read-only snapshot captured all 321 reviews and 17,485 fields.
+The final read-only snapshot captured all 321 reviews and 17,485 fields.
 Comparison with the pre-send snapshot found no changes to 4,952 fields or saved
 receipts on the 90 historically completed records (87 filing views plus three
 completed grouping overviews). All 11 explicit scalar reviewer choices remained
-unchanged. This must be repeated after the full validation finishes.
+unchanged. The final source-preservation audit found no changed source pointers
+or package references across all 321 views. There were no new dispatches to
+historical records.
 
 Successful full and partial writes have literal vendor readback. A failed
 replacement's original inventory was automatically restored and verified before
-diagnosis; an unknown send is queried before retrying. The final report must
-distinguish verified writes, genuine current-value conflicts, technical
-prerequisites, skipped broker rows and unavailable cases. Full live-browser
-coverage and final searchable HTML/CSV reports remain unfinished.
+diagnosis; an unknown send is queried before retrying. The final report
+distinguishes verified writes, genuine current-value conflicts, technical
+prerequisites, skipped broker rows and unavailable cases. Searchable HTML and CSV
+reports are complete. No initiated requests remained outstanding at the snapshot.
+
+The final snapshot window was 03:13:37–03:17:17 UTC on December 8. SHA-256:
+
+`a7bcd39e557f184db0a1390092524b104555b0bd57e1861bf2b9bb663bda4469`
+
+| Final audit | Result |
+| --- | --- |
+| Initially unfinished filing views evaluated | 229 |
+| Additional completed views | 52 |
+| Automation outcomes | 52 completed; 163 action needed; 11 account-disabled; two Bring Forward required; one failed |
+| Eligible ready views waiting unsent | Zero |
+| Formatting/empty false conflicts | Zero |
+| Classification-zero matching-source false conflicts | Zero |
+| Eligible decision-count mismatches | Zero |
+| New dispatch evidence | 108 views: 106 successful full readbacks; two failed/rejected attempts with verified restoration |
+| Literal readback documents | 564 Schedule A documents and 22 Form 5500 documents |
+| Preservation readback | 969 broker rows and 465 nonselected documents; zero mismatches or uncheckable results |
+
+Write auditing uses immutable dispatch-intent XML and literal vendor observations,
+not regenerated review previews. Partial verified writes can still have real
+conflicts. Four legacy decision-count differences on account-restricted records
+are reported separately; those records were not reprocessed or granted access.
+Potential update fields held by prerequisites are not described as eligible
+unsent work. Two prior failed/rejected attempts had verified restoration and
+were not treated as unknown successes or blindly retried.
 
 Private customer observations, response/readback data, snapshots and the interim
 report are retained under the local output directory
@@ -185,14 +213,15 @@ two failures in migration expectations that required the old zero replacement.
 After correcting those expectations, all 165 focused tests and three subtests
 passed. The exact merged-image Linux build passed 3,716 tests, with 16 skipped and
 one SDK warning; frontend checks also passed. PR #207 is live and stable.
-All 19 initially unfinished affected views were retested: 17 normal refreshes
-including the remaining unobserved view, plus three read-only completed-view
-audits (20 distinct views in total). The historically completed example remained
+All 19 initially unfinished affected views were retested: 16 normal refreshes
+plus three read-only completed-view audits. One additional previously unobserved
+view was refreshed (20 distinct views and 17 refreshes in total).
+The historically completed example remained
 untouched. The three false premium conflicts cleared. One STD filing completed
 automatically with 15 verified fields and a verified broker update. All 321 views
 across the frozen first 50 clients have now been observed in the browser; no
 initiated requests remain outstanding. Final preservation audits and the report
-remain pending.
+are complete, as recorded above.
 
 ### Form 5500 line 11 is distinct from Schedule A Question 11
 
@@ -211,25 +240,34 @@ prepare/send/readback/refresh boundary and every published field key.
 A read-only replay inspected all 17,485 original fields. The only affected stored
 comparison is on a retained grouping overview, which is not an active sending
 view and will not be reprocessed. No active filing in the frozen scope currently
-has this hold. Exact-image tests, deployment and live participant controls remain
-required before calling this follow-up correction live.
+has this hold. PR #208 is live. The exact merged Linux image passed 3,724 tests
+with 16 skips and one existing SDK warning. All 169 locked dependencies and
+production frontend/review/broker UI checks passed. All four final live controls
+passed: matching participants skip, different current participants conflict,
+usable participants against blank current become Will Update, and actual
+Schedule A Question 11 remains unchanged. No held Bring Forward action was taken.
 
 The production release branch is `codex/automated-ftw-workflow`.
 The last verified stable backend is commit
-`ce6b5a48fd9921f1a96eeeba8f7156fd9ac0cfd2`, API task definition 262 and worker 251,
+`f9a47a14d7a76dc821a4774c5bf2d59941d69a79`, API task definition 263 and worker 252,
 using image digest
-`sha256:109fee8bd4fee4b6cb6be493f639f8caeec1e8bb59789ad9e5d1296e49e8f2ad`.
+`sha256:ecf1c7035a53d7eab38f2e37092b307ce47ef35a79deb76cf8e6f301d97e1bb9`.
 Both services were stable with one running task each, no pending tasks, health
-HTTP 200 and no new-task error logs, checked at 02:29:18 UTC on December 8.
+HTTP 200 and no new-task error logs, checked at 03:19:00 UTC on December 8.
 The optional-address release retains the earlier verified source-format behavior.
 Its live preflight retests confirm address gaps alone no longer skip usable broker
 rows. These particular retests still have independent prerequisites, so they are
-not evidence that their held broker writes were sent. This is not completion of
-the full 50-client validation.
+not evidence that their held broker writes were sent. Browser coverage of all
+50 clients is complete; separate prerequisites have not been waived.
+
+CodeBuild `erisapros-production-backend:34f71a48-5a82-4240-a370-33be57073341`
+succeeded on the exact merged source. The immediate rollback remains PR #207,
+API 262 / worker 251, image
+`sha256:109fee8bd4fee4b6cb6be493f639f8caeec1e8bb59789ad9e5d1296e49e8f2ad`.
 
 The live frontend is commit `08eed47951aa7aea866e9a461cab2444f4dd9698`, asset
 `assets/index-dbpDkLVs.js`. Public CDN HTML/JS/CSS hashes match the tested build
-and the invalidation is complete. The index SHA-256 is
+and the invalidation is complete, checked at 03:18:59 UTC. The index SHA-256 is
 `f802d1bc46440794fae3d5e8b9ddc30ee189886db991a1b8039ade2218fa51e4`.
 
 Each release retained exact prior task definitions and versioned frontend index
@@ -246,4 +284,27 @@ actual parser failures (zero among stored documents).
 
 The historical layout replay manifest is absent from both checkouts. Readability,
 hash consistency and backend fixture checks do not establish semantic accuracy
-or substitute for the remaining manual/live checks.
+or substitute for semantic validation. All stored views were browser-observed;
+the four metadata-only packages could not undergo source-to-vendor testing until
+their Schedule A documents exist. No missing source or destination was invented.
+
+## Final deliverables
+
+The private release output contains `reports/after/report.html` and
+`reports/after/filings.csv`. The CSV has 321 unique view rows, 22 columns and a
+UTF-8 BOM; its spreadsheet export passed round-trip and visual checks.
+`content-verification.json` records scope, deployment version, hashes and a
+credential-redaction check with zero remaining exposures. Original private
+evidence is retained unchanged; customer reports are not committed or published
+to Slack/Sheets.
+
+The final report's rendered controls passed: 321 views initially, one for a
+specific search, zero unobserved views, 321 observed views, and four missing-source
+prerequisite views. Expanded details displayed 51 fields for the selected view;
+the CSV link targets the accompanying `filings.csv`. Results are recorded in
+`reports/after/browser-verification.json`.
+
+Completion covers the agreed shared policy, release, frozen browser coverage,
+preservation audits and reports. Genuine conflicts, invalid formats, uncertain
+targets, missing documents and existing authorization limits remain separate
+outcomes. Documentation-only updates require no application deployment.
