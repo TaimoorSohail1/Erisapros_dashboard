@@ -14,7 +14,11 @@ extraction preserves current values. Zero is a value. Reviewer decisions survive
 Low confidence, missing proof and competing observations of a selected extraction
 are warnings rather than approval gates. Unusable formats and unresolved targets
 are separate technical prerequisites. Policy dates cannot supply plan-year dates.
-Question 11 and existing account/Bring Forward restrictions remain unchanged.
+Question 11 now follows the explicitly approved customer exception: propose No
+(FTW indicator 2), preserve the original reading and review history, skip an
+equivalent current No and automatically replace another current value. Source
+warnings and previous Keep Current choices do not veto this one field policy.
+Existing account/Bring Forward restrictions remain unchanged.
 
 Recipient-level fields 3a–3e belong exclusively to the structured Brokers section.
 Keep their definitions, aliases and original extraction internally. Distinct

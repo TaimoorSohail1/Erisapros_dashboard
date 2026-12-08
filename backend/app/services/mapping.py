@@ -132,6 +132,9 @@ def map_extraction_to_rules(
             )
 
     all_fields = [*mapped, *missing_fields, *dedupe_unmapped_fields(unmapped)]
+    from app.services.question_11_policy import apply_question_11_policy
+    for field in all_fields:
+        apply_question_11_policy(field)
     low_confidence_count = len([field for field in all_fields if field.status == ExtractedFieldStatus.LOW_CONFIDENCE])
     unmapped_count = len([field for field in all_fields if field.status == ExtractedFieldStatus.UNMAPPED])
     missing_high_priority_count = len([field for field in all_fields if field.status == ExtractedFieldStatus.MISSING and field.priority == FieldPriority.HIGH])

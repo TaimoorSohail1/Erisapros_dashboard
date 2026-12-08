@@ -1,7 +1,7 @@
 """Selected scalar extraction is accepted; source uncertainty stays a warning.
 
 The real FTW value comparison owns conflicts. Payload formats, destinations,
-reviewer choices and the deferred Question 11 policy remain separate.
+reviewer choices and the explicit Question 11 customer policy remain separate.
 This module never certifies evidence or authorizes a broker replacement.
 """
 import re
@@ -28,6 +28,9 @@ def informational_validation(validation):
 
 def scalar_issues(field):
     """Return blocking reasons and nonblocking warnings without certifying proof."""
+    from app.services.question_11_policy import is_question_11, POLICY_REASON
+    if is_question_11(field):
+        return [], list(dict.fromkeys([POLICY_REASON, *[v.reason for v in getattr(field, 'validation_results', [])]]))
     validations = getattr(field, 'validation_results', [])
     errors = [v for v in validations if v.status in {'ERROR', 'WARN'}]
     blockers = [v.reason for v in errors if v.status == 'ERROR' and not informational_validation(v)]
@@ -60,11 +63,7 @@ def scalar_issues(field):
         warnings.append('Extraction confidence is low; confidence alone does not require approval.')
     # A selected extraction is accepted under the global policy, including
     # competing observations. Vendor format validation remains separate.
-    # Question 11 retains its deferred policy and reviewer choices are untouched.
-    key = str(getattr(field, 'mapped_rule_key', '') or '')
-    deferred_question_11 = key.startswith('schedule_a_') and '11_' in key
-    if (not deferred_question_11
-            and not any('Payment column header' in reason for reason in blockers)):
+    if not any('Payment column header' in reason for reason in blockers):
         warnings.extend(blockers)
         blockers = []
     return list(dict.fromkeys(blockers)), list(dict.fromkeys(warnings))
@@ -93,6 +92,9 @@ def _restore_classification_zero_proposal(field):
 
 
 def restore_single_value_proposal(field):
+    from app.services.question_11_policy import apply_question_11_policy
+    if apply_question_11_policy(field):
+        return
     _restore_classification_zero_proposal(field)
     if (field.status != ExtractedFieldStatus.LOW_CONFIDENCE or field.keep_current_context
             or not str(field.value or '').strip() or str(field.proposed_value or '').strip()):

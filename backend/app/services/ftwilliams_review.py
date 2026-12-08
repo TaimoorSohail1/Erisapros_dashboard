@@ -2135,6 +2135,9 @@ class FTWilliamsReviewService:
         by_id = {field.id: field for field in fields}
         for comparison in review.fields:
             field = by_id.get(comparison.field_id)
+            from app.services.question_11_policy import is_question_11
+            if field and is_question_11(field):
+                continue
             if not field or not field.keep_current_context or not comparison.current_value.strip():
                 continue
             context = cls.current_preservation_context(filing, field, review, comparison.current_value)
@@ -2197,9 +2200,11 @@ class FTWilliamsReviewService:
         before: dict[str, ExtractedField],
         fields: list[ExtractedField],
     ) -> None:
+        from app.services.question_11_policy import is_question_11
         for field in fields:
             original = before.get(field.id)
-            if not original or original.status == ExtractedFieldStatus.EDITED or original.keep_current_context:
+            if not original or ((original.status == ExtractedFieldStatus.EDITED or original.keep_current_context)
+                                and not is_question_11(field)):
                 continue
             state_keys = {"proposed_value", "status", "status_reason", "confidence", "page", "source_text"}
             if original.model_dump(include=state_keys) == field.model_dump(include=state_keys):
@@ -2211,6 +2216,7 @@ class FTWilliamsReviewService:
                 status=field.status,
                 status_reason=field.status_reason,
                 confidence=field.confidence,
+                keep_current_context=original.keep_current_context if is_question_11(field) else None,
                 verified_evidence=SourceEvidence(page=field.page, source_text=field.source_text),
                 expected_field=original,
             )
@@ -6031,6 +6037,9 @@ class FTWilliamsReviewService:
             elif sponsor_locality_repair:
                 decision = FTWFieldDecision.WILL_UPDATE
                 decision_reason = "The complete source address matches; repeated locality in the stored street components will be corrected without changing the address."
+            elif tag == 'InsFailProvideInfoInd':
+                decision = FTWFieldDecision.WILL_UPDATE
+                decision_reason = 'Customer policy: Question 11 is automatically set to No.'
             elif not current_value.strip() or invalid_current_value:
                 decision = FTWFieldDecision.WILL_UPDATE
                 decision_reason = (
