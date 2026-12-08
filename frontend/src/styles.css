@@ -12478,6 +12478,40 @@ td { border-top: 1px solid #dce3ea; padding: 12px 16px; vertical-align: top; }
 }
 
 .workflow-verification-results article.verified { color: #07815d; }
+.sent-extraction-warning {
+  background: #fff8db;
+  border: 1px solid #f0dda0;
+  border-radius: 4px;
+  color: #80551b;
+  display: inline-flex;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.4;
+  margin: 3px 0;
+  max-width: 100%;
+  padding: 2px 5px;
+  text-align: left;
+  width: fit-content;
+}
+
+.workflow-dialog .workflow-result-list .verification-result-copy {
+  display: grid;
+  flex: 1;
+  gap: 3px;
+  min-width: 0;
+  text-align: left;
+}
+
+.sent-extraction-warning:focus-visible {
+  outline: 2px solid #80551b;
+  outline-offset: 2px;
+}
+
+.ftw-verification-results .verified > .sent-extraction-warning {
+  color: #80551b;
+  grid-column: 2 / -1;
+}
+
 .workflow-verification-results article.needs-correction { color: #b45309; }
 
 .workflow-verification-results article > span {
