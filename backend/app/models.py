@@ -626,6 +626,9 @@ class NormalizedExtractionResult(BaseModel):
 
 
 class ExtractedField(BaseModel):
+    decision_revision: int = 0
+    pending_decision_id: str | None = None
+    applied_decision_id: str | None = None
     selected_source: str | None = None
     selected_source_field_id: str | None = None
     processing_warnings: list[str] = Field(default_factory=list)
@@ -830,6 +833,8 @@ class FieldEditRequest(BaseModel):
     proposed_value: str
     mark_missing: bool = False
     decision: Literal["SET_VALUE", "KEEP_CURRENT"] = "SET_VALUE"
+    request_id: str | None = Field(default=None,min_length=8,max_length=100)
+    expected_revision: int | None = Field(default=None,ge=0)
 
 
 class RejectRequest(BaseModel):

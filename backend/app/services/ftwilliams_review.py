@@ -2225,6 +2225,9 @@ class FTWilliamsReviewService:
             field.updated_at = saved.updated_at
 
     async def send_approved_update(self, filing_id: str, payload: FTWilliamsSendUpdateRequest) -> FTWilliamsReview | None:
+        from app.services.field_decisions import FieldDecisionService
+        if await FieldDecisionService(get_repository()).pending(filing_id):
+            raise ValueError('A field choice is still being verified. Wait before sending.')
         repo = get_repository()
         filing = await repo.get_filing(filing_id)
         if not filing:
@@ -3460,6 +3463,10 @@ class FTWilliamsReviewService:
 
         Accept the legacy refresh flag for caller compatibility.
         """
+        if send_to_ftw:
+            from app.services.field_decisions import FieldDecisionService
+            if await FieldDecisionService(get_repository()).pending(filing_id):
+                raise ValueError('A field choice is still being verified. Wait before sending.')
         from app.services.automation_validation import assert_filing_mutations_allowed
         await assert_filing_mutations_allowed(filing_id)
         if not send_to_ftw:
@@ -4214,6 +4221,9 @@ class FTWilliamsReviewService:
         await configure_qa_write_guard(review,self.ftwilliams)
         responses = []
         async def dispatch(operation: str, xml: str):
+            from app.services.field_decisions import FieldDecisionService
+            if await FieldDecisionService(get_repository()).pending(review.filing_id):
+                raise ValueError('A field choice is still being verified. Wait before sending.')
             # Persist the *selected* request at the dispatch boundary, not the
             # subsequently regenerated whole-review preview. Fail before any
             # vendor write if durable intent evidence cannot be recorded.

@@ -31,6 +31,7 @@ import {
   ApiRequestError,
   confirmFTWilliamsBringForward,
   getFiling,
+  getFieldDecision,
   getFTWLocalAgentStatus,
   getFTWilliamsBringForwardLink,
   reconcileFTWilliamsBringForward,
@@ -201,7 +202,9 @@ export function FilingReviewPage() {
   const [xmlBusy, setXmlBusy] = useState(false);
   const [retryBusy, setRetryBusy] = useState(false);
   const [decisionAction, setDecisionAction] = useState<"reject" | null>(null);
-  const [fieldSavingId, setFieldSavingId] = useState<string | null>(null);
+  const [fieldSavingIds, setFieldSavingIds] = useState<Set<string>>(new Set());
+  const [fieldOperations, setFieldOperations] = useState<Record<string, string>>({});
+  const fieldSaveRequests = useRef(new Set<string>());
   const [fieldValidationErrors, setFieldValidationErrors] = useState<Record<string, string>>({});
   const [rulesBusy, setRulesBusy] = useState(false);
   const [toast, setToast] = useState<ReviewToast>(null);
@@ -220,7 +223,7 @@ export function FilingReviewPage() {
   const bringForwardOpenedRef = useRef(false);
   const ftwSendInFlightRef = useRef(false);
   const auditPdfInFlightRef = useRef(false);
-  const pollingPaused = ftwBusy || ftwSendBusy || auditPdfBusy || xmlBusy || retryBusy || rulesBusy || Boolean(decisionAction) || Boolean(fieldSavingId);
+  const pollingPaused = ftwBusy || ftwSendBusy || auditPdfBusy || xmlBusy || retryBusy || rulesBusy || Boolean(decisionAction) || fieldSavingIds.size > 0;
   const shouldPollReview = !pollingPaused && (
     isProcessingStatus(filing?.status ?? "UPLOADED")
     || ["PROCESSING", "BRING_FORWARD_REQUIRED", "SAFE_TO_SEND"].includes(filing?.automation_status || "DISABLED")
@@ -479,7 +482,8 @@ export function FilingReviewPage() {
   const autoFtwQueryBusy = filing?.status === "QUERYING_FTW_CURRENT";
   const ftwInteractionBusy = ftwBusy || autoFtwQueryBusy;
   const decisionBusy = Boolean(decisionAction);
-  const reviewInteractionBusy = ftwInteractionBusy || xmlBusy || retryBusy || decisionBusy || Boolean(fieldSavingId);
+  const fieldDecisionInteractionBusy = ftwInteractionBusy || xmlBusy || retryBusy || decisionBusy;
+  const reviewInteractionBusy = fieldDecisionInteractionBusy || fieldSavingIds.size > 0;
   const showFtwSendAction = true;
   const hasPendingFtwUpdate = Boolean(
     ftwReview?.update_xml_5500?.includes("DOL5500Data")
@@ -557,11 +561,23 @@ export function FilingReviewPage() {
   }
 
   async function saveField(fieldId: string, proposedValue: string, options: FieldSaveOptions = {}) {
-    if (!id || !filing || fieldSavingId) return false;
-    setFieldSavingId(fieldId);
+    if (!id || !filing || fieldSaveRequests.current.has(fieldId) || fieldSavingIds.has(fieldId)) return false;
+    fieldSaveRequests.current.add(fieldId);
+    setFieldSavingIds((current) => new Set(current).add(fieldId));
+    let queued = false;
     setToast(null);
     try {
-      const result = await updateField(id, fieldId, proposedValue, { markMissing: options.markMissing, decision: options.decision });
+      const result = await updateField(id, fieldId, proposedValue, { markMissing: options.markMissing, decision: options.decision,
+        expectedRevision: filing.fields.find((field) => field.id === fieldId)?.decision_revision ?? 0 });
+      if ("operation_id" in result) {
+        queued = true;
+        setFieldOperations((current) => ({ ...current, [fieldId]: result.operation_id }));
+        setFiling((current) => current ? { ...current, fields: current.fields.map((field) => field.id === fieldId ? {
+          ...field, decision_revision: result.revision, pending_decision_id: result.operation_id,
+        } : field) } : current);
+        setToast({ tone: "success", title: "Choice received", message: "Your choice is queued for verification. You can continue with other fields." });
+        return true;
+      }
       setFieldValidationErrors((current) => {
         const next = { ...current };
         delete next[fieldId];
@@ -593,9 +609,61 @@ export function FilingReviewPage() {
       });
       return false;
     } finally {
-      setFieldSavingId(null);
+      fieldSaveRequests.current.delete(fieldId);
+      if (!queued) setFieldSavingIds((current) => { const next = new Set(current); next.delete(fieldId); return next; });
     }
   }
+
+  useEffect(() => {
+    setFieldOperations({}); setFieldSavingIds(new Set()); fieldSaveRequests.current.clear();
+  }, [id]);
+
+  useEffect(() => {
+    const pending = (filing?.fields ?? []).filter((field) => field.pending_decision_id);
+    if (!pending.length) return;
+    setFieldOperations((current) => {
+      const next = { ...current }; let changed = false;
+      for (const field of pending) if (next[field.id] !== field.pending_decision_id) { next[field.id] = field.pending_decision_id!; changed = true; }
+      return changed ? next : current;
+    });
+    setFieldSavingIds((current) => {
+      if (pending.every((field) => current.has(field.id))) return current;
+      return new Set([...current, ...pending.map((field) => field.id)]);
+    });
+  }, [filing?.fields]);
+
+  useEffect(() => {
+    if (!id || !Object.keys(fieldOperations).length) return;
+    let cancelled = false; let busy = false;
+    const poll = async () => {
+      if (busy) return; busy = true;
+      try {
+        await Promise.all(Object.entries(fieldOperations).map(async ([fieldId, operationId]) => {
+          try {
+            const result = await getFieldDecision(id, operationId);
+            if (cancelled || !["SAVED", "FAILED"].includes(result.state)) return;
+            setFiling((current) => current ? { ...current,
+              ftw_review: result.state === "SAVED" ? mergeFieldDecisionReview(current.ftw_review, result.ftw_review, fieldId) : current.ftw_review,
+              proposed_xml: result.proposed_xml ?? current.proposed_xml,
+              fields: current.fields.map((field) => field.id === fieldId ? { ...(result.field ?? field), pending_decision_id: null } : field),
+            } : current);
+            if (result.state === "FAILED") {
+              const error = result.error || "Your choice could not be verified. Refresh and retry.";
+              setFieldValidationErrors((current) => ({ ...current, [fieldId]: error }));
+              setToast({ tone: "error", title: "Choice was not applied", message: error });
+            } else {
+              setFieldValidationErrors((current) => { const next = { ...current }; delete next[fieldId]; return next; });
+              setToast({ tone: "success", title: "Field decision saved", message: "Your choice was verified and saved." });
+            }
+            setFieldOperations((current) => { const next = { ...current }; delete next[fieldId]; return next; });
+            setFieldSavingIds((current) => { const next = new Set(current); next.delete(fieldId); return next; });
+          } catch { /* A connection interruption leaves durable work pending, not falsely failed. */ }
+        }));
+      } finally { busy = false; }
+    };
+    void poll(); const timer = window.setInterval(() => void poll(), 1000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [id, fieldOperations]);
 
   async function decide(action: "reject") {
     if (!id) return;
@@ -1431,8 +1499,9 @@ export function FilingReviewPage() {
                         successTitle: "Current FT Williams value kept",
                         successMessage: `${row.label} will keep its current FT Williams value.`,
                       })}
-                      disabled={reviewInteractionBusy}
-                      saving={fieldSavingId === row.fieldId}
+                      disabled={fieldDecisionInteractionBusy || fieldSavingIds.has(row.fieldId || "")}
+                      saving={fieldSavingIds.has(row.fieldId || "")}
+                      savingLabel={fieldOperations[row.fieldId || ""] ? "Verifying choice" : "Saving choice"}
                     />
                   ))}
                 </tbody>
@@ -1493,7 +1562,7 @@ export function FilingReviewPage() {
           validationError={fieldValidationErrors[selectedField.id] || (selectedReviewRow?.validationBlocking ? selectedReviewRow.issue : undefined)}
           onClose={() => setSelectedFieldId(null)}
           onSave={saveField}
-          saving={fieldSavingId === selectedField.id}
+          saving={fieldSavingIds.has(selectedField.id)}
         />
       ) : null}
 
@@ -3494,6 +3563,7 @@ function ReviewDecisionTableRow({
   onKeepFtw,
   row,
   saving = false,
+  savingLabel = "Saving",
   selected,
 }: {
   disabled?: boolean;
@@ -3502,6 +3572,7 @@ function ReviewDecisionTableRow({
   onKeepFtw: () => void;
   row: ReviewDecisionRow;
   saving?: boolean;
+  savingLabel?: string;
   selected: boolean;
 }) {
   const canEdit = Boolean(row.fieldId);
@@ -3523,7 +3594,7 @@ function ReviewDecisionTableRow({
         </button>
         <div className="decision-actions">
           {saving ? (
-            <button type="button" disabled><InlineLoader label="Saving" /></button>
+            <button type="button" disabled><InlineLoader label={savingLabel} /></button>
           ) : (
             <>
               {row.extracted ? (

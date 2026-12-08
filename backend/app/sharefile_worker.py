@@ -381,6 +381,8 @@ async def run_worker() -> None:
     extraction_queue: asyncio.Queue[PendingWebhookExtraction] = asyncio.Queue()
     maintenance_queue: asyncio.Queue[PendingMaintenanceWork] = asyncio.Queue()
     extraction_worker = asyncio.create_task(run_extraction_worker(queue, extraction_queue))
+    from app.services.field_decisions import run_field_decision_worker
+    decision_worker=asyncio.create_task(run_field_decision_worker())
     maintenance_worker = asyncio.create_task(run_maintenance_worker(queue, maintenance_queue))
     registration_worker = (
         asyncio.create_task(run_webhook_registration_loop(settings.sharefile_webhook_discovery_interval_seconds))
@@ -393,7 +395,7 @@ async def run_worker() -> None:
             if messages:
                 await process_sqs_messages(queue, messages, extraction_queue, maintenance_queue)
     finally:
-        for task in (extraction_worker, maintenance_worker, registration_worker):
+        for task in (extraction_worker, maintenance_worker, registration_worker, decision_worker):
             if task is not None:
                 task.cancel()
                 with suppress(asyncio.CancelledError):

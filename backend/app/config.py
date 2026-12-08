@@ -116,6 +116,7 @@ class Settings(BaseSettings):
     # controls. All three default off so the established reviewer workflow is
     # unchanged until a test-plan allowlist is configured explicitly.
     ftw_automation_enabled: bool = False
+    field_decision_async_enabled: bool = True
     ftw_automation_bring_forward_enabled: bool = False
     # Demo-only convenience switch. Exact account, plan, EIN, plan number,
     # year, browser mapping, and allowlist checks still run before a job is

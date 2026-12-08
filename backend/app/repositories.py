@@ -433,6 +433,8 @@ class MongoRepository(Repository):
         self.db = self.client[db_name]
 
     async def ensure_indexes(self) -> None:
+        await self.db.field_decision_jobs.create_index([('state',1),('created_at',1)],name='field_decision_queue_idx')
+        await self.db.field_decision_jobs.create_index([('filing_id',1),('state',1)],name='field_decision_filing_idx')
         await self.db.automation_validation_runs.create_index("run_id", unique=True, name="validation_run_unique")
         await self.db.automation_validation_runs.create_index("filing_ids", name="validation_run_filings")
         await self.db.automation_validation_runs.create_index(
@@ -1013,6 +1015,17 @@ class MongoRepository(Repository):
         if verified_evidence is not None:
             updates.update(page=verified_evidence.page, source_text=verified_evidence.source_text)
         query = {"_id": ObjectId(field_id), "filing_id": filing_id}
+        from app.services.decision_context import active_decision
+        command=active_decision.get()
+        updates['applied_decision_id']=None
+        if command and command['field_id']==field_id:
+            query.update(pending_decision_id=command['operation_id'],decision_revision=command['revision'])
+            updates['applied_decision_id']=command['operation_id']
+            snapshot=dict(command['field_snapshot'])
+            timestamp=snapshot['updated_at']
+            if isinstance(timestamp,str):timestamp=datetime.fromisoformat(timestamp)
+            snapshot['updated_at']={'$in':[timestamp,timestamp.isoformat()]}
+            query['$and']=[{'$or':[{'applied_decision_id':command['operation_id']},snapshot]}]
         if expected_field is not None:
             if expected_field.id != field_id or expected_field.filing_id != filing_id:
                 return None
@@ -2216,6 +2229,14 @@ class MemoryRepository(Repository):
         expected_field: ExtractedField | None = None,
     ) -> ExtractedField | None:
         field = self.fields.get(field_id)
+        from app.services.decision_context import active_decision
+        command=active_decision.get()
+        if field and command and command['field_id']==field_id:
+            if field.pending_decision_id!=command['operation_id'] or field.decision_revision!=command['revision']:
+                return None
+            if field.applied_decision_id!=command['operation_id']:
+                from app.services.field_decisions import field_binding
+                if field_binding(field)!=command['field_binding']:return None
         if not field or field.filing_id != filing_id:
             return None
         if expected_field is not None and (
@@ -2230,6 +2251,7 @@ class MemoryRepository(Repository):
             return None
         if expected_status_reason is not None and field.status_reason != expected_status_reason:
             return None
+        field.applied_decision_id=command['operation_id'] if command and command['field_id']==field_id else None
         field.proposed_value = proposed_value
         field.keep_current_context = keep_current_context
         field.status = status
