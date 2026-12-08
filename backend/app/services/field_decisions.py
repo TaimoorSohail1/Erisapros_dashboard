@@ -71,6 +71,10 @@ class FieldDecisionService:
         if not filing or filing.status in {'DELETED','SUPERSEDED'} or not f:raise HTTPException(404,'Filing or field not found.')
         if filing.import_reprocessing_job_id:raise HTTPException(409,'This filing is being refreshed. Retry the choice after processing finishes.')
         if filing.schedule_a_grouping_state:raise HTTPException(409,'Choose an individual Schedule A before editing.')
+        if filing.schedule_a_parent_filing_id:
+            from app.services.schedule_a_group_workflow import assert_group_current
+            try:await assert_group_current(filing,self.repo)
+            except ValueError as exc:raise HTTPException(409,str(exc)) from exc
         from app.services.ftwilliams_review import FTWilliamsReviewService
         review=await self.repo.get_ftwilliams_review(filing_id)
         target=self.target(review)

@@ -106,3 +106,24 @@ comma/case/spacing-equivalent sponsor address showed No change in All Fields.
 PR #214 targets the actual production branch `codex/automated-ftw-workflow`
 (baseline 812fe35), matching prior production PRs. `main` is an older branch and
 must not be used as this release's baseline.
+
+Additional release checks on 2026-12-08: 66 targeted integration tests passed,
+including native MongoDB decisions/imports and existing source-group workflows.
+Two further restart tests passed after simulating a connection loss immediately
+after the first child view was updated. Changed worksheets now refresh only
+shared Form 5500 fields through a compressed, immutable resume journal; unchanged
+Schedule A pages, view IDs and reviewer choices remain independent. Webhook
+intake resolves actual ancestor folder IDs even when a display path is supplied.
+
+The first candidate container build (6f74b63) failed because upload tests wrote
+into its read-only source mount. It was not deployed. The build helper now gives
+only the upload scratch directory a writable mount; source remains read-only.
+The latest source-group changes still require a new exact-commit candidate build.
+
+Read-only migration preparation resolved 49 legacy source item hierarchies using
+98 native ShareFile metadata nodes. The revised dry run finds 184 identity groups,
+78 duplicate groups and 99 extra root rows among 330 active roots. One group has
+different vendor destinations and requires reconciliation. Twenty source hashes
+still require verification; 27 roots have no Schedule A source. These are global
+inventory counts, not a claim of first-50-client completion. No consolidation or
+production changes have been performed by this preparation.

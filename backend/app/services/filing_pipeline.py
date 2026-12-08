@@ -65,6 +65,37 @@ async def process_package_extraction_job(filing_id: str, job_id: str, documents:
                     'fields': [f.model_dump(mode='json') for f in await repo.list_fields(filing_id)],
                     'review': review.model_dump(mode='json') if review else None,
                 })
+                if latest.schedule_a_group_ids:
+                    # This is an overview of independently owned source views.
+                    # Refresh their reviews through the existing group workflow;
+                    # never replace original parent fields with a combined read.
+                    for child_id in latest.schedule_a_group_ids:
+                        child = await repo.get_filing(child_id)
+                        child_review = await repo.get_ftwilliams_review(child_id)
+                        if (not child or await FieldDecisionService(repo).pending(child_id)
+                                or (child.automation_lease_expires_at and child.automation_lease_expires_at > datetime.utcnow())
+                                or (child_review and child_review.status == 'UPDATE_UNKNOWN')):
+                            return False
+                    from app.services.import_outbox import active_import_processing
+                    context = active_import_processing.set((filing_id, token))
+                    try:
+                        if run and run.get('source_update'):
+                            from app.services.grouped_import_refresh import refresh_group_worksheet
+                            await refresh_group_worksheet(repo, latest, job_id, documents, run)
+                            owners = AtomicRecords(repo, 'filing_import_identities')
+                            owner = await owners.get(run['identity_key'])
+                            if owner and owner['filing_id'] == filing_id and owner.get('context_hash') != run['context_hash']:
+                                await owners.update(run['identity_key'], {'context_hash': run['context_hash'],
+                                    'context_revision': owner.get('context_revision', 0) + 1},
+                                    {'filing_id': filing_id, 'context_hash': owner.get('context_hash')})
+                        await auto_query_ftw_current(filing_id)
+                    finally:
+                        active_import_processing.reset(context)
+                    await repo.update_extraction_job(job_id, {
+                        'status': ExtractionJobStatus.COMPLETED, 'provider': 'SOURCE_GROUP_REFRESH',
+                        'completed_at': datetime.utcnow(), 'next_retry_at': None,
+                    })
+                    return
                 if run and run.get('source_update'):
                     await repo.update_filing(filing_id, run['source_update'])
                     owners = AtomicRecords(repo, 'filing_import_identities')

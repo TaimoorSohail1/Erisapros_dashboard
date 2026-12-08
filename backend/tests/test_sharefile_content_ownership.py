@@ -281,3 +281,102 @@ class ContentOwnershipTests(unittest.IsolatedAsyncioTestCase):
             await processing
         self.assertEqual((await self.repo.get_filing(filing.id)).status.value, 'DELETED')
         query.assert_not_awaited()
+
+    async def test_webhook_with_display_path_resolves_the_same_owner_as_a_full_scan(self):
+        service = ShareFileService()
+        await self._baseline(service)
+        self.tree['f_sa'].append(fixture._file('original', 'Original Schedule A.pdf'))
+        self.payloads['original'] = self.payloads['copy'] = b'%PDF-1.4 same carrier'
+        with self.enable_ownership():
+            await service.sync_changes(BackgroundTasks(), process_new_files=True)
+            original = (await self.repo.list_filings())[0]
+            self.tree['f_sa'].append(fixture._file('copy', 'Copy Schedule A.pdf'))
+            nodes = {
+                'copy': {**fixture._file('copy', 'Copy Schedule A.pdf'), 'ParentId':'f_sa',
+                    'Path': "The International Group TEST > 5500 Filing > 2025 Filing > Schedule A's > Copy Schedule A.pdf"},
+                'f_sa': {**fixture._folder('f_sa', "Schedule A's"), 'ParentId':'f_2025'},
+                'f_2025': {**fixture._folder('f_2025', '2025 Filing'), 'ParentId':'f_5500'},
+                'f_5500': {**fixture._folder('f_5500', '5500 Filing'), 'ParentId':'f_c'},
+                'f_c': fixture._folder('f_c', 'The International Group TEST'),
+            }
+            with patch.object(ShareFileService, '_get_item', new=AsyncMock(side_effect=lambda _client, _token, item_id: nodes[item_id])):
+                result = await service.handle_webhook({'EventType':'FileUploaded', 'ItemId':'copy'}, BackgroundTasks())
+            self.assertEqual(result.get('failed'), 0, result)
+        active = [f for f in await self.repo.list_filings() if f.status.value not in {'DELETED','SUPERSEDED'}]
+        self.assertEqual([f.id for f in active], [original.id])
+        self.assertEqual((await self.repo.get_sharefile_file('copy'))['filing_id'], original.id)
+
+    async def test_rescan_keeps_existing_independent_schedule_views_and_their_choices(self):
+        await self._exercise_group_refresh()
+
+    async def test_changed_worksheet_updates_shared_fields_without_flattening_schedule_views(self):
+        await self._exercise_group_refresh(changed_worksheet=True)
+
+    async def test_grouped_worksheet_refresh_resumes_after_a_partial_database_write(self):
+        await self._exercise_group_refresh(changed_worksheet=True, interrupt=True)
+
+    async def _exercise_group_refresh(self, changed_worksheet=False, interrupt=False):
+        from app.models import ExtractedField, FilingStatus, FormType
+        from app.services.import_outbox import process_content_import_once
+        from app.services.schedule_a_group_workflow import create_schedule_a_groups, assert_group_current
+        from test_schedule_a_source_groups import pdf_bytes, packet
+        service = ShareFileService()
+        await self._baseline(service)
+        content = pdf_bytes([text for _, text in packet()])
+        self.tree['f_sa'].append(fixture._file('original', 'Original Schedule A.pdf'))
+        self.payloads['original'] = content
+        with self.enable_ownership():
+            await service.sync_changes(BackgroundTasks(), process_new_files=True)
+            parent = (await self.repo.list_filings())[0]
+            await self.repo.add_fields([ExtractedField(filing_id=parent.id,source_field_name='Plan name',
+                normalized_field_name='plan_name',value='Original parent',proposed_value='Original parent',
+                form_type=FormType.FORM_5500)])
+            children = await create_schedule_a_groups(self.repo, parent.id, content=content)
+            self.assertEqual(len(children), 3)
+            original_fields = [f.model_dump(mode='json') for f in await self.repo.list_fields(parent.id)]
+            chosen = next(f for f in await self.repo.list_fields(children[0].id) if f.form_type == FormType.SCHEDULE_A)
+            await self.repo.update_field(children[0].id, chosen.id, 'Reviewer value', status=ExtractedFieldStatus.EDITED)
+            job = (await self.repo.list_extraction_jobs(parent.id))[0]
+            await self.repo.update_extraction_job(job.id, {'status': ExtractionJobStatus.COMPLETED})
+            if changed_worksheet:
+                self.payloads['d_ws'] = b'PK changed plan worksheet'
+                self.tree['f_2025'][1]['ClientModifiedDate'] = '2026-08-09T10:00:00Z'
+            with patch.object(ShareFileService, '_get_item', new=AsyncMock(return_value=fixture._folder('f_c', 'The International Group TEST'))), \
+                 patch.object(ShareFileService, '_target_folder_path_parts', new=AsyncMock(return_value=['The International Group TEST'])):
+                await service.sync_changes(BackgroundTasks(), process_new_files=True, target_folder_id='f_c')
+        extracted = []
+        async def extract(_content, _name, kind):
+            extracted.append(kind)
+            return NormalizedExtractionResult(provider='fixture', fields=[
+                NormalizedExtractionField(field_name='Plan name', value='Revised worksheet name', confidence=.98)
+            ] if kind == DocumentType.PLAN_WORKSHEET else [])
+        with patch('app.services.filing_pipeline.get_repository', return_value=self.repo), \
+             patch('app.services.filing_pipeline.ExtractionService.extract_document', side_effect=extract), \
+             patch('app.services.filing_pipeline.auto_query_ftw_current', new=AsyncMock()):
+            if interrupt:
+                update = self.repo.update_active_filing
+                async def interrupted_update(filing_id, updates):
+                    result = await update(filing_id, updates)
+                    if filing_id == children[0].id and 'package_documents' in updates:
+                        raise ConnectionError('Connection lost after first source view was saved')
+                    return result
+                with patch.object(self.repo, 'update_active_filing', side_effect=interrupted_update):
+                    with self.assertRaisesRegex(ConnectionError, 'first source view'):
+                        while await process_content_import_once(self.repo):
+                            pass
+                self.assertEqual((await self.repo.get_filing(parent.id)).schedule_a_grouping_state, 'PREPARING')
+                with self.assertRaises(ValueError):
+                    await assert_group_current(await self.repo.get_filing(children[0].id), self.repo)
+            while await process_content_import_once(self.repo):
+                pass
+        if changed_worksheet:
+            self.assertEqual(extracted, [DocumentType.PLAN_WORKSHEET], 'An unchanged Schedule A must not be uploaded again.')
+            self.assertTrue(any(f.value == 'Revised worksheet name' for f in await self.repo.list_fields(parent.id)))
+            for child in children:
+                self.assertTrue(any(f.value == 'Revised worksheet name' for f in await self.repo.list_fields(child.id)))
+        else:
+            self.assertEqual([f.model_dump(mode='json') for f in await self.repo.list_fields(parent.id)], original_fields)
+        self.assertEqual((await self.repo.get_filing(parent.id)).schedule_a_group_ids, [c.id for c in children])
+        self.assertEqual(next(f for f in await self.repo.list_fields(children[0].id) if f.id == chosen.id).proposed_value, 'Reviewer value')
+        for child in children:
+            await assert_group_current(await self.repo.get_filing(child.id), self.repo)

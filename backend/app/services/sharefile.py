@@ -2827,7 +2827,10 @@ class ShareFileService:
     ) -> tuple[list[str], dict[int, str]]:
         path_parts = self._path_parts_from_item(item, name)
         folder_ids_by_depth = self._folder_ids_from_item(item, path_parts, parent_id)
-        if self._has_year_filing_segment(path_parts) or not parent_id:
+        # Display paths carry names, not stable ancestor IDs. Content ownership
+        # and worksheet grouping must resolve the same client/year boundary for
+        # webhooks as for full scans, even when a webhook already has a path.
+        if not parent_id or (self._has_year_filing_segment(path_parts) and not get_settings().sharefile_content_dedup_enabled):
             return path_parts, folder_ids_by_depth
 
         ancestors: list[dict] = []

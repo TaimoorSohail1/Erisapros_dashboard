@@ -150,9 +150,15 @@ def processing_documents(filing):
 
 async def preserve_import_fields(repo, filing_id, fields):
     """Keep field identity/choices only when the underlying source value agrees."""
+    previous = [f.model_copy(deep=True) for f in await repo.list_fields(filing_id)]
+    fields = retained_import_fields(previous, fields)
+    return await repo.replace_import_fields(filing_id, fields, previous)
+
+
+def retained_import_fields(previous, fields):
+    """Prepare an identity-preserving replacement without writing it yet."""
     from collections import defaultdict
     from app.models import ExtractedFieldStatus
-    previous = [f.model_copy(deep=True) for f in await repo.list_fields(filing_id)]
     def identity(f):
         return (f.form_type, f.source_document_type, f.mapped_rule_key, f.xml_tag,
                 f.ftw_field, f.source_field_name, f.value)
@@ -177,4 +183,4 @@ async def preserve_import_fields(repo, filing_id, fields):
             field.updated_at = before.updated_at
         from app.services.question_11_policy import apply_question_11_policy
         apply_question_11_policy(field)
-    return await repo.replace_import_fields(filing_id, fields, previous)
+    return fields
