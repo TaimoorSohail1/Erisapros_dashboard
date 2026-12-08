@@ -144,6 +144,46 @@ def test_ambiguous_or_unreadable_brokers_are_skipped_while_identifiable_new_row_
     assert len(roster.merge_actions) == 3
 
 
+@pytest.mark.parametrize('address',[
+    {'address_line_1':'100 MAIN ST'}, {'city':'BOSTON'}, {'state':'MA'}, {'zip_code':'02110'},
+    {'address_line_1':'100 MAIN ST','city':'BOSTON','state':'MA'},
+])
+def test_automatic_broker_partial_addresses_survive_final_payload_and_preservation_checks(address):
+    from app.services.xml_builder import build_schedule_a_records_update_xml,schedule_a_replacement_data_gaps
+    svc=FTWilliamsReviewService()
+    current=record([{'NameXX':'PRESERVED LLC','CommPdAmtXX':'10','VendorOnlyXX':'retain'}])
+    source=ScheduleABrokerRow(name='NEW LLC',commission_total='20',fee_total='0',**address)
+    roster=ScheduleABrokerRosterReview(write_strategy='MERGE',acceptance_basis='EXTRACTION_POLICY')
+    matches,rows=svc._resolve_schedule_a_brokers([source],[current],'1',[],create_new=False,broker_roster=roster)
+    assert matches[0].status=='AUTO_NEW'
+    assert rows[0] is None and rows[1].name=='NEW LLC'
+    xml=build_schedule_a_records_update_xml([current],'1',[],year='2025',
+        schedule_a_broker_rows=rows,merge_broker_roster=True)
+    assert not schedule_a_replacement_data_gaps([current],xml,matched_ftw_seq_no='1',
+        schedule_a_broker_rows=rows,merge_broker_roster=True)
+    assert source.decision!='AUTO_ACCEPTED'
+    assert not any(v.validator=='reviewer_partial_address_confirmation' for v in source.validation_results)
+
+
+@pytest.mark.parametrize('changes',[{'zip_code':'not-a-zip'},{'commission_total':'unreadable'}])
+def test_automatic_partial_address_policy_keeps_actual_vendor_format_checks(changes):
+    svc=FTWilliamsReviewService()
+    row=ScheduleABrokerRow(name='NEW LLC',address_line_1='100 MAIN ST',commission_total='20',fee_total='0')
+    row=row.model_copy(update=changes)
+    roster=ScheduleABrokerRosterReview(write_strategy='MERGE',acceptance_basis='EXTRACTION_POLICY')
+    matches,rows=svc._resolve_schedule_a_brokers([row],[record([])],'1',[],create_new=False,broker_roster=roster)
+    assert matches[0].status=='SKIPPED' and not rows
+
+
+def test_auto_accepted_label_alone_does_not_bypass_manual_partial_address_policy():
+    from app.services.xml_builder import schedule_a_broker_update_values
+    from app.services.ftwilliams_contract import FTWPayloadValidationError
+    row=ScheduleABrokerRow(name='NEW LLC',address_line_1='100 MAIN ST',commission_total='20',
+        fee_total='0',decision='AUTO_ACCEPTED')
+    with pytest.raises(FTWPayloadValidationError,match='Partial broker address'):
+        schedule_a_broker_update_values([row])
+
+
 def test_unrelated_conflict_does_not_hold_independent_update_or_brokers():
     from test_ftwilliams_automation import FTWAutomationPolicyTests
     from app.services.ftwilliams_automation import FTWAutomationPolicy

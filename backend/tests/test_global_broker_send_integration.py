@@ -91,6 +91,68 @@ class AutomaticBrokerSendTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved[1:],preserved)
         self.assertTrue(result.broker_update_verified)
 
+    async def test_automatic_merge_sends_partial_address_without_claiming_reviewer_approval(self):
+        source=self.row.model_copy(deep=True,update={
+            'address_line_1':'200 Park Avenue, Suite 3202 New York',
+            'city':'','state':'','zip_code':''})
+        original=source.model_dump(mode='json')
+        await self.repo.update_filing(self.filing.id,{'schedule_a_broker_rows':[source]})
+        preserved=deepcopy(self.vendor.brokers['2']['Broker'][1:])
+        fresh=await self.service.prepare_review(self.filing.id,send_queries=True)
+        self.assertTrue(fresh.broker_updates_pending,fresh.schedule_a_broker_roster.merge_actions)
+        self.assertEqual(fresh.schedule_a_broker_roster.merge_actions[0]['action'],'UPDATE')
+        result=await self.service.send_approved_update(self.filing.id,
+            FTWilliamsSendUpdateRequest(selected_field_ids=[],include_broker_updates=True))
+        self.assertTrue(result.update_verification_success,result.error_message)
+        self.assertTrue(result.broker_update_verified)
+        rows=self.vendor.brokers['2']['Broker']
+        selected=next(r for r in rows if r['NameXX']=='MERCER LLC')
+        self.assertEqual(selected['CommPdAmtXX'],'100')
+        self.assertEqual(selected['AddressLine1XX'],'200 PARK AVENUE')
+        self.assertEqual(selected['AddressLine2XX'],'SUITE 3202 NEW YORK')
+        self.assertFalse(any(selected.get(tag) for tag in ['CityXX','StateXX','ZipCodeXX']))
+        self.assertEqual(selected['NewVendorFieldXX'],'preserve')
+        self.assertEqual(rows[1:],preserved)
+        stored=await self.repo.get_filing(self.filing.id)
+        self.assertEqual(stored.schedule_a_broker_rows[0].model_dump(mode='json'),original)
+        self.assertFalse(stored.schedule_a_broker_roster and stored.schedule_a_broker_roster.reviewer_confirmation)
+        refreshed=await self.service.prepare_review(self.filing.id,send_queries=True)
+        self.assertFalse(refreshed.broker_updates_pending)
+        count=len(self.vendor.sent)
+        await self.service.send_approved_update(self.filing.id,
+            FTWilliamsSendUpdateRequest(selected_field_ids=[],include_broker_updates=True))
+        self.assertEqual(len(self.vendor.sent),count)
+
+    async def test_new_schedule_accepts_usable_broker_with_only_a_partial_address(self):
+        source=self.row.model_copy(deep=True,update={'name':'NEW OPTIONAL ADDRESS LLC',
+            'address_line_1':'100 MAIN STREET','city':'','state':'NY','zip_code':''})
+        await self.repo.update_filing(self.filing.id,{'schedule_a_broker_rows':[source]})
+        policy=self.fields['schedule_a_part_i_1d_contract_policy_number']
+        policy.value=policy.proposed_value='NEW-PARTIAL-111'
+        await self.repo.replace_fields(self.filing.id,list(self.fields.values()))
+        await self.service.prepare_review(self.filing.id,send_queries=True)
+        fresh=await self.service.select_schedule_a_match(self.filing.id,FTWilliamsScheduleAMatchRequest(
+            create_new=True,confirm_new_target=True,carrier='Example Insurance Company',
+            carrier_ein='98-7654321',contract='NEW-PARTIAL-111'))
+        self.assertTrue(fresh.broker_updates_pending,fresh.schedule_a_broker_roster.merge_actions)
+        self.assertEqual(fresh.schedule_a_broker_roster.merge_actions[0]['action'],'ADD')
+        before=deepcopy(self.vendor.schedules)
+        result=await self.service.send_approved_update(self.filing.id,FTWilliamsSendUpdateRequest(
+            selected_field_ids=[c.field_id for c in fresh.fields if c.update_included and c.changed
+                and c.decision=='WILL_UPDATE'],include_broker_updates=True))
+        self.assertTrue(result.update_verification_success,result.error_message)
+        self.assertTrue(result.broker_update_verified)
+        created=next(seq for seq in self.vendor.schedules if seq not in before)
+        selected=self.vendor.brokers[created]['Broker'][0]
+        self.assertEqual(selected['NameXX'],'NEW OPTIONAL ADDRESS LLC')
+        self.assertEqual(selected['AddressLine1XX'],'100 MAIN STREET')
+        self.assertEqual(selected['StateXX'],'NY')
+        self.assertFalse(selected.get('CityXX') or selected.get('ZipCodeXX'))
+        for seq in before:self.assertEqual(self.vendor.schedules[seq],before[seq])
+        refreshed=await self.service.prepare_review(self.filing.id,send_queries=True)
+        self.assertEqual(refreshed.ftw_seq_no,created)
+        self.assertFalse(refreshed.broker_updates_pending)
+
     async def test_wire_name_length_normalization_does_not_add_duplicate_brokers_on_repeat(self):
         row = ScheduleABrokerRow(name='A VERY LONG BROKER RECIPIENT LEGAL BUSINESS NAME LLC',
                                  commission_total='100', fee_total='0')
