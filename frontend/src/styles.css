@@ -8942,39 +8942,55 @@ td { border-top: 1px solid #dce3ea; padding: 12px 16px; vertical-align: top; }
 }
 
 .dashboard-ops .dashboard-kpi-grid {
-  background: #fff;
-  border: 1px solid #dce3ea;
-  border-radius: 12px;
-  box-shadow: 0 14px 34px rgba(16, 32, 51, 0.06);
-  gap: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  gap: 12px;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  overflow: hidden;
+  overflow: visible;
   flex: 0 0 auto;
 }
 
 .dashboard-ops .dashboard-kpi {
-  border: 0;
-  border-radius: 0;
-  border-right: 1px solid #e2e8f0;
-  box-shadow: none;
+  background: #fff;
+  border: 1px solid #dce3ea;
+  border-radius: 12px;
+  box-shadow: 0 3px 12px rgba(16, 32, 51, 0.035);
   column-gap: 14px;
   grid-template-columns: 40px minmax(0, 1fr);
   grid-template-rows: auto;
-  min-height: 84px;
-  padding: 12px 18px;
+  min-height: 104px;
+  padding: 16px 18px;
 }
 
-.dashboard-ops .dashboard-kpi:last-child {
-  border-right: 0;
+.dashboard-ops .dashboard-kpi-warn {
+  background: linear-gradient(110deg, #fffcf5, #fff);
+  border-color: #eadfc6;
+}
+
+.dashboard-ops .dashboard-kpi-ready {
+  background: linear-gradient(110deg, #f4fbf7, #fff);
+  border-color: #d2e8dc;
+}
+
+.dashboard-ops .dashboard-kpi-info {
+  background: #f8fafc;
+}
+
+.dashboard-ops .dashboard-kpi-info > span {
+  background: #eaf0f6;
+  color: #52647a;
 }
 
 .dashboard-ops .dashboard-kpi.featured {
-  background: #fff7f7;
-  box-shadow: inset 0 -3px 0 #ef4444;
+  background: linear-gradient(110deg, #fff4f4, #fff);
+  border-color: #efcdd0;
+  box-shadow: inset 0 3px 0 #e0525e, 0 3px 12px rgba(16, 32, 51, 0.035);
 }
 
 .dashboard-ops .dashboard-kpi > span {
-  border-radius: 999px;
+  border-radius: 12px;
   grid-row: auto;
   height: 40px;
   width: 40px;
@@ -8987,12 +9003,14 @@ td { border-top: 1px solid #dce3ea; padding: 12px 16px; vertical-align: top; }
 
 .dashboard-ops .dashboard-kpi small {
   font-size: 12px;
-  font-weight: 850;
+  font-weight: 700;
 }
 
 .dashboard-ops .dashboard-kpi strong {
-  font-size: 28px;
-  margin-top: 3px;
+  font-size: 30px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.6px;
+  margin-top: 5px;
 }
 
 .dashboard-ops .dashboard-kpi em {
@@ -9006,7 +9024,7 @@ td { border-top: 1px solid #dce3ea; padding: 12px 16px; vertical-align: top; }
 .dashboard-ops .dashboard-kpi.featured em {
   background: #fee2e2;
   color: #b91c1c;
-  padding: 4px 8px;
+  padding: 3px 7px;
 }
 
 .dashboard-ops .dashboard-kpi i {
@@ -9977,7 +9995,7 @@ td { border-top: 1px solid #dce3ea; padding: 12px 16px; vertical-align: top; }
   }
 
   .dashboard-ops .dashboard-kpi {
-    border-bottom: 1px solid #e2e8f0;
+    min-height: 100px;
   }
 
   .dashboard-ops .dashboard-table-head {
@@ -10045,17 +10063,13 @@ td { border-top: 1px solid #dce3ea; padding: 12px 16px; vertical-align: top; }
 @media (max-width: 620px) {
   .dashboard-ops .dashboard-kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
   }
 
   .dashboard-ops .dashboard-kpi {
     column-gap: 10px;
-    border-right: 0;
-    min-height: 72px;
+    min-height: 100px;
     padding: 10px 12px;
-  }
-
-  .dashboard-ops .dashboard-kpi:nth-child(odd) {
-    border-right: 1px solid #e2e8f0;
   }
 
   .dashboard-ops .dashboard-kpi > span {
@@ -10673,10 +10687,8 @@ td { border-top: 1px solid #dce3ea; padding: 12px 16px; vertical-align: top; }
 
   .dashboard-ops .dashboard-kpi,
   .dashboard-v3 .dashboard-kpi {
-    border-bottom: 1px solid #e2e8f0;
-    border-right: 1px solid #e2e8f0;
-    min-height: 132px;
-    padding: 16px 12px;
+    min-height: 104px;
+    padding: 12px;
   }
 
   .dashboard-v3 .dashboard-kpi strong { font-size: 28px; }

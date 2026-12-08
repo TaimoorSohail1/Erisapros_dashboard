@@ -244,11 +244,11 @@ export function DashboardPage() {
           onConfirm={handleDeleteFiling}
         />
       ) : null}
-      <section className="dashboard-kpi-grid">
-        <DashboardKpi loading={initialLoading} icon={<FileText size={24} />} value={totals.filings} label="Total Filings" tone="info" note="Tracked packages" />
+      <section className="dashboard-kpi-grid" aria-label="Filing overview">
+        <DashboardKpi loading={!ftwFailuresState.updatedAt && ftwFailuresState.loading} icon={<XCircle size={24} />} value={ftwFailureCount} label="FT Williams Failed" tone="danger" featured={ftwFailureCount > 0} note={ftwFailureCount ? "Needs attention" : "Clear"} />
         <DashboardKpi loading={initialLoading} icon={<HelpCircle size={24} />} value={totals.needs_review} label="Needs Review" tone="warn" note={totals.filings ? `${Math.round((totals.needs_review / totals.filings) * 100)}% of total` : "0% of total"} />
         <DashboardKpi loading={initialLoading} icon={<CheckCircle2 size={24} />} value={totals.ready_to_send} label="Ready to Send" tone="ready" note={totals.filings ? `${Math.round((totals.ready_to_send / totals.filings) * 100)}% of total` : "0% of total"} />
-        <DashboardKpi loading={!ftwFailuresState.updatedAt && ftwFailuresState.loading} icon={<XCircle size={24} />} value={ftwFailureCount} label="FTW Failed" tone="danger" featured={ftwFailureCount > 0} note={ftwFailureCount ? "Needs attention" : "Clear"} />
+        <DashboardKpi loading={initialLoading} icon={<FileText size={24} />} value={totals.filings} label="Total Filings" tone="info" note="Tracked packages" />
       </section>
 
       {message ? <div className="dashboard-message card">{message} <button className="button secondary" onClick={() => setRetry((value) => value + 1)}>Retry</button></div> : null}
