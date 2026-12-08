@@ -44,7 +44,8 @@ def parent_field_binding(fields,*,include_processing_metadata=False):
     # This persisted binding predates automatic-selection annotations. Adding
     # their model defaults must not invalidate an unchanged original packet.
     # Values, evidence and reviewer choices remain part of the bound payload.
-    excluded={'id','filing_id','created_at','updated_at'}
+    excluded={'id','filing_id','created_at','updated_at',
+        'decision_revision','pending_decision_id','applied_decision_id'}
     if not include_processing_metadata:
         excluded|={'selected_source','selected_source_field_id','processing_warnings'}
     payload=[f.model_dump(mode='json',exclude=excluded) for f in fields]
