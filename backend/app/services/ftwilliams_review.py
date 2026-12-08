@@ -4537,9 +4537,15 @@ class FTWilliamsReviewService:
                 if wire is not None:
                     result.setdefault('source_value', result.get('sent_value'))
                     result['sent_value'] = wire
+                # The sponsor-address row represents several wire fields.
+                # Its refreshed comparison is the complete address, so retain
+                # that semantic check while recording the actual sent line.
+                expected_current = (result.get('source_value', result.get('sent_value'))
+                    if field.rule_key == 'form_5500_part_i_1f_plan_sponsor_address'
+                    else result.get('sent_value'))
                 verified = not values_meaningfully_different(
                     field.current_value,
-                    result.get("sent_value"),
+                    expected_current,
                     tag=field.ftw_tag,
                 )
                 result["status"] = "VERIFIED" if verified else "NEEDS_CORRECTION"

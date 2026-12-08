@@ -125,3 +125,24 @@ class VerifiedWireValueReceiptTests(unittest.IsolatedAsyncioTestCase):
         refreshed=await self.service.prepare_review(self.filing.id,send_queries=True)
         self.assertEqual(next(f for f in refreshed.fields if f.field_id==field.id).decision,
                          FTWFieldDecision.NO_CHANGE)
+
+    async def test_compound_address_receipt_stays_verified_after_refresh(self):
+        original='123 MAIN STREET, BOSTON, MA 02110'
+        field=(await self.repo.add_fields([ExtractedField(filing_id=self.filing.id,
+            source_field_name='Address',normalized_field_name='Address',
+            mapped_rule_key='form_5500_part_i_1f_plan_sponsor_address',
+            value=original,proposed_value=original,form_type=FormType.FORM_5500,
+            source_document_type=DocumentType.PLAN_WORKSHEET)]))[0]
+        await self.service.prepare_review(self.filing.id,send_queries=True)
+        result=await self.service.send_approved_update(self.filing.id,
+            FTWilliamsSendUpdateRequest(selected_field_ids=[field.id],include_broker_updates=False))
+        self.assertEqual(result.update_confirmed_count,1)
+        refreshed=await self.service.prepare_review(self.filing.id,send_queries=True)
+        self.assertEqual(refreshed.update_confirmed_count,1)
+        self.assertEqual(refreshed.update_results[0]['status'],'VERIFIED')
+        self.assertEqual(result.update_results[0]['sent_value'],self.vendor.parent['SDAddressLine1'])
+        self.vendor.parent['SDCity']='NEW CITY'
+        changed=await self.service.prepare_review(self.filing.id,send_queries=True)
+        self.assertEqual(changed.update_confirmed_count,0)
+        self.assertEqual(next(f for f in changed.fields if f.field_id==field.id).decision,
+                         FTWFieldDecision.CONFLICT)

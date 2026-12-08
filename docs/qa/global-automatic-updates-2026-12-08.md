@@ -151,10 +151,11 @@ Later source edits, changed current values, missing proof and different targets
 retain ordinary conflict behavior. Legacy false failures require their saved
 literal proof and query identity; no additional vendor send is used for recovery.
 
-The send/refresh regression failed before the fix. Seven new integration checks
+The send/refresh regression failed before the fix. Eight new integration checks
 cover carrier and Form 5500 sponsor names, legacy recovery, changed current/source
-values, missing proof and another plan's evidence. Focused checks passed 81 tests
-and 26 subtests; the full local backend suite passed 3,706 tests and 330 subtests,
+values, missing proof, another plan's evidence and compound-address receipts.
+The final focused checks passed 82 tests and 26 subtests. Before the additional
+compound-address guard, the full local backend suite passed 3,706 tests and 330 subtests,
 with three skipped and one SDK deprecation warning. The exact production-image
 build and live retest are release gates still to be recorded; these local checks
 do not claim the correction is already live.
