@@ -43,7 +43,7 @@ if (scenario === "customer-defaults") {
   Object.assign(filing.schedule_a_broker_rows[0], { organization_code: "3", organization_code_defaulted: true });
   Object.assign(filing.schedule_a_broker_rows[1], { organization_code: "6", organization_code_defaulted: false });
 }
-if (scenario === "verified-update") {
+if (scenario === "verified-update" || scenario === "sent-warning") {
   Object.assign(filing, {
     status: "APPROVED",
     automation_status: "COMPLETED",
@@ -89,6 +89,14 @@ if (scenario === "verified-update") {
       { field_id: "field-1", label: "14. Active participants at end", sent_value: "101", returned_value: "101", status: "VERIFIED" },
       { field_id: "field-2", label: "10a. Total premiums", sent_value: "100", returned_value: "100", status: "VERIFIED" },
       { field_id: "field-3", label: "No commissions or fees paid", sent_value: "Checked", returned_value: "Checked", status: "VERIFIED" },
+    ],
+  });
+}
+if (scenario === "sent-warning") {
+  Object.assign(filing.ftw_review, {
+    fields: [
+      { field_id: "field-1", proposed_value: "101", confidence: 0.5, processing_warnings: ["Source page/text is unavailable; accepted under the single-value policy, not source-verified."] },
+      { field_id: "field-2", proposed_value: "100", confidence: 0.98, processing_warnings: [] },
     ],
   });
 }

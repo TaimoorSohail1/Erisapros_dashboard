@@ -567,6 +567,7 @@ export interface FTWilliamsReview {
     tag?: string | null;
     label: string;
     form_type?: string | null;
+    source_value?: string | null;
     sent_value?: string | null;
     returned_value?: string | null;
     status: "VERIFIED" | "NEEDS_CORRECTION" | string;

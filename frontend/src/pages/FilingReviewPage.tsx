@@ -25,6 +25,7 @@ import type { FormEvent, ReactNode } from "react";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "../router";
 import { ftwWorkflowStep } from "../ftwWorkflowStep";
+import { sentExtractionWarnings } from "../sentExtractionWarnings";
 import { brokerMatchChoices, brokerCurrentRows, type BrokerMatchChoice } from "../brokerMatchChoices";
 import { useDialogFocus } from "../ui/useDialogFocus";
 import {
@@ -2090,7 +2091,7 @@ function FTWUpdateSuccessNotice({
                     <th scope="row">{result.label}</th>
                     <td>{result.sent_value || "Blank"}</td>
                     <td>{result.returned_value == null ? "Not returned" : result.returned_value || "Blank"}</td>
-                    <td><span className={result.status === "VERIFIED" ? "receipt-status-verified" : "receipt-status-attention"}>{result.status === "VERIFIED" ? "Verified" : "Needs attention"}</span></td>
+                    <td><span className={result.status === "VERIFIED" ? "receipt-status-verified" : "receipt-status-attention"}>{result.status === "VERIFIED" ? "Verified" : "Needs attention"}</span><SentExtractionWarning result={result} review={review} /></td>
                   </tr>
                 ))}
               </tbody>
@@ -2963,7 +2964,7 @@ function WorkflowDetailDialog({
                   {(review?.update_results || []).map((result, index) => (
                     <div key={result.field_id || result.tag || index} className={result.status === "VERIFIED" ? "verified" : "needs-review"}>
                       {result.status === "VERIFIED" ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
-                      <span><strong>{result.label}</strong><small>{verificationResultDetail(result)}</small></span>
+                      <span className="verification-result-copy"><strong>{result.label}</strong><small>{verificationResultDetail(result)}</small><SentExtractionWarning result={result} review={review!} /></span>
                     </div>
                   ))}
                 </div>
@@ -3380,7 +3381,7 @@ function FTWVerificationSummary({ review, onReview, compact = false }: { review:
               {results.map((result, index) => (
                 <article className={result.status === "VERIFIED" ? "verified" : "needs-correction"} key={result.field_id || result.tag || index}>
                   {result.status === "VERIFIED" ? <Check size={14} /> : <AlertTriangle size={14} />}
-                  <span><strong>{result.label}</strong><small>{verificationResultDetail(result)}</small></span>
+                  <span><strong>{result.label}</strong><small>{verificationResultDetail(result)}</small><SentExtractionWarning result={result} review={review!} /></span>
                 </article>
               ))}
             </div>
@@ -3420,6 +3421,7 @@ function FTWVerificationSummary({ review, onReview, compact = false }: { review:
                   <span>{result.status === "VERIFIED" ? <Check size={14} /> : <AlertTriangle size={14} />}</span>
                   <strong>{result.label}</strong>
                   <small>{verificationResultDetail(result)}</small>
+                  <SentExtractionWarning result={result} review={review!} />
                 </div>
               ))}
             </div>
@@ -3435,6 +3437,16 @@ function FTWVerificationSummary({ review, onReview, compact = false }: { review:
       {!complete ? <button className="button secondary" type="button" onClick={onReview}>Review remaining fields</button> : null}
     </section>
   );
+}
+
+function SentExtractionWarning({ result, review }: {
+  result: NonNullable<FTWilliamsReview["update_results"]>[number];
+  review: FTWilliamsReview;
+}) {
+  const warnings = sentExtractionWarnings(result, review);
+  if (!warnings.length) return null;
+  const explanation = `${warnings.join(" ")} This is an informational extraction note; the sent value was verified in FT Williams. No action is required.`;
+  return <span className="sent-extraction-warning" tabIndex={0} title={explanation} aria-label={`Sent with extraction warning. ${explanation}`}>Sent with extraction warning</span>;
 }
 
 function verificationResultDetail(
