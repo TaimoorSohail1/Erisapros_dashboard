@@ -32,8 +32,10 @@ class FieldDecisionService:
         f=self.repo.fields.get(field_id)
         return f.model_copy(deep=True) if f and f.filing_id==filing_id else None
 
-    async def _reserve(self,job):
-        f=await self.field(job['filing_id'],job['field_id'])
+    async def _reserve(self,job,field=None):
+        # The revision/updated-at CAS below revalidates this snapshot. Reusing
+        # the admission read avoids another network round trip before the ack.
+        f=field if field is not None else await self.field(job['filing_id'],job['field_id'])
         if not f:return False
         if f.pending_decision_id==job['_id']:return True
         if f.pending_decision_id or f.decision_revision!=job['expected_revision'] or field_binding(f)!=job['field_binding']:return False
@@ -60,6 +62,30 @@ class FieldDecisionService:
                 f=self.repo.fields.get(job['field_id'])
                 if f and f.pending_decision_id==job['_id']:self.repo.fields[f.id]=f.model_copy(update={'pending_decision_id':None})
 
+    async def _submission_context(self,filing_id,field_id):
+        if not hasattr(self.repo,'db'):
+            return await asyncio.gather(self.repo.get_filing(filing_id),self.field(filing_id,field_id),
+                                        self.repo.get_ftwilliams_review(filing_id))
+        if not ObjectId.is_valid(filing_id) or not ObjectId.is_valid(field_id):return None,None,None
+        from app.models import Filing
+        from app.repositories import from_mongo
+        from pymongo.read_preferences import ReadPreference
+        # Admission needs source/revision/target bindings, not the large XML,
+        # broker and comparison snapshots used later by the verification worker.
+        collection=lambda name:self.repo.db.get_collection(name,read_preference=ReadPreference.PRIMARY)
+        filing,field,review=await asyncio.gather(
+            collection('filings').find_one({'_id':ObjectId(filing_id)}, {k:1 for k in (
+                'file_name','content_type','file_size','status','s3_key','package_documents','field_rule_set_version',
+                'import_reprocessing_job_id','schedule_a_grouping_state','schedule_a_parent_filing_id','schedule_a_source_group')}),
+            collection('extracted_fields').find_one({'_id':ObjectId(field_id),'filing_id':filing_id},{k:1 for k in (
+                'filing_id','source_field_name','normalized_field_name','form_type','value','proposed_value','mapped_rule_key',
+                'status','updated_at','keep_current_context','decision_revision','pending_decision_id')}),
+            collection('ftwilliams_reviews').find_one({'filing_id':filing_id},{k:1 for k in (
+                'ftw_customer_id','ftw_plan_id','year','ftw_seq_no')}))
+        return (from_mongo(filing,Filing) if filing else None,
+                from_mongo(field,ExtractedField) if field else None,
+                SimpleNamespace(**{k:review.get(k) for k in ('ftw_customer_id','ftw_plan_id','year','ftw_seq_no')}) if review else None)
+
     async def submit(self,filing_id,field_id,payload,actor=None):
         if not payload.request_id:raise HTTPException(422,'An asynchronous decision requires a request ID.')
         key=_hash([filing_id,payload.request_id]);body=payload.model_dump(exclude={'request_id'})
@@ -67,7 +93,7 @@ class FieldDecisionService:
         if previous:
             if previous['field_id']!=field_id or previous['payload']!=body:raise HTTPException(409,'Request ID was already used for a different decision.')
             return self.ack(previous)
-        filing=await self.repo.get_filing(filing_id);f=await self.field(filing_id,field_id)
+        filing,f,review=await self._submission_context(filing_id,field_id)
         if not filing or filing.status in {'DELETED','SUPERSEDED'} or not f:raise HTTPException(404,'Filing or field not found.')
         if filing.import_reprocessing_job_id:raise HTTPException(409,'This filing is being refreshed. Retry the choice after processing finishes.')
         if filing.schedule_a_grouping_state:raise HTTPException(409,'Choose an individual Schedule A before editing.')
@@ -76,7 +102,6 @@ class FieldDecisionService:
             try:await assert_group_current(filing,self.repo)
             except ValueError as exc:raise HTTPException(409,str(exc)) from exc
         from app.services.ftwilliams_review import FTWilliamsReviewService
-        review=await self.repo.get_ftwilliams_review(filing_id)
         target=self.target(review)
         if payload.decision=='KEEP_CURRENT' and not target:raise HTTPException(422,'Keep Current requires a current FT Williams target.')
         revision=f.decision_revision if payload.expected_revision is None else payload.expected_revision
@@ -88,8 +113,13 @@ class FieldDecisionService:
             'lease_until':None,'owner':None,'automation_pending':False})
         if job['field_id']!=field_id or job['payload']!=body:raise HTTPException(409,'Request ID conflict.')
         if job['state']=='RESERVING':
-            if not await self._reserve(job):
-                await self.jobs.update(key,{'state':'FAILED','error':'The field changed or another choice is pending. Refresh and retry.'})
+            if not await self._reserve(job,field=f):
+                failed=await self.jobs.update(key,{'state':'FAILED','error':'The field changed or another choice is pending. Refresh and retry.'},
+                                              where={'state':'RESERVING','owner':None})
+                if not failed:
+                    latest=await self.jobs.get(key)
+                    if latest and latest['state'] in {'QUEUED','VERIFYING','SAVED'}:
+                        return self.ack(latest)
                 raise HTTPException(409,'The field changed or another choice is pending. Refresh and retry.')
             job=await self.jobs.update(key,{'state':'QUEUED','updated_at':datetime.utcnow()},where={'state':'RESERVING'}) or await self.jobs.get(key)
         return self.ack(job)

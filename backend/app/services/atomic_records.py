@@ -41,9 +41,11 @@ class AtomicRecords:
     async def insert(self,key,document):
         doc={**deepcopy(document),'_id':key}
         if self.collection is not None:
-            try:await self.collection.update_one({'_id':key},{'$setOnInsert':doc},upsert=True)
-            except DuplicateKeyError:pass
-            return await self.get(key)
+            try:
+                return await self.collection.find_one_and_update(
+                    {'_id':key},{'$setOnInsert':doc},upsert=True,return_document=ReturnDocument.AFTER)
+            except DuplicateKeyError:
+                return await self.get(key)
         async with self.lock:
             self.records.setdefault(key,doc);return deepcopy(self.records[key])
 
