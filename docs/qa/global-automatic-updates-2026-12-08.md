@@ -183,18 +183,44 @@ proposals, not a claim that all 20 currently have false conflicts. The full loca
 suite passed 3,727 tests and 330 subtests, with three skipped, one SDK warning and
 two failures in migration expectations that required the old zero replacement.
 After correcting those expectations, all 165 focused tests and three subtests
-passed. The exact merged-image Linux suite remains the release gate; this
-correction is not yet live. Coverage currently accounts for 318 of 321 views across all 50
-clients. The remaining three views and all eligible affected cases must be tested
-after release, followed by the final preservation audits and HTML/CSV report.
+passed. The exact merged-image Linux build passed 3,716 tests, with 16 skipped and
+one SDK warning; frontend checks also passed. PR #207 is live and stable.
+All 19 initially unfinished affected views were retested: 17 normal refreshes
+including the remaining unobserved view, plus three read-only completed-view
+audits (20 distinct views in total). The historically completed example remained
+untouched. The three false premium conflicts cleared. One STD filing completed
+automatically with 15 verified fields and a verified broker update. All 321 views
+across the frozen first 50 clients have now been observed in the browser; no
+initiated requests remain outstanding. Final preservation audits and the report
+remain pending.
+
+### Form 5500 line 11 is distinct from Schedule A Question 11
+
+The completion audit found that the deferred Question 11 exception matched every
+rule containing `11_`, including the Form 5500 beginning-participant count.
+Four local regression checks failed: blank current, matching current, conflicting
+current and the published-field policy matrix. A selected count of 128 against
+current 128 incorrectly returned BLOCKED for an extraction warning.
+
+Limit the exception to Schedule A rule keys. Form 5500 participant counts use the
+ordinary selection policy; an unreadable blank preserves current without a write.
+The actual Schedule A Question 11 policy, payload formats and reviewer ownership
+remain unchanged. All 120 focused checks pass, including the real service
+prepare/send/readback/refresh boundary and every published field key.
+
+A read-only replay inspected all 17,485 original fields. The only affected stored
+comparison is on a retained grouping overview, which is not an active sending
+view and will not be reprocessed. No active filing in the frozen scope currently
+has this hold. Exact-image tests, deployment and live participant controls remain
+required before calling this follow-up correction live.
 
 The production release branch is `codex/automated-ftw-workflow`.
 The last verified stable backend is commit
-`81ea120bf099ce7625937093073fc349909a6d74`, API task definition 261 and worker 250,
+`ce6b5a48fd9921f1a96eeeba8f7156fd9ac0cfd2`, API task definition 262 and worker 251,
 using image digest
-`sha256:b96dd7a59373291d47f539d3e78396b6b1e6e56c5cf19a96a714d69e9b587b2f`.
+`sha256:109fee8bd4fee4b6cb6be493f639f8caeec1e8bb59789ad9e5d1296e49e8f2ad`.
 Both services were stable with one running task each, no pending tasks, health
-HTTP 200 and no new-task error logs, checked at 01:40:24 UTC on December 8.
+HTTP 200 and no new-task error logs, checked at 02:29:18 UTC on December 8.
 The optional-address release retains the earlier verified source-format behavior.
 Its live preflight retests confirm address gaps alone no longer skip usable broker
 rows. These particular retests still have independent prerequisites, so they are

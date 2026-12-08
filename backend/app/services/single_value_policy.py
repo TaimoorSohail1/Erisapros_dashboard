@@ -62,7 +62,8 @@ def scalar_issues(field):
     # competing observations. Vendor format validation remains separate.
     # Question 11 retains its deferred policy and reviewer choices are untouched.
     key = str(getattr(field, 'mapped_rule_key', '') or '')
-    if ('11_' not in key and key != 'schedule_a_part_i_11_insurance_company_fail_to_provide_info'
+    deferred_question_11 = key.startswith('schedule_a_') and '11_' in key
+    if (not deferred_question_11
             and not any('Payment column header' in reason for reason in blockers)):
         warnings.extend(blockers)
         blockers = []
