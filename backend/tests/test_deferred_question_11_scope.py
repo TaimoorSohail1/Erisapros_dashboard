@@ -33,9 +33,10 @@ def test_form_5500_line_11_uses_ordinary_comparison_despite_source_warnings(curr
     assert WARNING in result.processing_warnings
 
 @pytest.mark.parametrize('key',[QUESTION_11,LEGACY_QUESTION_11])
-def test_actual_schedule_a_question_11_preserves_the_deferred_validation_policy(key):
+def test_actual_schedule_a_question_11_uses_customer_no_policy_without_discarding_source_warning(key):
     field=selected(key)
-    assert scalar_issues(field)[0]==[WARNING]
+    assert scalar_issues(field)[0]==[]
+    assert WARNING in scalar_issues(field)[1]
     assert field.proposed_value==''
 
 def test_unreadable_blank_participant_extraction_preserves_current_without_review():

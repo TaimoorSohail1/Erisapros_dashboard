@@ -40,6 +40,13 @@ export class ApiRequestError extends Error {
   }
 }
 
+export class FieldDecisionUnconfirmedError extends Error {
+  constructor() {
+    super("The save could not be confirmed. Refresh before retrying; your choice may still finish.");
+    this.name = "FieldDecisionUnconfirmedError";
+  }
+}
+
 function isClientFacingError(value: unknown): value is ClientFacingError {
   if (!value || typeof value !== "object") return false;
   const candidate = value as Partial<ClientFacingError>;
@@ -327,17 +334,43 @@ export async function deleteFiling(filingId: string): Promise<{ status: string }
   return request("/filings/" + filingId, { method: "DELETE" });
 }
 
+export interface FieldDecisionOperation {
+  operation_id: string;
+  field_id: string;
+  state: "RESERVING" | "QUEUED" | "VERIFYING" | "SAVED" | "FAILED";
+  revision: number;
+  error?: string | null;
+  field?: ExtractedField;
+  proposed_xml?: string;
+  ftw_review?: FTWilliamsReview | null;
+}
+
+export async function getFieldDecision(filingId: string, operationId: string): Promise<FieldDecisionOperation> {
+  return requestWithTimeout("/filings/" + filingId + "/field-decisions/" + operationId);
+}
+
 export async function updateField(
   filingId: string,
   fieldId: string,
   proposedValue: string,
-  options?: { markMissing?: boolean; decision?: "SET_VALUE" | "KEEP_CURRENT" },
-): Promise<{ field: ExtractedField; proposed_xml: string; ftw_review?: FTWilliamsReview | null }> {
-  return request("/filings/" + filingId + "/fields/" + fieldId, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ proposed_value: proposedValue, mark_missing: Boolean(options?.markMissing), decision: options?.decision || "SET_VALUE" })
-  });
+  options?: { markMissing?: boolean; decision?: "SET_VALUE" | "KEEP_CURRENT"; expectedRevision?: number; requestId?: string },
+): Promise<{ field: ExtractedField; proposed_xml: string; ftw_review?: FTWilliamsReview | null } | FieldDecisionOperation> {
+  const body = JSON.stringify({ proposed_value: proposedValue, mark_missing: Boolean(options?.markMissing), decision: options?.decision || "SET_VALUE",
+    expected_revision: options?.expectedRevision ?? 0, request_id: options?.requestId ?? crypto.randomUUID() });
+  const path = "/filings/" + filingId + "/fields/" + fieldId;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await requestWithTimeout(path, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", "Prefer": "respond-async" },
+        body,
+      }, 8_000, "Save confirmation timed out.");
+    } catch (error) {
+      if (error instanceof ApiRequestError && error.status > 0 && error.status < 500 && error.status !== 408) throw error;
+      if (attempt < 2) await new Promise((resolve) => window.setTimeout(resolve, 200 * (attempt + 1)));
+    }
+  }
+  throw new FieldDecisionUnconfirmedError();
 }
 
 

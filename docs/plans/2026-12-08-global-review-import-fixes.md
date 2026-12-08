@@ -1,0 +1,170 @@
+# Global review and import fixes
+
+Approved behavior: Question 11 always proposes No and never requires a field
+decision; saves acknowledge a durable command before vendor work; harmless
+address formatting compares equal with source-supported ZIP recovery; identical
+Schedule A bytes within the same workspace/client/filing year have one active
+filing regardless of ShareFile IDs. Existing duplicates are consolidated with
+history, decisions and vendor receipts preserved. Explicit rescan remains usable.
+
+## Delivery slices and acceptance
+
+- [ ] Question 11: canonical No/FTW 2, original reading retained, matching No
+  skipped, blank/Yes updated automatically; revise deferred policy/tests.
+- [ ] Durable asynchronous decisions: opt-in 202 with operation/revision/status,
+  authenticated status polling, idempotent requests, restart-safe outbox/worker
+  lane, fresh Keep Current validation and pre-send checks, unrelated rows usable.
+- [ ] Address comparison: shared existing normalizer on all relevant paths,
+  punctuation/spacing/case equivalence; ZIP, unit and street-number differences
+  preserved; source-supported recovery without guessing missing digits.
+- [ ] Imports: unique database content ownership, aliases and reusable failed
+  jobs, changed document/version and worksheet refresh handling, deleted-owner
+  release, explicit in-place rescan, child Schedule A isolation.
+- [ ] Existing duplicates: reviewed dry run and backup; canonical receipt first,
+  then reviewer-owned record, then oldest; validate bindings and retain genuine
+  conflicts/unknown outcomes; supersede redundant rows without replaying writes.
+- [ ] Integrated regressions, concurrency/retry/restart tests, code review and
+  browser QA, merge/release with additive schema and rollback-ready images.
+- [ ] Live Orange Bank validation, remaining client cohort coverage, before/after
+  save timings, duplicate import repeats, preservation checks and final report.
+
+## Measures and constraints
+
+Target save acknowledgement: p95 under one second on a normal connection;
+vendor verification remains visibly pending until successful. No false saved
+state, no lost manual choices, no duplicate provider/vendor submissions.
+Question 11 is the specifically approved exception to ordinary conflict review.
+All other destination/access/readback and provenance protections remain.
+The first-50 historical scope now excludes explicitly deleted clients unless
+the user has deliberately reimported them. Report actual current coverage.
+
+## Current evidence
+
+At 2026-12-08 09:23 UTC, Orange Bank has 16 active root filings for 8 distinct
+Schedule A hashes. Every hash occurs under two different ShareFile item IDs;
+each pair includes an original item and a newly uploaded copy. Current import
+matching uses source IDs/path package keys rather than atomic content ownership.
+Keep Current calls a fresh vendor comparison and both decision paths await
+automation before replying. Address punctuation normalization already exists;
+the reported example additionally differs in ZIP digits (1094 versus 10940).
+
+## Implementation evidence (local; release not yet verified)
+
+- Question 11 policy and durable decision commands are implemented in commits
+  cbce1ec and 734628c. Source Yes is retained; outgoing No is FTW indicator 2.
+- Import integration tests now exercise actual ShareFile scans with different
+  source IDs, concurrent scans, interrupted creation, deletion/reimport,
+  worksheet changes, explicit rescans and failed-job checkpoint retention.
+  The same tests run against MemoryRepository and an isolated localhost MongoDB.
+- Identical content owns stable filing/job IDs; a durable outbox survives HTTP
+  or worker interruption. A filing-wide extraction lease prevents overlapping
+  provider submissions. Rescans retain field IDs and applicable reviewer choices.
+  Prior receipt/field/review snapshots are retained before extraction resets the
+  current verification state; an old receipt does not verify a new comparison.
+- Address tests follow worksheet parsing through real review and outgoing XML.
+  Equivalent formatting produces no address write; different ZIPs/units remain
+  conflicts. Numeric token boundaries are retained so 12 3 is not house 123.
+- Read-only source verification on 2026-12-08 confirmed that Orange Bank's
+  original DOCX itself says `212 DOLSON AVENUE MIDDLETOWN NY 1094` (SHA-256
+  `20bcb7cbd6a1b2597359df1a36b71d5d8ffd1a23fec7c82c550971c22f1695db`).
+  The extractor reproduced it faithfully. Do not invent the missing zero or
+  suppress its real disagreement with FTW ZIP 10940.
+
+Still required before completion: full regressions and independent boundary
+review; existing duplicate dry run/consolidation and identity backfill; browser
+QA/timings; PR merge/release and actual live cohort validation/report. Content
+deduplication remains disabled until the backfill and release sequence is ready.
+
+Rollback must disable new async acceptance/intake, drain accepted decision and
+import outboxes using the compatible worker, then restore the previous images.
+Never delete accepted commands or restore an entire old database over decisions.
+
+Validation on 2026-12-08: full backend run reported 3,815 passing tests, three
+skips and 330 passing subtests; its one failure was an outdated index fixture
+that omitted the new collections. After updating that fixture, all 13 repository
+resilience tests passed. The frontend production build and `test:review-ui`
+contracts passed. These checks do not substitute for browser/live validation.
+
+Further boundary checks: identical client display names in different physical
+client folders remain separate. Stable client-folder IDs survive full/partial
+scan path prefixes. Compressed immutable history lives in file storage with
+SHA-256 references in MongoDB, avoiding large repeated database snapshots.
+Canonical selection preserves verified receipts, then reviewer choices, then
+the oldest record; active/uncertain writes, different destinations and choices
+that need rebinding block consolidation until reconciled.
+
+Controlled local browser QA used the native UI/API/worker with a synthetic FTW
+boundary. Keep Current acknowledged durable choices with HTTP 202 in 31.22,
+3.87, 18.63 and 13.88 ms (server timings; not a production latency claim).
+The UI showed Choice received/Verifying choice while unrelated rows remained
+usable; two choices completed without losing either. Reload during verification
+rediscovered the pending command. A forced fresh-query failure showed Choice was
+not applied, retained the original proposal and conflict, and restored controls.
+Q11 appeared only as automatic No in Will Update, with no choice controls; a
+comma/case/spacing-equivalent sponsor address showed No change in All Fields.
+
+PR #214 targets the actual production branch `codex/automated-ftw-workflow`
+(baseline 812fe35), matching prior production PRs. `main` is an older branch and
+must not be used as this release's baseline.
+
+Additional release checks on 2026-12-08: 66 targeted integration tests passed,
+including native MongoDB decisions/imports and existing source-group workflows.
+Two further restart tests passed after simulating a connection loss immediately
+after the first child view was updated. Changed worksheets now refresh only
+shared Form 5500 fields through a compressed, immutable resume journal; unchanged
+Schedule A pages, view IDs and reviewer choices remain independent. Webhook
+intake resolves actual ancestor folder IDs even when a display path is supplied.
+
+The first candidate container build (6f74b63) failed because upload tests wrote
+into its read-only source mount. It was not deployed. The build helper now gives
+only the upload scratch directory a writable mount; source remains read-only.
+The latest source-group changes still require a new exact-commit candidate build.
+
+Read-only migration preparation resolved 49 legacy source item hierarchies using
+98 native ShareFile metadata nodes. The revised dry run finds 184 identity groups,
+78 duplicate groups and 99 extra root rows among 330 active roots. One group has
+different vendor destinations and requires reconciliation. Twenty source hashes
+still require verification; 27 roots have no Schedule A source. These are global
+inventory counts, not a claim of first-50-client completion. No consolidation or
+production changes have been performed by this preparation.
+
+Final local regression on 2a86c52: 3,840 backend tests passed, three skipped and
+330 subtests passed. The frontend build and all review-UI/transport contracts
+passed. A subsequent reviewer-mutation check reproduced missing source-refresh
+guards on broker, policy-type, plan-year and destination edits. Those paths now
+wait for the same source refresh as ordinary fields; 56 focused tests passed,
+including root and child-view guards, with five additional passing subtests.
+
+All 20 previously unverified stored/original source objects now have read-only
+SHA-256 proofs; converted original bytes were checked against their retained
+ShareFile MD5 signature. The resulting tree-aware preflight covers 303 roots and
+28 source views in 201 identity groups. It can consolidate 101 redundant roots
+and six redundant views while retaining receipt-bearing canonical trees. One
+different-destination group remains unresolved; 27 roots have no Schedule A.
+These counts remain preparation evidence, not applied migration or live QA.
+
+Recovery review additionally exercised the native automation-continuation helper,
+rather than replacing that helper in a test. It exposed a swallowed failure that
+cleared the saved command's continuation outbox. The worker now requests error
+propagation from that helper and retries after backoff, preserving SAVED status
+and the chosen value. Thirty native decision/Mongo/source-refresh tests passed.
+Two legacy broker-test stubs were upgraded to complete Filing models; the 54
+affected tests and 35 subtests passed without weakening production guards.
+
+An isolated localhost-Mongo operator test interrupted consolidation after its
+first supersession and resumed the same journal. Stable owner/job IDs, linked
+aliases, retained reviewer fields/receipts, guarded partial state and idempotent
+replay all passed; no production connection was used. Current client-ledger
+capture has 49 surviving original clients (Woodland intentionally deleted),
+302 visible roots and 28 source views before consolidation. A separate read-only
+preservation baseline retained 17,938 fields, 31 reviewer choices and 162 receipt
+contexts. These baselines do not authorize replaying any verified vendor update.
+
+The full local suite on d8940bf passed 3,852 tests, three skips and 330 subtests.
+Rollout now also uses an admission-only ShareFile maintenance pause. Both new
+services first become stable with intake paused and content ownership disabled;
+accepted work drains. Only then is the freshly revalidated ownership backfill
+applied. Finally both services resume intake with content ownership enabled.
+This prevents uploads during consolidation from bypassing the new ownership
+registry. Native Memory/Mongo tests prove NEW sources remain discoverable and
+are admitted after resume, while already accepted outbox work continues.

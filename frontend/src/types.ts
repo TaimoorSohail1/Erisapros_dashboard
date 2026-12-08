@@ -324,6 +324,8 @@ export interface Filing {
 }
 
 export interface ExtractedField {
+  decision_revision?: number;
+  pending_decision_id?: string | null;
   id: string;
   filing_id: string;
   source_field_name: string;

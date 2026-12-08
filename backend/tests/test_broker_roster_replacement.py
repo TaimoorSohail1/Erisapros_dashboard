@@ -1,6 +1,6 @@
 """Broker-list replacement and source-section regressions."""
 import unittest
-from app.models import NormalizedExtractionResult, ScheduleABrokerRow, NormalizedExtractionField, SourceEvidence, FTWilliamsReview, ScheduleABrokerMatch, FormType
+from app.models import Filing, NormalizedExtractionResult, ScheduleABrokerRow, NormalizedExtractionField, SourceEvidence, FTWilliamsReview, ScheduleABrokerMatch, FormType
 from app.services.extractor import reconcile_aetna_part_i_compensation
 from app.services.schedule_a_broker_roster import attest_source_broker_roster
 from app.services.ftwilliams_review import FTWilliamsReviewService
@@ -323,7 +323,7 @@ class BrokerEditInvalidationTests(unittest.IsolatedAsyncioTestCase):
         from types import SimpleNamespace
         from unittest.mock import AsyncMock, patch
         previous=ScheduleABrokerRosterReview(other_disclosures=[{'name':'Separate provider','amount':'240148.74'}])
-        filing=SimpleNamespace(schedule_a_broker_rows=[ScheduleABrokerRow(name='Source broker')],schedule_a_broker_roster=previous)
+        filing=Filing(id='qa',file_name='source.pdf',content_type='application/pdf',file_size=1,s3_key='source',schedule_a_broker_rows=[ScheduleABrokerRow(name='Source broker')],schedule_a_broker_roster=previous)
         review=FTWilliamsReview(filing_id='qa')
         repo=SimpleNamespace(get_filing=AsyncMock(return_value=filing),update_filing=AsyncMock(),
             get_ftwilliams_review=AsyncMock(return_value=review),upsert_ftwilliams_review=AsyncMock(),add_audit=AsyncMock())

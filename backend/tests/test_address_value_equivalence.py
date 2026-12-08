@@ -70,3 +70,11 @@ def test_retaining_current_postal_extension_never_hides_other_components(source)
 def test_postal_extension_retention_is_address_only_and_does_not_pad_zip_digits():
     assert values_meaningfully_different('02129-1234', '2129', tag='PlanSponsorAddress')
     assert values_meaningfully_different('91352-2825', '91352', tag='SDZipCode')
+
+
+@pytest.mark.parametrize('current, source', [
+    ('12 3 MAIN ST BOSTON MA 02110', '123 MAIN ST BOSTON MA 02110'),
+    ('10 MAIN ST UNIT 1 23 BOSTON MA 02110', '10 MAIN ST UNIT 123 BOSTON MA 02110'),
+])
+def test_formatting_equivalence_never_joins_distinct_numeric_components(current, source):
+    assert values_meaningfully_different(current, source, tag='PlanSponsorAddress')

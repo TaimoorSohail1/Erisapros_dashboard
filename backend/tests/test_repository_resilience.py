@@ -228,6 +228,10 @@ class MongoRepositoryResilienceTests(unittest.TestCase):
         async def scenario():
             repository = MongoRepository.__new__(MongoRepository)
             collection_names = [
+                "field_decision_jobs",
+                "filing_import_outbox",
+                "filing_import_identities",
+                "filing_import_snapshots",
                 "automation_validation_runs",
                 "ftwilliams_schemas",
                 "sharefile_file_index",

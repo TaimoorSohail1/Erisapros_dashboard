@@ -29,6 +29,106 @@ async def process_extraction_job(filing_id: str, job_id: str, file_bytes: bytes,
 
 async def process_package_extraction_job(filing_id: str, job_id: str, documents: list[dict]) -> None:
     repo = get_repository()
+    filing = await repo.get_filing(filing_id)
+    if filing and isinstance(filing.import_identity_key, str) and filing.import_identity_key:
+        from app.services.import_outbox import run_owned_extraction
+        async def execute_owned():
+            from app.services.atomic_records import AtomicRecords
+            from app.services.field_decisions import FieldDecisionService
+            from uuid import uuid4
+            token = job_id + ':' + uuid4().hex
+            latest = await repo.get_filing(filing_id)
+            if not latest or latest.status in {FilingStatus.DELETED, FilingStatus.SUPERSEDED}:
+                return False
+            jobs = await repo.list_extraction_jobs(filing_id)
+            if any(j.id == job_id and j.status == ExtractionJobStatus.COMPLETED for j in jobs):
+                stale_token = latest.import_reprocessing_job_id
+                if stale_token and stale_token.startswith(job_id + ':'):
+                    await repo.clear_import_processing(filing_id, stale_token)
+                return True
+            try:
+                await repo.update_filing(filing_id, {'import_reprocessing_job_id': token})
+                if await FieldDecisionService(repo).pending(filing_id):
+                    return False
+                current = await repo.get_filing(filing_id)
+                if current.automation_lease_expires_at and current.automation_lease_expires_at > datetime.utcnow():
+                    return False
+                review = await repo.get_ftwilliams_review(filing_id)
+                if review and review.status == 'UPDATE_UNKNOWN':
+                    return False
+                run = await AtomicRecords(repo, 'filing_import_outbox').get(job_id)
+                snapshot_key = run.get('snapshot_key', job_id) if run else job_id
+                from app.services.import_history import save_import_history
+                await save_import_history(repo, snapshot_key, {
+                    'filing_id': filing_id,
+                    'filing': latest.model_dump(mode='json'),
+                    'fields': [f.model_dump(mode='json') for f in await repo.list_fields(filing_id)],
+                    'review': review.model_dump(mode='json') if review else None,
+                })
+                if latest.schedule_a_group_ids:
+                    # This is an overview of independently owned source views.
+                    # Refresh their reviews through the existing group workflow;
+                    # never replace original parent fields with a combined read.
+                    for child_id in latest.schedule_a_group_ids:
+                        child = await repo.get_filing(child_id)
+                        child_review = await repo.get_ftwilliams_review(child_id)
+                        if (not child or await FieldDecisionService(repo).pending(child_id)
+                                or (child.automation_lease_expires_at and child.automation_lease_expires_at > datetime.utcnow())
+                                or (child_review and child_review.status == 'UPDATE_UNKNOWN')):
+                            return False
+                    from app.services.import_outbox import active_import_processing
+                    context = active_import_processing.set((filing_id, token))
+                    try:
+                        if run and run.get('source_update'):
+                            from app.services.grouped_import_refresh import refresh_group_worksheet
+                            await refresh_group_worksheet(repo, latest, job_id, documents, run)
+                            owners = AtomicRecords(repo, 'filing_import_identities')
+                            owner = await owners.get(run['identity_key'])
+                            if owner and owner['filing_id'] == filing_id and owner.get('context_hash') != run['context_hash']:
+                                await owners.update(run['identity_key'], {'context_hash': run['context_hash'],
+                                    'context_revision': owner.get('context_revision', 0) + 1},
+                                    {'filing_id': filing_id, 'context_hash': owner.get('context_hash')})
+                        await auto_query_ftw_current(filing_id)
+                    finally:
+                        active_import_processing.reset(context)
+                    await repo.update_extraction_job(job_id, {
+                        'status': ExtractionJobStatus.COMPLETED, 'provider': 'SOURCE_GROUP_REFRESH',
+                        'completed_at': datetime.utcnow(), 'next_retry_at': None,
+                    })
+                    return
+                if run and run.get('source_update'):
+                    await repo.update_filing(filing_id, run['source_update'])
+                    owners = AtomicRecords(repo, 'filing_import_identities')
+                    owner = await owners.get(run['identity_key'])
+                    if owner and owner['filing_id'] == filing_id and owner.get('context_hash') != run['context_hash']:
+                        await owners.update(run['identity_key'], {
+                            'context_hash': run['context_hash'], 'context_revision': owner.get('context_revision', 0) + 1,
+                        }, {'filing_id': filing_id, 'context_hash': owner.get('context_hash')})
+                from app.services.import_outbox import active_import_processing
+                context = active_import_processing.set((filing_id, token))
+                try:
+                    await _process_package_extraction_job(filing_id, job_id, documents)
+                finally:
+                    active_import_processing.reset(context)
+            finally:
+                await repo.clear_import_processing(filing_id, token)
+        return await run_owned_extraction(repo, filing_id, execute_owned)
+    return await _process_package_extraction_job(filing_id, job_id, documents)
+
+
+async def stop_inactive_extraction(repo, filing_id, job_id):
+    filing = await repo.get_filing(filing_id)
+    if filing and filing.status not in {FilingStatus.DELETED, FilingStatus.SUPERSEDED}:
+        return False
+    await repo.update_extraction_job(job_id, {
+        'status': ExtractionJobStatus.FAILED, 'next_retry_at': None,
+        'last_error': 'The source filing is no longer active; extraction was stopped without sending.',
+    })
+    return True
+
+
+async def _process_package_extraction_job(filing_id: str, job_id: str, documents: list[dict]) -> None:
+    repo = get_repository()
     rule_snapshot = await FieldRuleService(repo).published_snapshot()
     jobs = await repo.list_extraction_jobs(filing_id)
     job = next((item for item in jobs if item.id == job_id), None)
@@ -39,9 +139,13 @@ async def process_package_extraction_job(filing_id: str, job_id: str, documents:
     for attempt in range(1, max_attempts + 1):
         try:
             checkpoints, recorder = await job_checkpoint_journal(repo, filing_id, job_id, rule_snapshot.version)
-            if (job and job.attempts and job.status in {ExtractionJobStatus.EXTRACTING, ExtractionJobStatus.SENT_TO_GROUNDX}
+            interrupted = job and job.status == ExtractionJobStatus.FAILED and any(
+                word in str(job.last_error or '').casefold() for word in ('uncertain', 'interrupted', 'checkpoint'))
+            if (job and job.attempts and (job.status in {ExtractionJobStatus.EXTRACTING, ExtractionJobStatus.SENT_TO_GROUNDX} or interrupted)
                     and not checkpoints):
                 raise GroundXSubmissionUncertain('This interrupted extraction predates provider checkpoints. Verify its existing provider process before retrying; no upload was repeated.')
+            if await stop_inactive_extraction(repo, filing_id, job_id):
+                return
             await repo.update_extraction_job(
                 job_id,
                 {
@@ -51,7 +155,7 @@ async def process_package_extraction_job(filing_id: str, job_id: str, documents:
                     "last_error": None,
                 },
             )
-            await repo.update_filing(filing_id, {"status": FilingStatus.EXTRACTING, "error_message": None})
+            await repo.update_active_filing(filing_id, {"status": FilingStatus.EXTRACTING, "error_message": None})
             await repo.add_audit(
                 AuditLog(
                     filing_id=filing_id,
@@ -84,9 +188,11 @@ async def process_package_extraction_job(filing_id: str, job_id: str, documents:
                     expected_sha = document.get('source_sha256')
                     if expected_sha and hashlib.sha256(file_bytes).hexdigest() != expected_sha:
                         raise ValueError('Stored source differs from the queued document hash; extraction was withheld.')
-                document_type = document.get("document_type") or classify_document(file_name)
+                document_type = DocumentType(document.get("document_type") or classify_document(file_name))
                 form_type = form_type_for_document(document_type)
                 extraction = await extractor.extract_document(file_bytes, file_name, document_type)
+                if await stop_inactive_extraction(repo, filing_id, job_id):
+                    return
                 providers.append(f"{document_label(document_type)}: {extraction.provider}")
                 schedule_a_worksheet_summaries.extend(extraction.schedule_a_worksheet_summaries)
                 if document_type == DocumentType.SCHEDULE_A:
@@ -149,6 +255,10 @@ async def process_package_extraction_job(filing_id: str, job_id: str, documents:
             )
             mapped_fields = apply_schedule_a_sanity_checks(mapped_fields)
             schedule_a_classification_signals = sorted(set(schedule_a_classification_signals))
+            filing = await repo.get_filing(filing_id)
+            if filing and filing.import_identity_key:
+                from app.services.content_imports import preserve_import_fields
+                fields = await preserve_import_fields(repo, filing_id, mapped_fields)
             contract_classification = apply_schedule_a_classification(
                 mapped_fields,
                 schedule_a_classification_signals,
@@ -160,13 +270,14 @@ async def process_package_extraction_job(filing_id: str, job_id: str, documents:
             )
             proposed_xml, preview_validation_issues = build_safe_proposed_ftw_xml(relevant_fields)
             summary = summarize_mapped_fields(relevant_fields)
-            fields: list[ExtractedField] = await repo.replace_fields(filing_id, mapped_fields)
+            if not (filing and filing.import_identity_key):
+                fields = await repo.replace_fields(filing_id, mapped_fields)
 
             automation_values = automation_reset_values(
                 get_settings(),
                 "Extraction completed; automation is waiting for fresh FT Williams current data.",
             )
-            await repo.update_filing(
+            await repo.update_active_filing(
                 filing_id,
                 {
                     "status": summary["status"],
@@ -195,6 +306,8 @@ async def process_package_extraction_job(filing_id: str, job_id: str, documents:
                     **automation_values,
                 },
             )
+            if await stop_inactive_extraction(repo, filing_id, job_id):
+                return
             await supersede_duplicate_active_package_rows(filing_id)
             await repo.update_extraction_job(
                 job_id,
@@ -258,7 +371,7 @@ async def process_package_extraction_job(filing_id: str, job_id: str, documents:
             if latest and latest.status == ExtractionJobStatus.COMPLETED:
                 # The interruption may be in query/dispatch after extraction
                 # persisted. Redelivery must not repeat that completed job.
-                await repo.update_filing(filing_id, {'status': FilingStatus.NEEDS_REVIEW,
+                await repo.update_active_filing(filing_id, {'status': FilingStatus.NEEDS_REVIEW,
                     'error_message': 'Extraction completed, but subsequent processing was interrupted. Refresh current FT Williams data before further action.'})
                 await repo.add_audit(AuditLog(filing_id=filing_id, event='EXTRACTION_POSTPROCESS_INTERRUPTED',
                     message='Completed extraction retained; do not replay an uncertain filing update.', details={'job_id': job_id}))
@@ -267,10 +380,12 @@ async def process_package_extraction_job(filing_id: str, job_id: str, documents:
                     'status': ExtractionJobStatus.FAILED, 'last_error': 'Extraction interrupted; inspect its provider checkpoint before resuming.',
                     'next_retry_at': None,
                 })
-                await repo.update_filing(filing_id, {'status': FilingStatus.FAILED,
+                await repo.update_active_filing(filing_id, {'status': FilingStatus.FAILED,
                     'error_message': 'Extraction interrupted; provider checkpoints were retained for safe recovery.'})
             raise
         except Exception as exc:
+            if await stop_inactive_extraction(repo, filing_id, job_id):
+                return
             error = str(exc)
             terminal = attempt >= max_attempts or isinstance(exc, GroundXSubmissionUncertain)
             retry_at = datetime.utcnow() + timedelta(seconds=5 * attempt)
@@ -292,7 +407,7 @@ async def process_package_extraction_job(filing_id: str, job_id: str, documents:
                 )
             )
             if terminal:
-                await repo.update_filing(filing_id, {"status": FilingStatus.FAILED, "error_message": error})
+                await repo.update_active_filing(filing_id, {"status": FilingStatus.FAILED, "error_message": error})
                 for document in documents:
                     sharefile_item_id = document.get("sharefile_item_id")
                     if sharefile_item_id:

@@ -553,10 +553,12 @@ def update_values_for_form(
     current_values: dict[str, str] | None = None,
 ) -> dict[str, str]:
     from app.services.schedule_a_policy_aliases import verified_contract_equivalence
+    from app.services.question_11_policy import apply_question_11_policy
     values: dict[str, str] = {}
     for field in fields:
         if field.form_type != form_type or field.priority == FieldPriority.IGNORE:
             continue
+        apply_question_11_policy(field)
         indicator_values = _form_5500_indicator_group_values(field, current_values=current_values)
         if indicator_values is not None:
             if current_values is not None:

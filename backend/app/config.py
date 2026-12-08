@@ -66,6 +66,10 @@ class Settings(BaseSettings):
     sharefile_discover_shared_folders: bool = False
     sharefile_shared_root_folder_id: str | None = None
     sharefile_poll_enabled: bool = True
+    # Maintenance pauses admission only; accepted extraction/decision jobs drain.
+    sharefile_intake_paused: bool = False
+    # Enable after existing content identities have been reconciled/backfilled.
+    sharefile_content_dedup_enabled: bool = False
     sharefile_poll_interval_seconds: int = 1800
     sharefile_webhook_auto_register_enabled: bool = False
     sharefile_webhook_discovery_interval_seconds: int = 3600
@@ -116,6 +120,7 @@ class Settings(BaseSettings):
     # controls. All three default off so the established reviewer workflow is
     # unchanged until a test-plan allowlist is configured explicitly.
     ftw_automation_enabled: bool = False
+    field_decision_async_enabled: bool = True
     ftw_automation_bring_forward_enabled: bool = False
     # Demo-only convenience switch. Exact account, plan, EIN, plan number,
     # year, browser mapping, and allowlist checks still run before a job is

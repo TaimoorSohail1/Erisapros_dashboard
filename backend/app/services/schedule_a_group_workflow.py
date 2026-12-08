@@ -44,7 +44,8 @@ def parent_field_binding(fields,*,include_processing_metadata=False):
     # This persisted binding predates automatic-selection annotations. Adding
     # their model defaults must not invalidate an unchanged original packet.
     # Values, evidence and reviewer choices remain part of the bound payload.
-    excluded={'id','filing_id','created_at','updated_at'}
+    excluded={'id','filing_id','created_at','updated_at',
+        'decision_revision','pending_decision_id','applied_decision_id'}
     if not include_processing_metadata:
         excluded|={'selected_source','selected_source_field_id','processing_warnings'}
     payload=[f.model_dump(mode='json',exclude=excluded) for f in fields]
@@ -143,10 +144,14 @@ async def preserve_shared_current_choices(repo,parent,parent_review,child,child_
             status_reason=field.status_reason,keep_current_context=context)
 
 
-async def assert_group_current(filing,repo,*,require_ready=True):
+async def assert_group_current(filing,repo,*,require_ready=True,allow_import_refresh=False):
     if not filing.schedule_a_parent_filing_id:return
     context=filing.schedule_a_source_group
     parent=await repo.get_validation_filing(filing.schedule_a_parent_filing_id)
+    from app.services.import_outbox import active_import_processing
+    if (parent and parent.import_reprocessing_job_id and not allow_import_refresh
+            and active_import_processing.get() != (parent.id, parent.import_reprocessing_job_id)):
+        raise ValueError('The original package is being refreshed; wait for its Schedule A views to finish.')
     if (not context or not parent or parent.schedule_a_parent_filing_id
             or parent.status in {FilingStatus.DELETED,FilingStatus.SUPERSEDED,FilingStatus.REJECTED}
             or source_binding(parent)!=context.parent_source_binding

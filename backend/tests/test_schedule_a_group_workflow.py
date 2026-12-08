@@ -20,7 +20,7 @@ def test_existing_group_bindings_survive_additive_processing_metadata_but_not_pa
             schedule_a_grouping_state='READY'))
         fields=await repo.add_fields([ExtractedField(filing_id=parent.id,source_field_name='Plan name',normalized_field_name='plan_name',
             value='Original plan',proposed_value='Original plan',form_type=FormType.FORM_5500)])
-        excluded={'id','filing_id','created_at','updated_at'}
+        excluded={'id','filing_id','created_at','updated_at','decision_revision','pending_decision_id','applied_decision_id'}
         if saved_schema=='before_policy_metadata':excluded|={'selected_source','selected_source_field_id','processing_warnings'}
         payload=[f.model_dump(mode='json',exclude=excluded) for f in fields]
         payload.sort(key=lambda value:json.dumps(value,sort_keys=True))
@@ -42,7 +42,8 @@ def test_group_binding_tracks_source_and_choices_instead_of_processing_annotatio
     from app.services.schedule_a_group_workflow import parent_field_binding
     field=ExtractedField(filing_id='parent',source_field_name='Name',normalized_field_name='name',value='Source',proposed_value='Source')
     annotated=field.model_copy(update={'selected_source':'SCHEDULE_A','selected_source_field_id':'source-id',
-        'processing_warnings':['Worksheet differs; Schedule A takes priority.']},deep=True)
+        'processing_warnings':['Worksheet differs; Schedule A takes priority.'],
+        'decision_revision':3,'pending_decision_id':'queued-operation','applied_decision_id':'previous-operation'},deep=True)
     assert parent_field_binding([field])==parent_field_binding([annotated])
     assert parent_field_binding([field])!=parent_field_binding([field.model_copy(update={'keep_current_context':'reviewer-choice'})])
 

@@ -433,12 +433,14 @@ def values_meaningfully_different(
         # even when only one representation has a parseable postal separator.
         dense = lambda value: re.sub(r'[^a-z0-9]', '', value.casefold())
         if dense(current) == dense(proposed):
-            return False
+            return _address_numeric_components(current) != _address_numeric_components(proposed)
         current_address = _normalize_address_compare(current)
         proposed_address = _normalize_address_compare(proposed)
         if current_address and proposed_address:
             if _retains_current_postal_extension(current, proposed, current_address, proposed_address):
                 return False
+            if current_address == proposed_address:
+                return _address_numeric_components(current) != _address_numeric_components(proposed)
             return current_address != proposed_address
     if tag == "InsFailProvideInfoInd":
         current_indicator = _one_two_indicator_value(current)
@@ -528,8 +530,16 @@ def _retains_current_postal_extension(
     return bool(
         stored and source and stored[3] and not source[3]
         and stored[1].casefold() == source[1].casefold() and stored[2] == source[2]
+        and _address_numeric_components(current)[:-1] == _address_numeric_components(proposed)[:-1]
         and current_address[:-4] == proposed_address
     )
+
+
+def _address_numeric_components(value: str) -> list[str]:
+    # Join only a postal extension with an explicit state/ZIP boundary. Other
+    # numeric components must stay distinct (house 12 3 is not house 123).
+    value = re.sub(r'\b([A-Z]{2})[ ,]+(\d{5})-(\d{4})$', r'\1 \2\3', value.strip(), flags=re.I)
+    return re.findall(r'\d+', value)
 
 
 def _normalize_address_compare(value: str) -> str:

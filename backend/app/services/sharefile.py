@@ -1139,6 +1139,7 @@ class ShareFileService:
             if item_id in (force_reprocess_item_ids or set()):
                 change_type = "UPDATED"
                 file_item["force_reprocess"] = True
+                file_item["force_reprocess_request_id"] = str(deletion_cutoff_at or source)
             if existing_filing and existing_filing.status in {FilingStatus.WAITING_FOR_WORKSHEET, FilingStatus.WAITING_FOR_SCHEDULE_A}:
                 change_type = existing_filing.status.value
             if change_type == "NEW":
@@ -1250,6 +1251,13 @@ class ShareFileService:
         source: str,
         prefer_changed: bool = True,
     ) -> tuple[list[dict], list[dict], list[dict]]:
+        if get_settings().sharefile_intake_paused:
+            # Discovery already retained NEW/UPDATED index state. Do not mark
+            # these sources unchanged or consume them: resuming intake must
+            # admit each through the same atomic content owner.
+            return [], [{'package_key': key, 'reason': 'INTAKE_PAUSED',
+                'message': 'Import is waiting for maintenance to finish.'}
+                for key, files in packages.items() if files], []
         repo = get_repository()
         synced: list[dict] = []
         skipped: list[dict] = []
@@ -1341,84 +1349,96 @@ class ShareFileService:
                     )
                     continue
 
-                existing = await self._find_active_filing_by_package_key(package_key) or await self._find_existing_package(package_files)
-                force_reprocess = any(bool(item.get("force_reprocess")) for item in package_files)
-                if existing and not self._package_changed(existing, package_files) and not force_reprocess:
+                if get_settings().sharefile_content_dedup_enabled:
+                    filing, job, processing_documents = await self._create_filing_package(
+                        client, token, package_key, package_files)
+                    if job is None:
+                        for file_item in package_files:
+                            await repo.upsert_sharefile_file(
+                                file_item['id'], self._sharefile_index_record(
+                                    file_item, status='UNCHANGED', change_type='CONTENT_ALIAS',
+                                    source=source, filing_id=filing.id, package_key=package_key))
+                        skipped.append({'filing_id': filing.id, 'package_key': package_key, 'reason': 'CONTENT_ALIAS'})
+                        continue
+                else:
+                    existing = await self._find_active_filing_by_package_key(package_key) or await self._find_existing_package(package_files)
+                    force_reprocess = any(bool(item.get("force_reprocess")) for item in package_files)
+                    if existing and not self._package_changed(existing, package_files) and not force_reprocess:
+                        await self._supersede_active_filings_for_package(
+                            package_key,
+                            package_files,
+                            "Duplicate ShareFile package row was superseded by the existing active package.",
+                            source,
+                            exclude_filing_id=existing.id,
+                        )
+                        for file_item in package_files:
+                            await repo.upsert_sharefile_file(
+                                file_item["id"],
+                                self._sharefile_index_record(
+                                    file_item,
+                                    status="UNCHANGED",
+                                    change_type="UNCHANGED",
+                                    source=source,
+                                    filing_id=existing.id,
+                                    package_key=package_key,
+                                ),
+                            )
+                        skipped.append({"package_key": package_key, "reason": "UNCHANGED"})
+                        continue
+
+                    if existing and existing.id and existing.status in {FilingStatus.WAITING_FOR_WORKSHEET, FilingStatus.WAITING_FOR_SCHEDULE_A}:
+                        await repo.update_filing(
+                            existing.id,
+                            {
+                                "status": FilingStatus.SUPERSEDED,
+                                "error_message": "Matching Schedule A and Plan Worksheet are now present; complete package was queued.",
+                            },
+                        )
+                        await repo.add_audit(
+                            AuditLog(
+                                filing_id=existing.id,
+                                event="SHAREFILE_WAITING_PACKAGE_COMPLETED",
+                                message="Waiting package was completed by a matching document and superseded by an extraction package.",
+                                details={"package_key": package_key, "source": source},
+                            )
+                        )
+                    elif existing and existing.id:
+                        await repo.update_filing(
+                            existing.id,
+                            {
+                                "status": FilingStatus.SUPERSEDED,
+                                "error_message": "ShareFile source document changed; a replacement filing package was queued.",
+                            },
+                        )
+                        await repo.add_audit(
+                            AuditLog(
+                                filing_id=existing.id,
+                                event="SHAREFILE_PACKAGE_SUPERSEDED",
+                                message="Existing filing package was superseded by a new or updated ShareFile document.",
+                                details={"package_key": package_key, "source": source},
+                            )
+                        )
+
                     await self._supersede_active_filings_for_package(
                         package_key,
                         package_files,
-                        "Duplicate ShareFile package row was superseded by the existing active package.",
+                        "ShareFile package was replaced by a newer package for the same client/year.",
                         source,
-                        exclude_filing_id=existing.id,
+                        exclude_filing_id=existing.id if existing else None,
                     )
-                    for file_item in package_files:
-                        await repo.upsert_sharefile_file(
-                            file_item["id"],
-                            self._sharefile_index_record(
-                                file_item,
-                                status="UNCHANGED",
-                                change_type="UNCHANGED",
-                                source=source,
-                                filing_id=existing.id,
-                                package_key=package_key,
-                            ),
-                        )
-                    skipped.append({"package_key": package_key, "reason": "UNCHANGED"})
-                    continue
-
-                if existing and existing.id and existing.status in {FilingStatus.WAITING_FOR_WORKSHEET, FilingStatus.WAITING_FOR_SCHEDULE_A}:
-                    await repo.update_filing(
-                        existing.id,
-                        {
-                            "status": FilingStatus.SUPERSEDED,
-                            "error_message": "Matching Schedule A and Plan Worksheet are now present; complete package was queued.",
-                        },
-                    )
-                    await repo.add_audit(
-                        AuditLog(
-                            filing_id=existing.id,
-                            event="SHAREFILE_WAITING_PACKAGE_COMPLETED",
-                            message="Waiting package was completed by a matching document and superseded by an extraction package.",
-                            details={"package_key": package_key, "source": source},
-                        )
-                    )
-                elif existing and existing.id:
-                    await repo.update_filing(
-                        existing.id,
-                        {
-                            "status": FilingStatus.SUPERSEDED,
-                            "error_message": "ShareFile source document changed; a replacement filing package was queued.",
-                        },
-                    )
-                    await repo.add_audit(
-                        AuditLog(
-                            filing_id=existing.id,
-                            event="SHAREFILE_PACKAGE_SUPERSEDED",
-                            message="Existing filing package was superseded by a new or updated ShareFile document.",
-                            details={"package_key": package_key, "source": source},
-                        )
+                    await self._supersede_waiting_filings_for_package(
+                        package_key,
+                        package_files,
+                        "Matching Schedule A and Plan Worksheet are now present; complete package was queued.",
+                        source,
                     )
 
-                await self._supersede_active_filings_for_package(
-                    package_key,
-                    package_files,
-                    "ShareFile package was replaced by a newer package for the same client/year.",
-                    source,
-                    exclude_filing_id=existing.id if existing else None,
-                )
-                await self._supersede_waiting_filings_for_package(
-                    package_key,
-                    package_files,
-                    "Matching Schedule A and Plan Worksheet are now present; complete package was queued.",
-                    source,
-                )
-
-                filing, job, processing_documents = await self._create_filing_package(
-                    client,
-                    token,
-                    package_key,
-                    package_files,
-                )
+                    filing, job, processing_documents = await self._create_filing_package(
+                        client,
+                        token,
+                        package_key,
+                        package_files,
+                    )
 
                 for file_item in package_files:
                     await repo.upsert_sharefile_file(
@@ -1448,7 +1468,8 @@ class ShareFileService:
                     )
                 )
 
-                pending_extractions.append((filing.id, job.id, processing_documents))
+                if not filing.import_identity_key:
+                    pending_extractions.append((filing.id, job.id, processing_documents))
 
                 synced.append(
                     {
@@ -2098,12 +2119,14 @@ class ShareFileService:
                     return {
                         "id": folder_id,
                         "path_parts": path_parts[: index + 1],
+                        "folder_ids_by_depth": {str(k): v for k, v in folder_ids.items() if str(k).isdigit() and int(k) <= index},
                     }
         parent_id = file_item.get("parent_id")
         if parent_id:
             return {
                 "id": parent_id,
                 "path_parts": folders,
+                "folder_ids_by_depth": folder_ids,
             }
         return None
 
@@ -2119,6 +2142,7 @@ class ShareFileService:
             package_root["id"],
             package_root["path_parts"],
             root_folder_id=package_root["id"],
+            folder_ids_by_depth=package_root.get('folder_ids_by_depth'),
         )
         candidates = [item for item in self._dedupe_scanned_files(files)
                       if not self._is_excluded_package_document(item)]
@@ -2810,7 +2834,10 @@ class ShareFileService:
     ) -> tuple[list[str], dict[int, str]]:
         path_parts = self._path_parts_from_item(item, name)
         folder_ids_by_depth = self._folder_ids_from_item(item, path_parts, parent_id)
-        if self._has_year_filing_segment(path_parts) or not parent_id:
+        # Display paths carry names, not stable ancestor IDs. Content ownership
+        # and worksheet grouping must resolve the same client/year boundary for
+        # webhooks as for full scans, even when a webhook already has a path.
+        if not parent_id or (self._has_year_filing_segment(path_parts) and not get_settings().sharefile_content_dedup_enabled):
             return path_parts, folder_ids_by_depth
 
         ancestors: list[dict] = []
@@ -2931,12 +2958,19 @@ class ShareFileService:
         text = str(event_type or "").lower()
         return any(marker in text for marker in ("delete", "deleted", "remove", "removed", "trash"))
 
-    async def _create_filing_package(
+    async def _create_filing_package(self, client, token, package_key, package_files):
+        if get_settings().sharefile_content_dedup_enabled:
+            from app.services.content_imports import ContentImports
+            return await ContentImports(self, get_repository()).create(client, token, package_key, package_files)
+        return await self._create_filing_package_unclaimed(client, token, package_key, package_files)
+
+    async def _create_filing_package_unclaimed(
         self,
         client: httpx.AsyncClient,
         token: ShareFileOAuthToken,
         package_key: str,
         package_files: list[dict],
+        *, downloads: dict | None = None, owner: dict | None = None, prepare_only: bool = False,
     ) -> tuple[Filing, ExtractionJob, list[dict]]:
         repo = get_repository()
         package_documents = []
@@ -2944,7 +2978,7 @@ class ShareFileService:
         total_size = 0
 
         for file_item in sorted(package_files, key=self._document_sort_key):
-            downloaded_bytes = await self._download_item(client, token, file_item["id"])
+            downloaded_bytes = downloads[file_item["id"]] if downloads is not None else await self._download_item(client, token, file_item["id"])
             # An email is a wrapper around the real document, and legacy .xls
             # is a format the extractor cannot read - resolve both here so
             # everything downstream sees an ordinary readable file.
@@ -2962,6 +2996,8 @@ class ShareFileService:
                     "content_type": content_type,
                     "file_size": len(file_bytes),
                     "source_sha256": hashlib.sha256(file_bytes).hexdigest(),
+                    "original_sha256": hashlib.sha256(downloaded_bytes).hexdigest(),
+                    "import_scope": owner.get('scope') if owner else None,
                     "document_type": document_type.value,
                     "s3_key": storage["key"],
                     "s3_bucket": storage.get("bucket"),
@@ -2970,6 +3006,7 @@ class ShareFileService:
                     "sharefile_item_id": file_item["id"],
                     "sharefile_parent_id": file_item["parent_id"],
                     "sharefile_path": file_item["path"],
+                    "sharefile_folder_ids_by_depth": self._mongo_safe_string_keyed_dict(file_item.get('folder_ids_by_depth') or {}),
                     "sharefile_modified_at": file_item.get("modified_at"),
                     "sharefile_created_at": file_item.get("created_at"),
                     "sharefile_downloaded_at": datetime.utcnow().isoformat(),
@@ -3008,6 +3045,7 @@ class ShareFileService:
         primary_document = package_documents[0]
         filing_name = self._filing_name_for_package(package_key, package_files)
         filing = Filing(
+            import_identity_key=owner["key"] if owner else None,
             file_name=filing_name,
             content_type="application/vnd.erisapros.filing-package" if len(package_files) > 1 else primary_document["content_type"],
             file_size=total_size,
@@ -3023,8 +3061,14 @@ class ShareFileService:
             sharefile_parent_id=primary_file["parent_id"],
             sharefile_downloaded_at=datetime.utcnow(),
         )
-        filing = await repo.create_filing(filing)
-        job = await repo.create_extraction_job(ExtractionJob(filing_id=filing.id))
+        if prepare_only:
+            return filing, None, processing_documents
+        if owner:
+            filing = await repo.create_import_filing(filing, owner["filing_id"])
+            job = await repo.create_import_job(ExtractionJob(filing_id=filing.id), owner["job_id"])
+        else:
+            filing = await repo.create_filing(filing)
+            job = await repo.create_extraction_job(ExtractionJob(filing_id=filing.id))
         return filing, job, processing_documents
 
     async def _find_existing_package(self, package_files: list[dict]) -> Filing | None:

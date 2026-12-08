@@ -73,10 +73,17 @@ router = APIRouter(prefix="/filings", tags=["filings"])
 async def continue_ftw_automation(
     filing_id: str,
     review: FTWilliamsReview | None,
+    *,
+    propagate_failure: bool = False,
 ) -> FTWilliamsReview | None:
     """Continue the optional workflow after a reviewer resolves one exception."""
     settings = get_settings()
     if not settings.ftw_automation_enabled or review is None:
+        return review
+    from app.services.field_decisions import FieldDecisionService
+    if await FieldDecisionService(get_repository()).pending(filing_id):
+        if propagate_failure:
+            raise ValueError('Another field choice is still being verified; automatic continuation will retry.')
         return review
     try:
         await FTWAutomationService(settings=settings).run(filing_id, review=review)
@@ -90,6 +97,8 @@ async def continue_ftw_automation(
                 details={"error": str(exc)},
             )
         )
+        if propagate_failure:
+            raise
         return review
 
 
@@ -218,6 +227,13 @@ async def delete_filing_from_dashboard(filing_id: str):
 
     primary_item_id = str(filing.sharefile_item_id or "")
     source_items: dict[str, str] = {}
+    if filing.import_identity_key:
+        from app.services.atomic_records import AtomicRecords
+        owner = await AtomicRecords(repo, 'filing_import_identities').get(filing.import_identity_key)
+        if owner and owner.get('filing_id') == filing.id:
+            for alias in owner.get('aliases', []):
+                if alias.get('item_id'):
+                    source_items[str(alias['item_id'])] = filing.file_name
     if primary_item_id:
         source_items[primary_item_id] = filing.file_name
     for document in filing.package_documents:
@@ -410,11 +426,21 @@ async def re_evaluate_filing_rules(
 @router.patch("/{filing_id}/fields/{field_id}")
 async def update_field(filing_id: str, field_id: str, payload: FieldEditRequest, request: Request = None):
     repo = get_repository()
+    if request and 'respond-async' in getattr(request,'headers',{}).get('prefer','').lower():
+        if not get_settings().field_decision_async_enabled:
+            raise HTTPException(503, 'Decision saving is temporarily paused. Please retry shortly.', headers={'Retry-After': '2'})
+        from fastapi.responses import JSONResponse
+        from app.services.field_decisions import FieldDecisionService
+        claims=getattr(request.state,'user',{})
+        actor={k:claims[k] for k in ('sub','email') if k in claims}
+        return JSONResponse(await FieldDecisionService(repo).submit(filing_id,field_id,payload,actor),status_code=202)
     filing = await repo.get_filing(filing_id)
     if not filing:
         raise HTTPException(status_code=404, detail="Filing not found")
     if filing.schedule_a_grouping_state:
         raise HTTPException(status_code=409,detail='Choose the individual Schedule A before editing its fields.')
+    if filing.import_reprocessing_job_id:
+        raise HTTPException(status_code=409,detail='This filing is being refreshed. Retry the choice after processing finishes.')
     if filing.schedule_a_parent_filing_id:
         from app.services.schedule_a_group_workflow import assert_group_current
         try:await assert_group_current(filing,repo)
@@ -427,6 +453,10 @@ async def update_field(filing_id: str, field_id: str, payload: FieldEditRequest,
     existing_field = next((item for item in existing_fields if item.id == field_id), None)
     if not existing_field:
         raise HTTPException(status_code=404, detail="Field not found")
+    from app.services.decision_context import active_decision
+    operation=active_decision.get()
+    if existing_field.pending_decision_id and (not operation or operation['operation_id']!=existing_field.pending_decision_id):
+        raise HTTPException(409,'A choice for this field is still pending verification.')
     if payload.decision == "KEEP_CURRENT":
         if payload.mark_missing or not existing_review:
             raise HTTPException(status_code=422, detail="Keep Current requires a current FT Williams comparison.")
@@ -470,7 +500,8 @@ async def update_field(filing_id: str, field_id: str, payload: FieldEditRequest,
             message="Reviewer preserved a fresh current FT Williams value without editing source data.",
             details={"field_id": field_id, "target": target, "context_sha256": context,
                      "actor": claims.get("email") or claims.get("sub"), "vendor_write": False}))
-        fresh = await continue_ftw_automation(filing_id, fresh)
+        if not (request and getattr(request.state,'defer_decision_automation',False)):
+            fresh = await continue_ftw_automation(filing_id, fresh)
         latest_filing = await repo.get_filing(filing_id)
         return {"field": field, "proposed_xml": latest_filing.proposed_xml or "", "ftw_review": fresh}
     proposed_value = "" if payload.mark_missing else payload.proposed_value
@@ -583,7 +614,8 @@ async def update_field(filing_id: str, field_id: str, payload: FieldEditRequest,
         )
     except ValueError:
         pass
-    ftw_review = await continue_ftw_automation(filing_id, ftw_review)
+    if not (request and getattr(request.state,'defer_decision_automation',False)):
+        ftw_review = await continue_ftw_automation(filing_id, ftw_review)
     await repo.add_event(
         ReviewEvent(
             filing_id=filing_id,
@@ -594,6 +626,12 @@ async def update_field(filing_id: str, field_id: str, payload: FieldEditRequest,
         )
     )
     return {"field": field, "proposed_xml": proposed_xml, "ftw_review": ftw_review}
+
+
+@router.get('/{filing_id}/field-decisions/{operation_id}')
+async def field_decision_status(filing_id: str, operation_id: str):
+    from app.services.field_decisions import FieldDecisionService
+    return await FieldDecisionService(get_repository()).status(filing_id,operation_id)
 
 
 @router.post("/{filing_id}/approve")

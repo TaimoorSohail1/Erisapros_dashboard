@@ -626,6 +626,9 @@ class NormalizedExtractionResult(BaseModel):
 
 
 class ExtractedField(BaseModel):
+    decision_revision: int = 0
+    pending_decision_id: str | None = None
+    applied_decision_id: str | None = None
     selected_source: str | None = None
     selected_source_field_id: str | None = None
     processing_warnings: list[str] = Field(default_factory=list)
@@ -682,6 +685,8 @@ class ScheduleASourceGroupSummary(BaseModel):
 
 
 class Filing(BaseModel):
+    import_identity_key: str | None = None
+    import_reprocessing_job_id: str | None = None
     # Server-derived original-source binding; never an empty-roster replacement.
     schedule_a_zero_payment_source: dict | None = None
     schedule_a_parent_filing_id: str | None = None
@@ -830,6 +835,8 @@ class FieldEditRequest(BaseModel):
     proposed_value: str
     mark_missing: bool = False
     decision: Literal["SET_VALUE", "KEEP_CURRENT"] = "SET_VALUE"
+    request_id: str | None = Field(default=None,min_length=8,max_length=100)
+    expected_revision: int | None = Field(default=None,ge=0)
 
 
 class RejectRequest(BaseModel):

@@ -990,6 +990,8 @@ class FTWilliamsReviewService:
 
     async def apply_manual_plan_match(self, filing_id: str, payload: FTWilliamsManualMatchRequest) -> FTWilliamsReview:
         repo = get_repository()
+        from app.services.import_outbox import assert_import_not_refreshing
+        await assert_import_not_refreshing(repo, filing_id)
         filing = await repo.get_filing(filing_id)
         if not filing:
             raise ValueError("Filing not found")
@@ -1054,6 +1056,8 @@ class FTWilliamsReviewService:
         resolution: FTWilliamsPlanYearResolution | str,
     ) -> FTWilliamsReview:
         repo = get_repository()
+        from app.services.import_outbox import assert_import_not_refreshing
+        await assert_import_not_refreshing(repo, filing_id)
         filing = await repo.get_filing(filing_id)
         if not filing:
             raise ValueError("Filing not found")
@@ -1156,6 +1160,8 @@ class FTWilliamsReviewService:
 
     async def select_schedule_a_match(self, filing_id: str, payload: FTWilliamsScheduleAMatchRequest) -> FTWilliamsReview:
         repo = get_repository()
+        from app.services.import_outbox import assert_import_not_refreshing
+        await assert_import_not_refreshing(repo, filing_id)
         published_rules = await FieldRuleService(repo).published_rules()
         filing = await repo.get_filing(filing_id)
         if not filing:
@@ -1461,6 +1467,8 @@ class FTWilliamsReviewService:
         payload: FTWilliamsBrokerMatchesRequest,
     ) -> FTWilliamsReview:
         repo = get_repository()
+        from app.services.import_outbox import assert_import_not_refreshing
+        await assert_import_not_refreshing(repo, filing_id)
         filing = await repo.get_filing(filing_id)
         if not filing:
             raise ValueError("Filing not found")
@@ -1533,6 +1541,8 @@ class FTWilliamsReviewService:
     ) -> FTWilliamsReview:
         """Replace reviewer-visible broker rows after validating the exact FTW payload."""
         repo = get_repository()
+        from app.services.import_outbox import assert_import_not_refreshing
+        await assert_import_not_refreshing(repo, filing_id)
         filing = await repo.get_filing(filing_id)
         if not filing:
             raise ValueError("Filing not found")
@@ -2024,6 +2034,8 @@ class FTWilliamsReviewService:
         payload: FTWilliamsScheduleAContractTypeRequest,
     ) -> FTWilliamsReview:
         repo = get_repository()
+        from app.services.import_outbox import assert_import_not_refreshing
+        await assert_import_not_refreshing(repo, filing_id)
         published_rules = await FieldRuleService(repo).published_rules()
         filing = await repo.get_filing(filing_id)
         if not filing:
@@ -2135,6 +2147,9 @@ class FTWilliamsReviewService:
         by_id = {field.id: field for field in fields}
         for comparison in review.fields:
             field = by_id.get(comparison.field_id)
+            from app.services.question_11_policy import is_question_11
+            if field and is_question_11(field):
+                continue
             if not field or not field.keep_current_context or not comparison.current_value.strip():
                 continue
             context = cls.current_preservation_context(filing, field, review, comparison.current_value)
@@ -2197,9 +2212,11 @@ class FTWilliamsReviewService:
         before: dict[str, ExtractedField],
         fields: list[ExtractedField],
     ) -> None:
+        from app.services.question_11_policy import is_question_11
         for field in fields:
             original = before.get(field.id)
-            if not original or original.status == ExtractedFieldStatus.EDITED or original.keep_current_context:
+            if not original or ((original.status == ExtractedFieldStatus.EDITED or original.keep_current_context)
+                                and not is_question_11(field)):
                 continue
             state_keys = {"proposed_value", "status", "status_reason", "confidence", "page", "source_text"}
             if original.model_dump(include=state_keys) == field.model_dump(include=state_keys):
@@ -2211,6 +2228,7 @@ class FTWilliamsReviewService:
                 status=field.status,
                 status_reason=field.status_reason,
                 confidence=field.confidence,
+                keep_current_context=original.keep_current_context if is_question_11(field) else None,
                 verified_evidence=SourceEvidence(page=field.page, source_text=field.source_text),
                 expected_field=original,
             )
@@ -2219,6 +2237,11 @@ class FTWilliamsReviewService:
             field.updated_at = saved.updated_at
 
     async def send_approved_update(self, filing_id: str, payload: FTWilliamsSendUpdateRequest) -> FTWilliamsReview | None:
+        from app.services.import_outbox import assert_import_not_refreshing
+        await assert_import_not_refreshing(get_repository(), filing_id)
+        from app.services.field_decisions import FieldDecisionService
+        if await FieldDecisionService(get_repository()).pending(filing_id):
+            raise ValueError('A field choice is still being verified. Wait before sending.')
         repo = get_repository()
         filing = await repo.get_filing(filing_id)
         if not filing:
@@ -3454,6 +3477,12 @@ class FTWilliamsReviewService:
 
         Accept the legacy refresh flag for caller compatibility.
         """
+        if send_to_ftw:
+            from app.services.import_outbox import assert_import_not_refreshing
+            await assert_import_not_refreshing(get_repository(), filing_id)
+            from app.services.field_decisions import FieldDecisionService
+            if await FieldDecisionService(get_repository()).pending(filing_id):
+                raise ValueError('A field choice is still being verified. Wait before sending.')
         from app.services.automation_validation import assert_filing_mutations_allowed
         await assert_filing_mutations_allowed(filing_id)
         if not send_to_ftw:
@@ -4208,6 +4237,11 @@ class FTWilliamsReviewService:
         await configure_qa_write_guard(review,self.ftwilliams)
         responses = []
         async def dispatch(operation: str, xml: str):
+            from app.services.import_outbox import assert_import_not_refreshing
+            await assert_import_not_refreshing(get_repository(), review.filing_id)
+            from app.services.field_decisions import FieldDecisionService
+            if await FieldDecisionService(get_repository()).pending(review.filing_id):
+                raise ValueError('A field choice is still being verified. Wait before sending.')
             # Persist the *selected* request at the dispatch boundary, not the
             # subsequently regenerated whole-review preview. Fail before any
             # vendor write if durable intent evidence cannot be recorded.
@@ -6031,6 +6065,9 @@ class FTWilliamsReviewService:
             elif sponsor_locality_repair:
                 decision = FTWFieldDecision.WILL_UPDATE
                 decision_reason = "The complete source address matches; repeated locality in the stored street components will be corrected without changing the address."
+            elif tag == 'InsFailProvideInfoInd':
+                decision = FTWFieldDecision.WILL_UPDATE
+                decision_reason = 'Customer policy: Question 11 is automatically set to No.'
             elif not current_value.strip() or invalid_current_value:
                 decision = FTWFieldDecision.WILL_UPDATE
                 decision_reason = (
