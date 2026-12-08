@@ -92,3 +92,17 @@ SHA-256 references in MongoDB, avoiding large repeated database snapshots.
 Canonical selection preserves verified receipts, then reviewer choices, then
 the oldest record; active/uncertain writes, different destinations and choices
 that need rebinding block consolidation until reconciled.
+
+Controlled local browser QA used the native UI/API/worker with a synthetic FTW
+boundary. Keep Current acknowledged durable choices with HTTP 202 in 31.22,
+3.87, 18.63 and 13.88 ms (server timings; not a production latency claim).
+The UI showed Choice received/Verifying choice while unrelated rows remained
+usable; two choices completed without losing either. Reload during verification
+rediscovered the pending command. A forced fresh-query failure showed Choice was
+not applied, retained the original proposal and conflict, and restored controls.
+Q11 appeared only as automatic No in Will Update, with no choice controls; a
+comma/case/spacing-equivalent sponsor address showed No change in All Fields.
+
+PR #214 targets the actual production branch `codex/automated-ftw-workflow`
+(baseline 812fe35), matching prior production PRs. `main` is an older branch and
+must not be used as this release's baseline.

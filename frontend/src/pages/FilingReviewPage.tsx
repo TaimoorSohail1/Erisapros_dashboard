@@ -3575,7 +3575,10 @@ function ReviewDecisionTableRow({
   savingLabel?: string;
   selected: boolean;
 }) {
-  const canEdit = Boolean(row.fieldId);
+  const automaticNo = row.extractedField?.form_type === "SCHEDULE_A"
+    && (row.extractedField.xml_tag === "InsFailProvideInfoInd"
+      || fieldRuleKey(row.extractedField) === "schedule_a_part_iii_11_did_the_insurance_company_fail_to_provide_any_information_necessary_to_complete_schedule_a");
+  const canEdit = Boolean(row.fieldId) && !automaticNo;
   const issueClass = row.failedByFtw ? "issue-ftw-rejected" : row.staged ? "issue-needs_decision" : `issue-${row.group.toLowerCase()}`;
   return (
     <tr data-field-id={row.fieldId || undefined} className={`${selected ? "selected" : ""} review-row-${row.group.toLowerCase()} ${row.failedByFtw ? "review-row-ftw-rejected" : ""}`}>
@@ -3592,7 +3595,7 @@ function ReviewDecisionTableRow({
           </span>
           {canEdit ? <Edit3 size={14} /> : null}
         </button>
-        <div className="decision-actions">
+        {!automaticNo ? <div className="decision-actions">
           {saving ? (
             <button type="button" disabled><InlineLoader label={savingLabel} /></button>
           ) : (
@@ -3618,7 +3621,7 @@ function ReviewDecisionTableRow({
               </button>
             </>
           )}
-        </div>
+        </div> : null}
       </td>
       <td data-label="Status">
         <span className={`review-issue-pill ${issueClass}`}>{row.statusLabel}</span>
