@@ -100,6 +100,7 @@ approval. Browser access is restored and live validation is running.
 | #200 | Accurate readiness wording | Live destination/coupled-conflict cases say action is needed instead of claiming ready to send. |
 | #201 | Preserve visible credit for reconciled partial receipts | Live reload retains 14 verified results while the filing remains incomplete. |
 | #202 | Printed policy boundaries and related suffix lists | Live on both services; exact image passed 3,676 tests, 16 skipped. Universal Waste STD retried through normal refresh and all 17 fields were verified. Bedgear's related suffixes now require a destination choice instead of repeating rejected creation. |
+| #204 | Optional addresses in automatic broker merges | Live on both services; exact image passed 3,686 tests, 16 skipped. Automatic preflight, XML construction and preservation verification accept usable recipients with optional address gaps. Live MLS, Marathon and Villa preflight no longer rejects these rows solely for partial addresses; independent conflicts, ambiguous identity and destination prerequisites remain. Actual writer/readback paths are covered by integration tests. |
 
 The #198/#199 production image passed 3,657 tests with 16 skips. Each frontend
 follow-up passed the review UI suite, TypeScript/Vite production build and
@@ -110,8 +111,8 @@ verified rollback and real prepare/send/readback with repeat-query behavior.
 ## First-50 live validation progress
 
 The frozen scope remains 50 client keys and 321 views; it has not been replaced
-with a smaller set of passing cases. Browser observations currently cover 149
-views across 33 clients. All 87 historically completed filing views and all five
+with a smaller set of passing cases. At 00:38 UTC on December 8, browser observations
+cover 217 views across 36 clients. All 87 historically completed filing views and all five
 grouping overviews were visited read-only. Unfinished eligible filings are
 refreshed through the normal UI; conflicts, unknown destinations, invalid formats,
 account restrictions and Bring Forward requirements are not bypassed.
@@ -138,14 +139,16 @@ They are not committed to the repository or published to Slack/Sheets.
 
 The production release branch is `codex/automated-ftw-workflow`.
 The last verified stable backend is commit
-`491ac78cf9033976b429ec981b73cc16cd79879e`, API task definition 259 and worker 248,
+`8772d71b76a82b75bcc59cd9f3754450a324d568`, API task definition 260 and worker 249,
 using image digest
-`sha256:2ece0a3db33e161a962f902cec742c67a1cf35e2eea28d92ebc726667f55d5a7`.
+`sha256:763562c1f8a6d90cc1edbfbf83c7f5ce01fe58f8213c779fee6ebe46a7e4936f`.
 Both services were stable with one running task each, no pending tasks, health
-HTTP 200 and no new-task error logs, checked at 23:26:57 UTC on December 7.
-The initial live regression retest passed for both source-format behaviors:
-the printed base contract can be saved, and a related suffix list cannot silently
-create another policy. This is not completion of the full 50-client validation.
+HTTP 200 and no new-task error logs, checked at 00:21:07 UTC on December 8.
+The optional-address release retains the earlier verified source-format behavior.
+Its live preflight retests confirm address gaps alone no longer skip usable broker
+rows. These particular retests still have independent prerequisites, so they are
+not evidence that their held broker writes were sent. This is not completion of
+the full 50-client validation.
 
 The live frontend is commit `08eed47951aa7aea866e9a461cab2444f4dd9698`, asset
 `assets/index-dbpDkLVs.js`. Public CDN HTML/JS/CSS hashes match the tested build

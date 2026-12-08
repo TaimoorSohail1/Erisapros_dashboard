@@ -122,17 +122,43 @@ not an automatic-update failure, and an offline replay is not live verification.
 Exit condition: all 50 clients are accounted for and the report's totals and
 individual results reconcile to the frozen scope and recorded evidence.
 
-## Checkpoint: December 7, 2026, 23:32 UTC
+## Checkpoint: December 8, 2026, 00:38 UTC
 
-- PRs #194–#202 are merged. Backend #202 and frontend #201 are live.
-- The exact latest backend image passed 3,676 tests; 16 were skipped.
-- Browser observations cover 149 of 321 views across 33 of 50 clients; this is
-  observation coverage, not a claim that 149 filings completed.
+- PRs #194–#204 are merged. Backend #204 and frontend #201 are live.
+- The exact latest backend image passed 3,686 tests; 16 were skipped.
+- Browser observations cover 217 of 321 views across 36 of 50 clients; this is
+  observation coverage, not a claim that 217 filings completed.
 - Universal Waste STD now has 17 verified fields after the policy-format fix.
 - Bedgear is correctly held for an uncertain destination, with its earlier
   rejection and verified restoration retained.
+- Optional broker address gaps no longer cause automatic-merge holds. Live
+  preflight confirms those rows are accepted; independent carrier conflicts,
+  ambiguous recipient identity and destination prerequisites still apply.
 - Full live coverage, the final preservation comparison and final HTML/CSV report
   remain unfinished. Continue testing and fixing without routine approval waits.
+
+## Remaining execution order
+
+1. Finish the 104 unobserved views, keeping filings on the same plan sequential.
+   Collect the terminal result of each initiated refresh before starting another
+   on that plan. Do not reopen historically completed records for writes.
+2. For each reproduced shared-rule defect, retain the failing evidence, add a
+   failing regression, correct the shared implementation and run the relevant
+   tests. Record external prerequisites and genuine conflicts separately.
+3. Review and merge each tested correction under the standing authorization;
+   build its exact commit, release it through the existing process and verify
+   both service image digests, stability and health. Keep a verified rollback.
+4. Retest the original failure and affected selected cases after the release.
+   Confirm actual vendor readback and repeat-query behavior. If a defect remains,
+   repeat steps 2–4; do not replace evidence with an approval bypass.
+5. Once all initiated work is observed, take the final 321-view snapshot and
+   audit completed receipts, manual choices, unmentioned recipients and unrelated
+   records against the baseline. The intermediate preservation audit already
+   passed for 90 historical records, 4,952 fields/receipts and 11 scalar choices.
+6. Reconcile the final searchable HTML and CSV to all 50 clients and 321 views.
+   Include before/after results, verified writes, conflicts, prerequisites,
+   skipped rows, release versions and unresolved defects. Mark the work complete
+   only after coverage, preservation and report verification pass.
 
 Dashboard performance, allowlist expansion, unapproved Bring Forward, Question 11
 and out-of-scope feature requests remain outside this plan.
