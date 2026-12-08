@@ -435,7 +435,7 @@ async def update_field(filing_id: str, field_id: str, payload: FieldEditRequest,
         actor={k:claims[k] for k in ('sub','email') if k in claims}
         return JSONResponse(await FieldDecisionService(repo).submit(filing_id,field_id,payload,actor),status_code=202)
     filing = await repo.get_filing(filing_id)
-    if not filing:
+    if not filing or filing.status in {FilingStatus.DELETED, FilingStatus.SUPERSEDED}:
         raise HTTPException(status_code=404, detail="Filing not found")
     if filing.schedule_a_grouping_state:
         raise HTTPException(status_code=409,detail='Choose the individual Schedule A before editing its fields.')
@@ -473,6 +473,10 @@ async def update_field(filing_id: str, field_id: str, payload: FieldEditRequest,
         if old_target != target or payload.proposed_value != comparison.current_value:
             raise HTTPException(status_code=409, detail="FT Williams target or current value changed. Review the fresh comparison before keeping it.")
         latest_filing = await repo.get_filing(filing_id)
+        if not latest_filing or latest_filing.status in {FilingStatus.DELETED, FilingStatus.SUPERSEDED}:
+            raise HTTPException(status_code=409, detail="This filing is no longer active; the choice was not applied.")
+        if latest_filing.import_reprocessing_job_id:
+            raise HTTPException(status_code=409, detail="This filing is being refreshed. Retry the choice after processing finishes.")
         latest_fields = await repo.list_fields(filing_id)
         latest = next((f for f in latest_fields if f.id == field_id), None)
         if latest is None:
@@ -490,8 +494,10 @@ async def update_field(filing_id: str, field_id: str, payload: FieldEditRequest,
         fresh = await service.prepare_review(filing_id, send_queries=False,
             apply_automatic_derivations=False,
             preloaded=(latest_filing, latest_fields, published_rules, fresh))
-        await repo.update_filing(filing_id, {**counts, **automation_reset_values(get_settings(),
+        saved_filing = await repo.update_active_filing(filing_id, {**counts, **automation_reset_values(get_settings(),
             "A reviewer kept the current vendor value; re-evaluate the remaining changes.")})
+        if not saved_filing:
+            raise HTTPException(status_code=409, detail="This filing is no longer active; no update was sent.")
         claims = getattr(request.state, "user", {}) if request else {}
         await repo.add_event(ReviewEvent(filing_id=filing_id, type="KEEP_CURRENT", field_id=field_id,
             before=comparison.current_value, after=comparison.current_value,
@@ -538,6 +544,11 @@ async def update_field(filing_id: str, field_id: str, payload: FieldEditRequest,
                 },
             ) from exc
     before = next((field.proposed_value for field in existing_fields if field.id == field_id), None)
+    current_filing = await repo.get_filing(filing_id)
+    if not current_filing or current_filing.status in {FilingStatus.DELETED, FilingStatus.SUPERSEDED}:
+        raise HTTPException(status_code=409, detail="This filing is no longer active; the choice was not applied.")
+    if current_filing.import_reprocessing_job_id:
+        raise HTTPException(status_code=409, detail="This filing is being refreshed. Retry the choice after processing finishes.")
     field_status = ExtractedFieldStatus.MISSING if payload.mark_missing else ExtractedFieldStatus.EDITED
     status_reason = "Marked missing by reviewer." if payload.mark_missing else "Value confirmed by reviewer."
     field = await repo.update_field(
@@ -581,7 +592,7 @@ async def update_field(filing_id: str, field_id: str, payload: FieldEditRequest,
             rules=published_rules,
         )
     summary = summarize_mapped_fields(relevant_fields)
-    await repo.update_filing(
+    saved_filing = await repo.update_active_filing(
         filing_id,
         {
             "status": summary["status"],
@@ -603,6 +614,11 @@ async def update_field(filing_id: str, field_id: str, payload: FieldEditRequest,
             ),
         },
     )
+    if not saved_filing:
+        await repo.add_audit(AuditLog(filing_id=filing_id, event='INACTIVE_FIELD_CHOICE_STOPPED',
+            message='The filing became inactive while a choice was being saved; it was not restored and no update was sent.',
+            details={'field_id': field_id, 'before': before, 'requested': proposed_value}))
+        raise HTTPException(status_code=409, detail="This filing is no longer active; no update was sent.")
     field = next((item for item in fields if item.id == field_id), field)
     ftw_review = None
     try:
