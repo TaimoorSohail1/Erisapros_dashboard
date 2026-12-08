@@ -182,3 +182,25 @@ ownership rule as source-group refreshes. Forty focused import/consolidation
 tests and four subtests passed against memory and isolated Mongo repositories.
 The current production data audit found no additional such reviewer-owned fields.
 This follow-up still requires exact-commit build and deployment before completion.
+
+Release evidence at 13:21 UTC: PRs #214–216 are merged. API revision 269 and
+worker revision 258 run immutable image c2c18d6, with content ownership enabled
+and intake resumed. Health is 200, both services are stable, new-task error
+checks are clear and the published frontend assets match their build hashes.
+All 32 concurrent repeated imports using the eight Orange Bank filings' real
+upload aliases retained canonical IDs, created no extraction jobs and preserved
+fields and receipts. The controlled Keep Current path comparison measured
+10,597 ms synchronously versus a 16 ms asynchronous acknowledgement, with the
+queued choice subsequently saved. This is not a production latency percentile.
+
+The full native refresh covered all 224 current cohort views without errors.
+The initial browser screen pass covered all 49 surviving original clients;
+remaining filing-level screens and native update/read-back checks continue.
+Woodland remains intentionally deleted. A later audit found three previously
+completed child views with newly pending Question 11 proposals. Automation's
+completion shortcuts must therefore yield to a pending Question 11 policy
+update; completed child views also obtain a fresh current snapshot. A native
+regression reproduced the skipped write and now verifies No is written as 2,
+ordinary conflicts and original extraction survive, and a second run does not
+resend the update. A separate policy test covers the prior-receipt shortcut.
+This additional completion fix is not live until its exact build is deployed.

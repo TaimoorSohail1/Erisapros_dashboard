@@ -252,6 +252,29 @@ class FTWAutomationPolicyTests(unittest.TestCase):
         filing.automation_bring_forward_approved_target_key = FTWAutomationPolicy.bring_forward_target_key(review)
         filing.automation_bring_forward_approved_at = datetime.utcnow()
 
+    def test_verified_previous_receipt_does_not_hide_pending_question_11_policy_update(self):
+        filing, review, extracted, settings = self.safe_case()
+        extracted.xml_tag='InsFailProvideInfoInd'
+        extracted.value='Yes'
+        extracted.proposed_value='No'
+        row=review.fields[0]
+        row.ftw_tag='InsFailProvideInfoInd'
+        row.current_value='1'
+        row.proposed_value='No'
+        review.status=FTWilliamsReviewStatus.UPDATE_SENT
+        review.update_verification_attempted=True
+        review.update_verification_success=True
+        review.update_remaining_count=0
+        self.assertEqual(FTWAutomationPolicy(settings).evaluate(filing,review,[extracted]).status,
+                         FTWAutomationStatus.SAFE_TO_SEND)
+        filing.automation_status=FTWAutomationStatus.COMPLETED
+        filing.automation_completed_at=datetime.utcnow()
+        row.current_value='2'
+        row.decision=FTWFieldDecision.NO_CHANGE
+        row.changed=row.update_included=False
+        self.assertEqual(FTWAutomationPolicy(settings).evaluate(filing,review,[extracted]).status,
+                         FTWAutomationStatus.COMPLETED)
+
     def test_automation_uses_lookup_identity_without_saved_mapping(self):
         filing, review, extracted, settings = self.safe_case()
         review.browser_mapping_confirmed = False
