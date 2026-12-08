@@ -158,8 +158,11 @@ def apply_schedule_a_classification(
     fields: list[ExtractedField],
     classification_signals: list[str] | None = None,
 ) -> ScheduleAClassification:
+    from app.services.schedule_a_source_verification import _reviewer_owned
+    from app.services.schedule_a_scalar_context import money_proposal
+
     for field in fields:
-        if field.status in {ExtractedFieldStatus.EDITED, ExtractedFieldStatus.IGNORED} or field.keep_current_context:
+        if _reviewer_owned(field):
             continue
         if not str(field.status_reason or "").startswith("Automatically derived"):
             continue
@@ -206,7 +209,13 @@ def apply_schedule_a_classification(
         else NONEXPERIENCE_ZERO_RULES
     )
     for field in fields:
-        if field.form_type != FormType.SCHEDULE_A or field.mapped_rule_key not in zero_rules or field.status in {ExtractedFieldStatus.EDITED, ExtractedFieldStatus.IGNORED} or field.keep_current_context:
+        if field.form_type != FormType.SCHEDULE_A or field.mapped_rule_key not in zero_rules or _reviewer_owned(field):
+            continue
+        # Rating evidence cannot establish that a separately extracted amount
+        # was zero. Keep that original amount and its provenance; applicability
+        # filtering owns whether the amount belongs in this rating section.
+        source_amount = money_proposal(field.value)
+        if source_amount is not None and Decimal(source_amount) != 0:
             continue
         direct_source = field if _field_has_trusted_source_evidence(field) and str(field.value or "").strip() else None
         trusted_source = direct_source or classification_source

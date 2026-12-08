@@ -5853,7 +5853,7 @@ class FTWilliamsReviewService:
             contract_type_allowed = (
                 field.form_type != FormType.SCHEDULE_A
                 or schedule_a_contract_type is None
-                or schedule_a_contract_type_allows_rule(schedule_a_contract_type, field.mapped_rule_key)
+                or bool(filter_schedule_a_fields_for_contract_type([field], schedule_a_contract_type))
             )
             changed = values_meaningfully_different(current_value, proposed_value, tag=tag) and contract_type_allowed
             if tag == 'InsContractNum' and verified_contract_equivalence(field,current_value,current_values=current_values):

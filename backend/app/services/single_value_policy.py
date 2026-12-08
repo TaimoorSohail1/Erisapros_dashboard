@@ -5,6 +5,7 @@ reviewer choices and the deferred Question 11 policy remain separate.
 This module never certifies evidence or authorizes a broker replacement.
 """
 import re
+from decimal import Decimal
 from app.models import ExtractedFieldStatus
 
 INFORMATIONAL_VALIDATORS = frozenset({'source_evidence', 'section_context', 'low_confidence'})
@@ -68,7 +69,30 @@ def scalar_issues(field):
     return list(dict.fromkeys(blockers)), list(dict.fromkeys(warnings))
 
 
+def _restore_classification_zero_proposal(field):
+    """A rating decision supplies no evidence to replace a reported amount."""
+    reason = str(field.status_reason or '')
+    if (field.form_type != 'SCHEDULE_A'
+            or not reason.startswith('Automatically derived as zero for a ')):
+        return False
+    from app.services.schedule_a_source_verification import _reviewer_owned
+    from app.services.schedule_a_classification import NONEXPERIENCE_ZERO_RULES, NONEXPERIENCE_PREMIUM_RULE
+    from app.services.schedule_a_scalar_context import money_proposal
+    if (_reviewer_owned(field)
+            or field.mapped_rule_key not in {*NONEXPERIENCE_ZERO_RULES, NONEXPERIENCE_PREMIUM_RULE}):
+        return False
+    original, proposed = money_proposal(field.value), money_proposal(field.proposed_value)
+    if original is None or Decimal(original) == 0 or proposed is None or Decimal(proposed) != 0:
+        return False
+    field.proposed_value = field.value
+    field.status_reason = 'Original extracted amount retained; rating classification alone does not establish a different amount.'
+    warning = 'A classification-only zero proposal was discarded; the original extracted amount is retained. Previous mapping: '+reason
+    field.processing_warnings = list(dict.fromkeys([*field.processing_warnings, warning]))
+    return True
+
+
 def restore_single_value_proposal(field):
+    _restore_classification_zero_proposal(field)
     if (field.status != ExtractedFieldStatus.LOW_CONFIDENCE or field.keep_current_context
             or not str(field.value or '').strip() or str(field.proposed_value or '').strip()):
         return
