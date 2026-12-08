@@ -25,7 +25,7 @@ def source(fault=None):
         c.drawString(43,792-top,'EXAMPLE BENEFIT SERVICES INC')
         c.drawString(256,792-top,'840' if n==0 else '0')
         c.drawString(393,792-top,'Agent or Broker of Record' if n==0 else 'Other Compensation')
-        c.drawString(534,792-top,'3' if fault!='unknown_code' else '9')
+        c.drawString(534,792-top,'10' if fault=='unknown_code' else '9' if fault=='non_default_code' else '3')
         if n==1:
             c.drawString(43,792-top-10,'NATIONAL INCENTIVE')
             if fault!='missing_fee':c.drawString(362 if fault!='wrong_column' else 500,792-top-10,'578')
@@ -47,6 +47,11 @@ def test_wrapped_fee_belongs_to_second_recipient_without_duplicate_payment():
     assert proof is not None and len(rows)==2
     assert [(r.commission_total,r.fee_total) for r in rows]==[('840','0'),('0','578')]
     assert rows[1].address_line_1=='NATIONAL INCENTIVE' and rows[1].address_line_2=='736 S STONE AVE'
+
+
+def test_valid_printed_organization_code_is_preserved_instead_of_requiring_three():
+    rows,proof=corroborated_omaha_payments(*source('non_default_code'))
+    assert proof is not None and [row.organization_code for row in rows]==['9','9']
 
 
 @pytest.mark.parametrize('fault',['cover_payment','extra_prefix','multi_benefit','unknown_code','missing_fee','wrong_column','duplicate_fee','extra_tail','continuation'])

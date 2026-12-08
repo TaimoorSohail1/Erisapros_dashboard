@@ -274,7 +274,7 @@ async def recover_stored_source_roles(repo, filing, fields):
                 # an older year's reading must not fill it or become zero.
                 after = field.model_copy(update={'value': '', 'proposed_value': '',
                     'page': selected_pages[0], 'source_text': None, 'status': ExtractedFieldStatus.MISSING,
-                    'status_reason': 'No labelled value was found on the selected report-year worksheet.',
+                    'status_reason': 'No value is provided for this field in the selected reporting year.',
                     'updated_at': datetime.utcnow()}, deep=True)
                 updates.append((field, after))
             continue
@@ -288,7 +288,7 @@ async def recover_stored_source_roles(repo, filing, fields):
             continue
         after = field.model_copy(update={'value': observation['value'], 'proposed_value': observation['value'],
             'page': observation['page'], 'source_text': observation['quote'], 'status': ExtractedFieldStatus.MATCHED,
-            'status_reason': 'Selected the labelled role from the hash-bound source before matching.',
+            'status_reason': 'Value read from the corresponding Schedule A field.',
             'updated_at': field.updated_at}, deep=True)
         if observation.get('warning'):
             after.processing_warnings = list(dict.fromkeys([*field.processing_warnings, observation['warning']]))

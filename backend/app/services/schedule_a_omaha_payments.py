@@ -46,7 +46,7 @@ def _recipient_rows(page,tp,page_number):
         purpose=text(merged[3]);code=text(merged[4])
         # Printed commission/fee column geometry owns the category. Purpose
         # is descriptive, and a service administrator can have org code 5.
-        _require(bool(purpose) and bool(re.fullmatch(r'[1-9]',code)),'Missing payment purpose or organization code')
+        _require(bool(purpose) and bool(re.fullmatch(r'[0-9]',code)),'Missing payment purpose or organization code')
         amounts=[]
         for c in [1,2]:
             value=text(merged[c]);_require(not value or re.fullmatch(r'\d+(?:,\d{3})*(?:\.\d{1,2})?',value),'Competing or invalid money cells')
