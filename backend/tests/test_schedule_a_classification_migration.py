@@ -68,11 +68,11 @@ class ScheduleAClassificationMigrationTests(unittest.TestCase):
         report, filing, fields = asyncio.run(scenario())
 
         self.assertEqual(report[0]["next_contract_type"], "EXPERIENCE_RATED")
-        self.assertEqual(report[0]["derived_field_count"], 1)
+        self.assertEqual(report[0]["derived_field_count"], 0)
         self.assertEqual(filing.schedule_a_contract_type.value, "UNKNOWN")
         self.assertEqual(next(field for field in fields if field.mapped_rule_key == LINE_10A).proposed_value, "120000")
 
-    def test_apply_persists_the_decision_derived_value_and_audit(self):
+    def test_apply_persists_the_classification_without_replacing_reported_amounts(self):
         async def scenario():
             repo = MemoryRepository()
             filing = await repo.create_filing(
@@ -122,7 +122,9 @@ class ScheduleAClassificationMigrationTests(unittest.TestCase):
 
         self.assertEqual(filing.schedule_a_contract_type.value, "EXPERIENCE_RATED")
         self.assertEqual(filing.status.value, "UPLOADED")
-        self.assertEqual(next(field for field in fields if field.mapped_rule_key == LINE_10A).proposed_value, "0")
+        premium = next(field for field in fields if field.mapped_rule_key == LINE_10A)
+        self.assertEqual(premium.value, "120000")
+        self.assertEqual(premium.proposed_value, "120000")
         self.assertEqual(audit[-1].event, "SCHEDULE_A_AUTO_CLASSIFICATION_MIGRATED")
         self.assertEqual(review.schedule_a_contract_type, ScheduleAContractType.EXPERIENCE_RATED)
         self.assertEqual(review.schedule_a_contract_type_reason, filing.schedule_a_contract_type_reason)

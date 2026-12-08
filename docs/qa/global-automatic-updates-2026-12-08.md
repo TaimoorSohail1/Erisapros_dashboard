@@ -157,16 +157,44 @@ values, missing proof, another plan's evidence and compound-address receipts.
 The final focused checks passed 82 tests and 26 subtests. Before the additional
 compound-address guard, the full local backend suite passed 3,706 tests and 330 subtests,
 with three skipped and one SDK deprecation warning. The exact production-image
-build and live retest are release gates still to be recorded; these local checks
-do not claim the correction is already live.
+build passed 3,694 tests with 16 skipped. PR #206 is live. Both affected live
+examples now credit all 17 fields, show every workflow step complete and require
+no further update. A legacy activity detail retains its earlier label, but it no
+longer creates a review or sending gate.
+
+### Classification zeros over extracted amounts
+
+The final browser checks found a shared selection error: a rating classification
+replaced an extracted nonzero amount with a zero proposal. One example's reported
+premium already matched the current whole-dollar FT Williams amount, yet the
+machine zero generated a conflict. It was not a reviewer choice.
+
+The correction keeps the original reported amount and provenance during new
+classification, repairs recognizable legacy classification-zero proposals during
+comparison and dispatch, and uses the same rating applicability filter for the
+comparison as for the outbound XML. An inapplicable section remains excluded;
+classification and destination prerequisites are not waived. Explicit zeros,
+reviewer choices and independently calculated totals retain their own behavior.
+
+A read-only scan covered all 17,485 fields in the frozen 321 views. It found this
+stored pattern in 20 views: 19 initially unfinished views require release retests,
+and one historically completed view will remain untouched. These are affected
+proposals, not a claim that all 20 currently have false conflicts. The full local
+suite passed 3,727 tests and 330 subtests, with three skipped, one SDK warning and
+two failures in migration expectations that required the old zero replacement.
+After correcting those expectations, all 165 focused tests and three subtests
+passed. The exact merged-image Linux suite remains the release gate; this
+correction is not yet live. Coverage currently accounts for 318 of 321 views across all 50
+clients. The remaining three views and all eligible affected cases must be tested
+after release, followed by the final preservation audits and HTML/CSV report.
 
 The production release branch is `codex/automated-ftw-workflow`.
 The last verified stable backend is commit
-`8772d71b76a82b75bcc59cd9f3754450a324d568`, API task definition 260 and worker 249,
+`81ea120bf099ce7625937093073fc349909a6d74`, API task definition 261 and worker 250,
 using image digest
-`sha256:763562c1f8a6d90cc1edbfbf83c7f5ce01fe58f8213c779fee6ebe46a7e4936f`.
+`sha256:b96dd7a59373291d47f539d3e78396b6b1e6e56c5cf19a96a714d69e9b587b2f`.
 Both services were stable with one running task each, no pending tasks, health
-HTTP 200 and no new-task error logs, checked at 00:21:07 UTC on December 8.
+HTTP 200 and no new-task error logs, checked at 01:40:24 UTC on December 8.
 The optional-address release retains the earlier verified source-format behavior.
 Its live preflight retests confirm address gaps alone no longer skip usable broker
 rows. These particular retests still have independent prerequisites, so they are

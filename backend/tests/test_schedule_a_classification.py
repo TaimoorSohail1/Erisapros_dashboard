@@ -125,7 +125,9 @@ class ScheduleAClassificationTests(unittest.TestCase):
 
         self.assertEqual(classification.contract_type, ScheduleAContractType.NONEXPERIENCE_RATED)
         self.assertEqual(line_10a.proposed_value, "758,204.74")
-        self.assertEqual(incorrect_line_9_total.proposed_value, "0")
+        self.assertEqual(incorrect_line_9_total.proposed_value, "758,204.74")
+        self.assertNotIn(incorrect_line_9_total, filter_schedule_a_fields_for_contract_type(
+            [line_10a, incorrect_line_9_total], classification.contract_type))
 
     def test_not_applicable_experience_heading_does_not_override_nonexperience_record(self):
         signals = classification_signals_from_text(
@@ -163,15 +165,16 @@ class ScheduleAClassificationTests(unittest.TestCase):
 
         self.assertEqual(classification.contract_type, ScheduleAContractType.EXPERIENCE_RATED)
 
-    def test_experience_rating_automatically_sets_10a_to_zero(self):
+    def test_experience_rating_preserves_a_separately_extracted_10a_amount(self):
         line_9a = extracted_field(LINE_9A, "170074")
         line_10a = extracted_field(LINE_10A, "170074")
 
         classification = apply_schedule_a_classification([line_9a, line_10a])
 
         self.assertEqual(classification.contract_type, ScheduleAContractType.EXPERIENCE_RATED)
-        self.assertEqual(line_10a.proposed_value, "0")
-        self.assertIn("automatically derived", (line_10a.status_reason or "").lower())
+        self.assertEqual(line_10a.proposed_value, "170074")
+        self.assertNotIn(line_10a, filter_schedule_a_fields_for_contract_type(
+            [line_9a, line_10a], classification.contract_type))
 
     def test_experience_earned_total_is_calculated_from_sourced_components(self):
         line_9a1 = extracted_field(LINE_9A, "758,204.74")
@@ -194,7 +197,7 @@ class ScheduleAClassificationTests(unittest.TestCase):
         self.assertTrue(line_9a4.source_text)
         self.assertIn("automatically calculated", (line_9a4.status_reason or "").lower())
 
-    def test_uncertain_fallback_classification_derived_zero_stays_in_review(self):
+    def test_uncertain_fallback_classification_preserves_the_extracted_amount(self):
         line_9a = extracted_field(LINE_9A, "170074")
         line_10a = extracted_field(LINE_10A, "170074")
         for field in (line_9a, line_10a):
@@ -203,9 +206,8 @@ class ScheduleAClassificationTests(unittest.TestCase):
 
         apply_schedule_a_classification([line_9a, line_10a])
 
-        self.assertEqual(line_10a.proposed_value, "0")
+        self.assertEqual(line_10a.proposed_value, "170074")
         self.assertEqual(line_10a.status, ExtractedFieldStatus.LOW_CONFIDENCE)
-        self.assertIn("needs Review", line_10a.status_reason)
 
     def test_nonexperience_rating_automatically_sets_required_line_9_totals_to_zero(self):
         line_10a = extracted_field(LINE_10A, "170074")
@@ -220,7 +222,7 @@ class ScheduleAClassificationTests(unittest.TestCase):
         self.assertTrue(all(field.status == ExtractedFieldStatus.MATCHED for field in derived_fields))
 
     def test_automatic_zero_fields_remain_in_the_selected_ftw_field_set(self):
-        experience_fields = [extracted_field(LINE_9A, "170074"), extracted_field(LINE_10A, "170074")]
+        experience_fields = [extracted_field(LINE_9A, "170074"), extracted_field(LINE_10A, "")]
         experience = apply_schedule_a_classification(experience_fields)
         experience_relevant = filter_schedule_a_fields_for_contract_type(experience_fields, experience.contract_type)
 
@@ -407,17 +409,19 @@ class ScheduleAClassificationTests(unittest.TestCase):
 
         self.assertEqual(filing.schedule_a_contract_type, ScheduleAContractType.EXPERIENCE_RATED)
         self.assertTrue(filing.schedule_a_contract_type_confirmed)
-        self.assertEqual(filing.review_field_count, 2)
-        self.assertEqual(filing.found_field_count, 2)
-        self.assertEqual(filing.excluded_field_count, 0)
+        self.assertEqual(filing.review_field_count, 1)
+        self.assertEqual(filing.found_field_count, 1)
+        self.assertEqual(filing.excluded_field_count, 1)
         self.assertFalse(review.schedule_a_contract_type_mismatch)
         by_rule = {field.rule_key: field for field in review.fields}
         self.assertTrue(by_rule[LINE_9A].update_included)
-        self.assertTrue(by_rule[LINE_10A].update_included)
-        self.assertEqual(by_rule[LINE_10A].proposed_value, "0")
+        self.assertFalse(by_rule[LINE_10A].update_included)
+        self.assertEqual(by_rule[LINE_10A].decision, "NO_CHANGE")
+        self.assertEqual(by_rule[LINE_10A].validation_status, "NOT_APPLICABLE")
+        self.assertEqual(by_rule[LINE_10A].proposed_value, "200")
         stored_by_rule = {field.mapped_rule_key: field for field in stored_fields}
-        self.assertEqual(stored_by_rule[LINE_10A].proposed_value, "0")
-        self.assertTrue(
+        self.assertEqual(stored_by_rule[LINE_10A].proposed_value, "200")
+        self.assertFalse(
             any(
                 args[1] == stored_by_rule[LINE_10A].id
                 and args[2] == "0"
