@@ -221,6 +221,13 @@ async def delete_filing_from_dashboard(filing_id: str):
 
     primary_item_id = str(filing.sharefile_item_id or "")
     source_items: dict[str, str] = {}
+    if filing.import_identity_key:
+        from app.services.atomic_records import AtomicRecords
+        owner = await AtomicRecords(repo, 'filing_import_identities').get(filing.import_identity_key)
+        if owner and owner.get('filing_id') == filing.id:
+            for alias in owner.get('aliases', []):
+                if alias.get('item_id'):
+                    source_items[str(alias['item_id'])] = filing.file_name
     if primary_item_id:
         source_items[primary_item_id] = filing.file_name
     for document in filing.package_documents:
@@ -424,6 +431,8 @@ async def update_field(filing_id: str, field_id: str, payload: FieldEditRequest,
         raise HTTPException(status_code=404, detail="Filing not found")
     if filing.schedule_a_grouping_state:
         raise HTTPException(status_code=409,detail='Choose the individual Schedule A before editing its fields.')
+    if filing.import_reprocessing_job_id:
+        raise HTTPException(status_code=409,detail='This filing is being refreshed. Retry the choice after processing finishes.')
     if filing.schedule_a_parent_filing_id:
         from app.services.schedule_a_group_workflow import assert_group_current
         try:await assert_group_current(filing,repo)

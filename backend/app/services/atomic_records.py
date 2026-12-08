@@ -61,3 +61,17 @@ class AtomicRecords:
             return await self.collection.find(query).sort('created_at',1).limit(limit).to_list(limit)
         async with self.lock:
             return deepcopy(sorted([d for d in self.records.values() if _matches(d,query)],key=lambda d:d.get('created_at',''))[:limit])
+
+    async def add_to_set(self, key, field, values):
+        if self.collection is not None:
+            return await self.collection.find_one_and_update(
+                {'_id': key}, {'$addToSet': {field: {'$each': values}}}, return_document=ReturnDocument.AFTER)
+        async with self.lock:
+            doc = self.records.get(key)
+            if doc is None:
+                return None
+            target = doc.setdefault(field, [])
+            for value in values:
+                if value not in target:
+                    target.append(deepcopy(value))
+            return deepcopy(doc)

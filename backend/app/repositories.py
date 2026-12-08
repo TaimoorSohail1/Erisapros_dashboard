@@ -277,6 +277,8 @@ class Repository:
     async def bind_validation_filing(self, filing: Filing, run_id: str, lease_id: str) -> Filing | None: ...
     async def ensure_indexes(self) -> None: ...
     async def create_filing(self, filing: Filing) -> Filing: ...
+    async def create_import_filing(self, filing: Filing, filing_id: str) -> Filing: ...
+    async def create_import_job(self, job: ExtractionJob, job_id: str) -> ExtractionJob: ...
     async def create_source_group_filing(self, filing: Filing) -> Filing: ...
     async def list_filings(self) -> list[Filing]: ...
     async def list_filing_package_summaries(self) -> list[Filing]: ...
@@ -300,6 +302,8 @@ class Repository:
     async def release_ftw_plan_lease(self, plan_key: str, lease_id: str) -> None: ...
     async def add_fields(self, fields: list[ExtractedField]) -> list[ExtractedField]: ...
     async def replace_fields(self, filing_id: str, fields: list[ExtractedField]) -> list[ExtractedField]: ...
+    async def replace_import_fields(self, filing_id: str, fields: list[ExtractedField], previous: list[ExtractedField]) -> list[ExtractedField]: ...
+    async def clear_import_processing(self, filing_id: str, token: str) -> None: ...
     async def list_fields(self, filing_id: str) -> list[ExtractedField]: ...
     async def update_field(
         self,
@@ -435,6 +439,9 @@ class MongoRepository(Repository):
     async def ensure_indexes(self) -> None:
         await self.db.field_decision_jobs.create_index([('state',1),('created_at',1)],name='field_decision_queue_idx')
         await self.db.field_decision_jobs.create_index([('filing_id',1),('state',1)],name='field_decision_filing_idx')
+        await self.db.filing_import_outbox.create_index([('state', 1), ('created_at', 1)], name='content_import_dispatch_idx')
+        await self.db.filing_import_identities.create_index([('filing_id', 1)], name='content_import_owner_filing_idx')
+        await self.db.filing_import_snapshots.create_index([('filing_id', 1), ('created_at', 1)], name='content_import_history_idx')
         await self.db.automation_validation_runs.create_index("run_id", unique=True, name="validation_run_unique")
         await self.db.automation_validation_runs.create_index("filing_ids", name="validation_run_filings")
         await self.db.automation_validation_runs.create_index(
@@ -595,6 +602,29 @@ class MongoRepository(Repository):
         except DuplicateKeyError as exc:
             raise ValueError('Source group identity is already used by a different filing.') from exc
         return from_mongo(stored,Filing)
+
+    async def create_import_filing(self, filing: Filing, filing_id: str) -> Filing:
+        document = to_mongo(filing)
+        document.update(dashboard_identity_values(document))
+        document['_id'] = ObjectId(filing_id)
+        try:
+            stored = await self.db.filings.find_one_and_update(
+                {'_id': ObjectId(filing_id), 'import_identity_key': filing.import_identity_key},
+                {'$setOnInsert': document}, upsert=True, return_document=ReturnDocument.AFTER)
+        except DuplicateKeyError as exc:
+            raise ValueError('Import identity belongs to another filing.') from exc
+        return from_mongo(stored, Filing)
+
+    async def create_import_job(self, job: ExtractionJob, job_id: str) -> ExtractionJob:
+        document = to_mongo(job)
+        document['_id'] = ObjectId(job_id)
+        try:
+            stored = await self.db.extraction_jobs.find_one_and_update(
+                {'_id': ObjectId(job_id), 'filing_id': job.filing_id},
+                {'$setOnInsert': document}, upsert=True, return_document=ReturnDocument.AFTER)
+        except DuplicateKeyError as exc:
+            raise ValueError('Import job belongs to another filing.') from exc
+        return from_mongo(stored, ExtractionJob)
 
     async def list_field_rule_versions(self, key: str | None = None) -> list[FieldRule]:
         query = {"key": key} if key else {}
@@ -980,6 +1010,40 @@ class MongoRepository(Repository):
     async def replace_fields(self, filing_id: str, fields: list[ExtractedField]) -> list[ExtractedField]:
         await self.db.extracted_fields.delete_many({"filing_id": filing_id})
         return await self.add_fields(fields)
+
+    async def replace_import_fields(self, filing_id, fields, previous):
+        old = {f.id: f for f in previous}
+        for field in fields:
+            field.id = field.id or str(ObjectId())
+            document = to_mongo(field)
+            document['_id'] = ObjectId(field.id)
+            if field.id in old:
+                before = old[field.id]
+                revision = {'$or': [{'decision_revision': before.decision_revision}]}
+                if before.decision_revision == 0:
+                    revision['$or'].append({'decision_revision': {'$exists': False}})
+                query = {'_id': ObjectId(field.id), 'filing_id': filing_id,
+                         'updated_at': {'$in': [before.updated_at, before.model_dump(mode='json')['updated_at']]}, **revision}
+                result = await self.db.extracted_fields.replace_one(query, document)
+                if result.matched_count != 1:
+                    raise ValueError('A reviewer choice changed while extraction was finishing; refresh before retrying.')
+            else:
+                await self.db.extracted_fields.insert_one(document)
+        retained = {f.id for f in fields}
+        for field_id, before in old.items():
+            if field_id in retained:
+                continue
+            query = {'_id': ObjectId(field_id), 'filing_id': filing_id,
+                     'updated_at': {'$in': [before.updated_at, before.model_dump(mode='json')['updated_at']]},
+                     'pending_decision_id': None}
+            result = await self.db.extracted_fields.delete_one(query)
+            if result.deleted_count != 1:
+                raise ValueError('A reviewer choice changed while extraction was finishing; refresh before retrying.')
+        return fields
+
+    async def clear_import_processing(self, filing_id, token):
+        await self.db.filings.update_one({'_id': ObjectId(filing_id), 'import_reprocessing_job_id': token},
+                                        {'$set': {'import_reprocessing_job_id': None}})
 
     async def list_fields(self, filing_id: str) -> list[ExtractedField]:
         docs = await self.db.extracted_fields.find({"filing_id": filing_id}).sort("mapped_label", 1).to_list(500)
@@ -2042,6 +2106,18 @@ class MemoryRepository(Repository):
         self.filings[filing.id] = filing
         return filing
 
+    async def create_import_filing(self, filing: Filing, filing_id: str) -> Filing:
+        stored = self.filings.setdefault(filing_id, filing.model_copy(update={'id': filing_id}, deep=True))
+        if stored.import_identity_key != filing.import_identity_key:
+            raise ValueError('Import identity belongs to another filing.')
+        return stored.model_copy(deep=True)
+
+    async def create_import_job(self, job: ExtractionJob, job_id: str) -> ExtractionJob:
+        stored = self.jobs.setdefault(job_id, job.model_copy(update={'id': job_id}, deep=True))
+        if stored.filing_id != job.filing_id:
+            raise ValueError('Import job belongs to another filing.')
+        return stored.model_copy(deep=True)
+
     async def create_source_group_filing(self, filing: Filing) -> Filing:
         from app.services.schedule_a_group_workflow import group_filing_id
         child_id=group_filing_id(filing)
@@ -2209,6 +2285,22 @@ class MemoryRepository(Repository):
     async def replace_fields(self, filing_id: str, fields: list[ExtractedField]) -> list[ExtractedField]:
         self.fields = {key: field for key, field in self.fields.items() if field.filing_id != filing_id}
         return await self.add_fields(fields)
+
+    async def replace_import_fields(self, filing_id, fields, previous):
+        for before in previous:
+            current = self.fields.get(before.id)
+            if not current or current.updated_at != before.updated_at or current.decision_revision != before.decision_revision:
+                raise ValueError('A reviewer choice changed while extraction was finishing; refresh before retrying.')
+        self.fields = {key: field for key, field in self.fields.items() if field.filing_id != filing_id}
+        for field in fields:
+            field.id = field.id or str(uuid4())
+            self.fields[field.id] = field.model_copy(deep=True)
+        return fields
+
+    async def clear_import_processing(self, filing_id, token):
+        filing = self.filings.get(filing_id)
+        if filing and filing.import_reprocessing_job_id == token:
+            filing.import_reprocessing_job_id = None
 
     async def list_fields(self, filing_id: str) -> list[ExtractedField]:
         return [field for field in self.fields.values() if field.filing_id == filing_id]

@@ -685,6 +685,8 @@ class ScheduleASourceGroupSummary(BaseModel):
 
 
 class Filing(BaseModel):
+    import_identity_key: str | None = None
+    import_reprocessing_job_id: str | None = None
     # Server-derived original-source binding; never an empty-roster replacement.
     schedule_a_zero_payment_source: dict | None = None
     schedule_a_parent_filing_id: str | None = None

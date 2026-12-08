@@ -2225,6 +2225,8 @@ class FTWilliamsReviewService:
             field.updated_at = saved.updated_at
 
     async def send_approved_update(self, filing_id: str, payload: FTWilliamsSendUpdateRequest) -> FTWilliamsReview | None:
+        from app.services.import_outbox import assert_import_not_refreshing
+        await assert_import_not_refreshing(get_repository(), filing_id)
         from app.services.field_decisions import FieldDecisionService
         if await FieldDecisionService(get_repository()).pending(filing_id):
             raise ValueError('A field choice is still being verified. Wait before sending.')
@@ -3464,6 +3466,8 @@ class FTWilliamsReviewService:
         Accept the legacy refresh flag for caller compatibility.
         """
         if send_to_ftw:
+            from app.services.import_outbox import assert_import_not_refreshing
+            await assert_import_not_refreshing(get_repository(), filing_id)
             from app.services.field_decisions import FieldDecisionService
             if await FieldDecisionService(get_repository()).pending(filing_id):
                 raise ValueError('A field choice is still being verified. Wait before sending.')
@@ -4221,6 +4225,8 @@ class FTWilliamsReviewService:
         await configure_qa_write_guard(review,self.ftwilliams)
         responses = []
         async def dispatch(operation: str, xml: str):
+            from app.services.import_outbox import assert_import_not_refreshing
+            await assert_import_not_refreshing(get_repository(), review.filing_id)
             from app.services.field_decisions import FieldDecisionService
             if await FieldDecisionService(get_repository()).pending(review.filing_id):
                 raise ValueError('A field choice is still being verified. Wait before sending.')

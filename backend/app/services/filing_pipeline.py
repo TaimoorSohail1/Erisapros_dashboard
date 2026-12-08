@@ -29,6 +29,63 @@ async def process_extraction_job(filing_id: str, job_id: str, file_bytes: bytes,
 
 async def process_package_extraction_job(filing_id: str, job_id: str, documents: list[dict]) -> None:
     repo = get_repository()
+    filing = await repo.get_filing(filing_id)
+    if filing and isinstance(filing.import_identity_key, str) and filing.import_identity_key:
+        from app.services.import_outbox import run_owned_extraction
+        async def execute_owned():
+            from app.services.atomic_records import AtomicRecords
+            from app.services.field_decisions import FieldDecisionService
+            from uuid import uuid4
+            token = job_id + ':' + uuid4().hex
+            latest = await repo.get_filing(filing_id)
+            if not latest or latest.status in {FilingStatus.DELETED, FilingStatus.SUPERSEDED}:
+                return False
+            jobs = await repo.list_extraction_jobs(filing_id)
+            if any(j.id == job_id and j.status == ExtractionJobStatus.COMPLETED for j in jobs):
+                stale_token = latest.import_reprocessing_job_id
+                if stale_token and stale_token.startswith(job_id + ':'):
+                    await repo.clear_import_processing(filing_id, stale_token)
+                return True
+            try:
+                await repo.update_filing(filing_id, {'import_reprocessing_job_id': token})
+                if await FieldDecisionService(repo).pending(filing_id):
+                    return False
+                current = await repo.get_filing(filing_id)
+                if current.automation_lease_expires_at and current.automation_lease_expires_at > datetime.utcnow():
+                    return False
+                review = await repo.get_ftwilliams_review(filing_id)
+                if review and review.status == 'UPDATE_UNKNOWN':
+                    return False
+                run = await AtomicRecords(repo, 'filing_import_outbox').get(job_id)
+                snapshot_key = run.get('snapshot_key', job_id) if run else job_id
+                await AtomicRecords(repo, 'filing_import_snapshots').insert(snapshot_key, {
+                    'created_at': datetime.utcnow(), 'filing_id': filing_id,
+                    'filing': latest.model_dump(mode='json'),
+                    'fields': [f.model_dump(mode='json') for f in await repo.list_fields(filing_id)],
+                    'review': review.model_dump(mode='json') if review else None,
+                })
+                if run and run.get('source_update'):
+                    await repo.update_filing(filing_id, run['source_update'])
+                    owners = AtomicRecords(repo, 'filing_import_identities')
+                    owner = await owners.get(run['identity_key'])
+                    if owner and owner['filing_id'] == filing_id and owner.get('context_hash') != run['context_hash']:
+                        await owners.update(run['identity_key'], {
+                            'context_hash': run['context_hash'], 'context_revision': owner.get('context_revision', 0) + 1,
+                        }, {'filing_id': filing_id, 'context_hash': owner.get('context_hash')})
+                from app.services.import_outbox import active_import_processing
+                context = active_import_processing.set((filing_id, token))
+                try:
+                    await _process_package_extraction_job(filing_id, job_id, documents)
+                finally:
+                    active_import_processing.reset(context)
+            finally:
+                await repo.clear_import_processing(filing_id, token)
+        return await run_owned_extraction(repo, filing_id, execute_owned)
+    return await _process_package_extraction_job(filing_id, job_id, documents)
+
+
+async def _process_package_extraction_job(filing_id: str, job_id: str, documents: list[dict]) -> None:
+    repo = get_repository()
     rule_snapshot = await FieldRuleService(repo).published_snapshot()
     jobs = await repo.list_extraction_jobs(filing_id)
     job = next((item for item in jobs if item.id == job_id), None)
@@ -39,7 +96,9 @@ async def process_package_extraction_job(filing_id: str, job_id: str, documents:
     for attempt in range(1, max_attempts + 1):
         try:
             checkpoints, recorder = await job_checkpoint_journal(repo, filing_id, job_id, rule_snapshot.version)
-            if (job and job.attempts and job.status in {ExtractionJobStatus.EXTRACTING, ExtractionJobStatus.SENT_TO_GROUNDX}
+            interrupted = job and job.status == ExtractionJobStatus.FAILED and any(
+                word in str(job.last_error or '').casefold() for word in ('uncertain', 'interrupted', 'checkpoint'))
+            if (job and job.attempts and (job.status in {ExtractionJobStatus.EXTRACTING, ExtractionJobStatus.SENT_TO_GROUNDX} or interrupted)
                     and not checkpoints):
                 raise GroundXSubmissionUncertain('This interrupted extraction predates provider checkpoints. Verify its existing provider process before retrying; no upload was repeated.')
             await repo.update_extraction_job(
@@ -84,7 +143,7 @@ async def process_package_extraction_job(filing_id: str, job_id: str, documents:
                     expected_sha = document.get('source_sha256')
                     if expected_sha and hashlib.sha256(file_bytes).hexdigest() != expected_sha:
                         raise ValueError('Stored source differs from the queued document hash; extraction was withheld.')
-                document_type = document.get("document_type") or classify_document(file_name)
+                document_type = DocumentType(document.get("document_type") or classify_document(file_name))
                 form_type = form_type_for_document(document_type)
                 extraction = await extractor.extract_document(file_bytes, file_name, document_type)
                 providers.append(f"{document_label(document_type)}: {extraction.provider}")
@@ -149,6 +208,10 @@ async def process_package_extraction_job(filing_id: str, job_id: str, documents:
             )
             mapped_fields = apply_schedule_a_sanity_checks(mapped_fields)
             schedule_a_classification_signals = sorted(set(schedule_a_classification_signals))
+            filing = await repo.get_filing(filing_id)
+            if filing and filing.import_identity_key:
+                from app.services.content_imports import preserve_import_fields
+                fields = await preserve_import_fields(repo, filing_id, mapped_fields)
             contract_classification = apply_schedule_a_classification(
                 mapped_fields,
                 schedule_a_classification_signals,
@@ -160,7 +223,8 @@ async def process_package_extraction_job(filing_id: str, job_id: str, documents:
             )
             proposed_xml, preview_validation_issues = build_safe_proposed_ftw_xml(relevant_fields)
             summary = summarize_mapped_fields(relevant_fields)
-            fields: list[ExtractedField] = await repo.replace_fields(filing_id, mapped_fields)
+            if not (filing and filing.import_identity_key):
+                fields = await repo.replace_fields(filing_id, mapped_fields)
 
             automation_values = automation_reset_values(
                 get_settings(),

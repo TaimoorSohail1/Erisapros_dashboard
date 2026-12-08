@@ -66,6 +66,8 @@ class Settings(BaseSettings):
     sharefile_discover_shared_folders: bool = False
     sharefile_shared_root_folder_id: str | None = None
     sharefile_poll_enabled: bool = True
+    # Enable after existing content identities have been reconciled/backfilled.
+    sharefile_content_dedup_enabled: bool = False
     sharefile_poll_interval_seconds: int = 1800
     sharefile_webhook_auto_register_enabled: bool = False
     sharefile_webhook_discovery_interval_seconds: int = 3600

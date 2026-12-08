@@ -47,3 +47,40 @@ matching uses source IDs/path package keys rather than atomic content ownership.
 Keep Current calls a fresh vendor comparison and both decision paths await
 automation before replying. Address punctuation normalization already exists;
 the reported example additionally differs in ZIP digits (1094 versus 10940).
+
+## Implementation evidence (local; release not yet verified)
+
+- Question 11 policy and durable decision commands are implemented in commits
+  cbce1ec and 734628c. Source Yes is retained; outgoing No is FTW indicator 2.
+- Import integration tests now exercise actual ShareFile scans with different
+  source IDs, concurrent scans, interrupted creation, deletion/reimport,
+  worksheet changes, explicit rescans and failed-job checkpoint retention.
+  The same tests run against MemoryRepository and an isolated localhost MongoDB.
+- Identical content owns stable filing/job IDs; a durable outbox survives HTTP
+  or worker interruption. A filing-wide extraction lease prevents overlapping
+  provider submissions. Rescans retain field IDs and applicable reviewer choices.
+  Prior receipt/field/review snapshots are retained before extraction resets the
+  current verification state; an old receipt does not verify a new comparison.
+- Address tests follow worksheet parsing through real review and outgoing XML.
+  Equivalent formatting produces no address write; different ZIPs/units remain
+  conflicts. Numeric token boundaries are retained so 12 3 is not house 123.
+- Read-only source verification on 2026-12-08 confirmed that Orange Bank's
+  original DOCX itself says `212 DOLSON AVENUE MIDDLETOWN NY 1094` (SHA-256
+  `20bcb7cbd6a1b2597359df1a36b71d5d8ffd1a23fec7c82c550971c22f1695db`).
+  The extractor reproduced it faithfully. Do not invent the missing zero or
+  suppress its real disagreement with FTW ZIP 10940.
+
+Still required before completion: full regressions and independent boundary
+review; existing duplicate dry run/consolidation and identity backfill; browser
+QA/timings; PR merge/release and actual live cohort validation/report. Content
+deduplication remains disabled until the backfill and release sequence is ready.
+
+Rollback must disable new async acceptance/intake, drain accepted decision and
+import outboxes using the compatible worker, then restore the previous images.
+Never delete accepted commands or restore an entire old database over decisions.
+
+Validation on 2026-12-08: full backend run reported 3,815 passing tests, three
+skips and 330 passing subtests; its one failure was an outdated index fixture
+that omitted the new collections. After updating that fixture, all 13 repository
+resilience tests passed. The frontend production build and `test:review-ui`
+contracts passed. These checks do not substitute for browser/live validation.
