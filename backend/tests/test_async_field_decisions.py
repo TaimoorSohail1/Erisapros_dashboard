@@ -15,6 +15,49 @@ class AsyncDecisionTests(unittest.IsolatedAsyncioTestCase):
     def request(self):
         return SimpleNamespace(headers={'prefer':'respond-async'},state=SimpleNamespace(user={'sub':'test-reviewer'}))
 
+    async def test_legacy_choice_cannot_restore_a_deleted_or_superseded_filing(self):
+        from fastapi import HTTPException
+        from app.models import FilingStatus
+        from app.services.field_decisions import FieldDecisionService
+        field = self.fields['form_5500_part_ii_14_active_participants_at_end']
+        for status in [FilingStatus.DELETED, FilingStatus.SUPERSEDED]:
+            with self.subTest(status=status):
+                await self.repo.update_filing(self.filing.id, {'status': status})
+                before = (await FieldDecisionService(self.repo).field(self.filing.id, field.id)).model_dump(mode='json')
+                with self.assertRaises(HTTPException):
+                    await update_field(self.filing.id, field.id, FieldEditRequest(proposed_value='105'))
+                self.assertEqual((await self.repo.get_filing(self.filing.id)).status, status)
+                self.assertEqual((await FieldDecisionService(self.repo).field(self.filing.id, field.id)).model_dump(mode='json'), before)
+
+    async def test_deletion_during_fresh_verification_stops_the_choice_without_restoring_the_filing(self):
+        from app.api.filings import delete_filing_from_dashboard
+        from app.models import FilingStatus
+        from app.services.field_decisions import FieldDecisionService
+        await self.service.prepare_review(self.filing.id, send_queries=True)
+        field = self.fields['form_5500_part_ii_14_active_participants_at_end']
+        before = (await FieldDecisionService(self.repo).field(self.filing.id, field.id)).proposed_value
+        ack = await self.submit(field, FieldEditRequest(proposed_value='100', decision='KEEP_CURRENT',
+            request_id='delete-during-verification', expected_revision=0))
+        original = self.vendor.run_query
+        entered, finish = asyncio.Event(), asyncio.Event()
+        async def delayed(payload):
+            entered.set()
+            await finish.wait()
+            return await original(payload)
+        self.vendor.run_query = delayed
+        worker = FieldDecisionService(self.repo)
+        processing = asyncio.create_task(worker.process_once())
+        await asyncio.wait_for(entered.wait(), 2)
+        try:
+            await delete_filing_from_dashboard(self.filing.id)
+        finally:
+            finish.set()
+        await processing
+        self.assertEqual((await self.repo.get_filing(self.filing.id)).status, FilingStatus.DELETED)
+        self.assertEqual((await worker.status(self.filing.id, ack['operation_id']))['state'], 'FAILED')
+        self.assertEqual((await worker.field(self.filing.id, field.id)).proposed_value, before)
+        self.assertEqual(self.vendor.sent, [])
+
     async def test_paused_async_admission_never_falls_back_to_synchronous_vendor_work(self):
         from fastapi import HTTPException
         from app.config import get_settings
