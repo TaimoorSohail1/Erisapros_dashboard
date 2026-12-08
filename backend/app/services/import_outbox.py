@@ -22,6 +22,9 @@ async def assert_import_not_refreshing(repo, filing_id):
     token = filing.import_reprocessing_job_id if filing else None
     if token and active_import_processing.get() != (filing_id, token):
         raise ValueError('This filing is being refreshed. Wait until processing finishes before sending.')
+    if filing and filing.schedule_a_parent_filing_id:
+        from app.services.schedule_a_group_workflow import assert_group_current
+        await assert_group_current(filing, repo)
 
 
 async def run_owned_extraction(repo, job_id, execute):

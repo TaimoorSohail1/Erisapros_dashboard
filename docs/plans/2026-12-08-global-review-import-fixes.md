@@ -127,3 +127,18 @@ different vendor destinations and requires reconciliation. Twenty source hashes
 still require verification; 27 roots have no Schedule A source. These are global
 inventory counts, not a claim of first-50-client completion. No consolidation or
 production changes have been performed by this preparation.
+
+Final local regression on 2a86c52: 3,840 backend tests passed, three skipped and
+330 subtests passed. The frontend build and all review-UI/transport contracts
+passed. A subsequent reviewer-mutation check reproduced missing source-refresh
+guards on broker, policy-type, plan-year and destination edits. Those paths now
+wait for the same source refresh as ordinary fields; 56 focused tests passed,
+including root and child-view guards, with five additional passing subtests.
+
+All 20 previously unverified stored/original source objects now have read-only
+SHA-256 proofs; converted original bytes were checked against their retained
+ShareFile MD5 signature. The resulting tree-aware preflight covers 303 roots and
+28 source views in 201 identity groups. It can consolidate 101 redundant roots
+and six redundant views while retaining receipt-bearing canonical trees. One
+different-destination group remains unresolved; 27 roots have no Schedule A.
+These counts remain preparation evidence, not applied migration or live QA.

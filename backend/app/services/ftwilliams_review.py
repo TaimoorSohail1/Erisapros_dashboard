@@ -990,6 +990,8 @@ class FTWilliamsReviewService:
 
     async def apply_manual_plan_match(self, filing_id: str, payload: FTWilliamsManualMatchRequest) -> FTWilliamsReview:
         repo = get_repository()
+        from app.services.import_outbox import assert_import_not_refreshing
+        await assert_import_not_refreshing(repo, filing_id)
         filing = await repo.get_filing(filing_id)
         if not filing:
             raise ValueError("Filing not found")
@@ -1054,6 +1056,8 @@ class FTWilliamsReviewService:
         resolution: FTWilliamsPlanYearResolution | str,
     ) -> FTWilliamsReview:
         repo = get_repository()
+        from app.services.import_outbox import assert_import_not_refreshing
+        await assert_import_not_refreshing(repo, filing_id)
         filing = await repo.get_filing(filing_id)
         if not filing:
             raise ValueError("Filing not found")
@@ -1156,6 +1160,8 @@ class FTWilliamsReviewService:
 
     async def select_schedule_a_match(self, filing_id: str, payload: FTWilliamsScheduleAMatchRequest) -> FTWilliamsReview:
         repo = get_repository()
+        from app.services.import_outbox import assert_import_not_refreshing
+        await assert_import_not_refreshing(repo, filing_id)
         published_rules = await FieldRuleService(repo).published_rules()
         filing = await repo.get_filing(filing_id)
         if not filing:
@@ -1461,6 +1467,8 @@ class FTWilliamsReviewService:
         payload: FTWilliamsBrokerMatchesRequest,
     ) -> FTWilliamsReview:
         repo = get_repository()
+        from app.services.import_outbox import assert_import_not_refreshing
+        await assert_import_not_refreshing(repo, filing_id)
         filing = await repo.get_filing(filing_id)
         if not filing:
             raise ValueError("Filing not found")
@@ -1533,6 +1541,8 @@ class FTWilliamsReviewService:
     ) -> FTWilliamsReview:
         """Replace reviewer-visible broker rows after validating the exact FTW payload."""
         repo = get_repository()
+        from app.services.import_outbox import assert_import_not_refreshing
+        await assert_import_not_refreshing(repo, filing_id)
         filing = await repo.get_filing(filing_id)
         if not filing:
             raise ValueError("Filing not found")
@@ -2024,6 +2034,8 @@ class FTWilliamsReviewService:
         payload: FTWilliamsScheduleAContractTypeRequest,
     ) -> FTWilliamsReview:
         repo = get_repository()
+        from app.services.import_outbox import assert_import_not_refreshing
+        await assert_import_not_refreshing(repo, filing_id)
         published_rules = await FieldRuleService(repo).published_rules()
         filing = await repo.get_filing(filing_id)
         if not filing:
