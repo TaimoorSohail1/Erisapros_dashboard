@@ -179,10 +179,12 @@ reviewer choices and independently calculated totals retain their own behavior.
 A read-only scan covered all 17,485 fields in the frozen 321 views. It found this
 stored pattern in 20 views: 19 initially unfinished views require release retests,
 and one historically completed view will remain untouched. These are affected
-proposals, not a claim that all 20 currently have false conflicts. Focused checks
-passed 157 tests and three subtests before six additional provenance/ownership
-checks were added. The complete backend suite is running; this correction is not
-yet live. Live coverage currently accounts for 318 of 321 views across all 50
+proposals, not a claim that all 20 currently have false conflicts. The full local
+suite passed 3,727 tests and 330 subtests, with three skipped, one SDK warning and
+two failures in migration expectations that required the old zero replacement.
+After correcting those expectations, all 165 focused tests and three subtests
+passed. The exact merged-image Linux suite remains the release gate; this
+correction is not yet live. Coverage currently accounts for 318 of 321 views across all 50
 clients. The remaining three views and all eligible affected cases must be tested
 after release, followed by the final preservation audits and HTML/CSV report.
 
