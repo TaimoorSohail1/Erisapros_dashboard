@@ -61,6 +61,11 @@ assert.equal(calls[0].params.get("page_size"), "25");
 assert.equal(document.querySelectorAll(".dashboard-company-row").length, 25);
 assert.equal(companyCalls.length, 0, "Collapsed company summaries must not fetch filing rows");
 assert.match(document.body.textContent, /60 companies · 120 filings/);
+assert.deepEqual([...document.querySelectorAll('.dashboard-kpi small')].map((el) => el.textContent),
+  ['FT Williams Failed', 'Needs Review', 'Ready to Send', 'Total Filings'],
+  'The actual rendered overview must put failures and reviews first, totals last.');
+assert.deepEqual([...document.querySelectorAll('.dashboard-kpi strong')].map((el) => el.textContent),
+  ['0', '60', '0', '120'], 'Reordering must retain the correct source for each count.');
 
 await act(async () => { document.querySelector(".dashboard-company-toggle").click(); });
 assert.equal(companyCalls.length, 1);
