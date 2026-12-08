@@ -20,6 +20,33 @@ class ContentOwnershipTests(unittest.IsolatedAsyncioTestCase):
         settings = sharefile.get_settings().model_copy(update={'sharefile_content_dedup_enabled': True})
         return patch('app.services.sharefile.get_settings', return_value=settings)
 
+    async def test_intake_pause_retains_new_upload_until_atomic_ownership_is_ready(self):
+        import app.services.sharefile as sharefile
+        service = ShareFileService()
+        await self._baseline(service)
+        self.tree['f_sa'].append(fixture._file('original', 'Original Schedule A.pdf'))
+        self.payloads['original'] = b'%PDF-1.4 same carrier'
+        paused = sharefile.get_settings().model_copy(update={
+            'sharefile_content_dedup_enabled': True, 'sharefile_intake_paused': True})
+        with patch('app.services.sharefile.get_settings', return_value=paused):
+            result = await service.sync_changes(BackgroundTasks(), process_new_files=True)
+        self.assertEqual(result['failed'], 0, result)
+        self.assertEqual(await self.repo.list_filings(), [])
+        self.assertEqual((await self.repo.get_sharefile_file('original'))['status'], 'NEW')
+        with self.enable_ownership():
+            result = await service.sync_changes(BackgroundTasks(), process_new_files=True)
+        self.assertEqual(result['failed'], 0, result)
+        self.assertEqual(len(await self.repo.list_filings()), 1)
+
+        # Maintenance gates new admission, never an already accepted outbox.
+        from app.services.import_outbox import process_content_import_once
+        async def complete(filing_id, job_id, documents):
+            await self.repo.update_extraction_job(job_id, {'status': ExtractionJobStatus.COMPLETED})
+        with patch('app.services.sharefile.get_settings', return_value=paused), \
+             patch('app.services.filing_pipeline.get_repository', return_value=self.repo), \
+             patch('app.services.filing_pipeline._process_package_extraction_job', side_effect=complete):
+            self.assertTrue(await process_content_import_once(self.repo))
+
     async def test_same_bytes_under_different_source_ids_create_one_filing_and_job(self):
         service = ShareFileService()
         await self._baseline(service)

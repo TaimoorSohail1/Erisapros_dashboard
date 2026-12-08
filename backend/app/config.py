@@ -66,6 +66,8 @@ class Settings(BaseSettings):
     sharefile_discover_shared_folders: bool = False
     sharefile_shared_root_folder_id: str | None = None
     sharefile_poll_enabled: bool = True
+    # Maintenance pauses admission only; accepted extraction/decision jobs drain.
+    sharefile_intake_paused: bool = False
     # Enable after existing content identities have been reconciled/backfilled.
     sharefile_content_dedup_enabled: bool = False
     sharefile_poll_interval_seconds: int = 1800

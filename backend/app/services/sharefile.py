@@ -1251,6 +1251,13 @@ class ShareFileService:
         source: str,
         prefer_changed: bool = True,
     ) -> tuple[list[dict], list[dict], list[dict]]:
+        if get_settings().sharefile_intake_paused:
+            # Discovery already retained NEW/UPDATED index state. Do not mark
+            # these sources unchanged or consume them: resuming intake must
+            # admit each through the same atomic content owner.
+            return [], [{'package_key': key, 'reason': 'INTAKE_PAUSED',
+                'message': 'Import is waiting for maintenance to finish.'}
+                for key, files in packages.items() if files], []
         repo = get_repository()
         synced: list[dict] = []
         skipped: list[dict] = []

@@ -159,3 +159,12 @@ capture has 49 surviving original clients (Woodland intentionally deleted),
 302 visible roots and 28 source views before consolidation. A separate read-only
 preservation baseline retained 17,938 fields, 31 reviewer choices and 162 receipt
 contexts. These baselines do not authorize replaying any verified vendor update.
+
+The full local suite on d8940bf passed 3,852 tests, three skips and 330 subtests.
+Rollout now also uses an admission-only ShareFile maintenance pause. Both new
+services first become stable with intake paused and content ownership disabled;
+accepted work drains. Only then is the freshly revalidated ownership backfill
+applied. Finally both services resume intake with content ownership enabled.
+This prevents uploads during consolidation from bypassing the new ownership
+registry. Native Memory/Mongo tests prove NEW sources remain discoverable and
+are admitted after resume, while already accepted outbox work continues.
