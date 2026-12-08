@@ -3,7 +3,7 @@ import xml.etree.ElementTree as ET
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from app.models import DocumentType, ExtractedField, ExtractedFieldStatus, FormType, ScheduleABrokerRow, ScheduleABrokerMatch, FTWilliamsReview, FTWilliamsBrokerMatchesRequest
+from app.models import Filing, DocumentType, ExtractedField, ExtractedFieldStatus, FormType, ScheduleABrokerRow, ScheduleABrokerMatch, FTWilliamsReview, FTWilliamsBrokerMatchesRequest
 from app.services.ftwilliams_review import FTWilliamsReviewService
 from app.services.ftwilliams_contract import normalize_ftw_update_value, FTWPayloadValidationError
 from app.services.schedule_a_broker_matching import match_schedule_a_brokers
@@ -236,7 +236,7 @@ Total Payments Made to Carrier: $39,000.12
 
 class BrokerDecisionPersistenceTests(unittest.IsolatedAsyncioTestCase):
     async def test_invalid_broker_indexes_are_rejected_before_persisting(self):
-        filing = SimpleNamespace(schedule_a_broker_rows=[ScheduleABrokerRow(name="Source broker")])
+        filing = Filing(id='qa',file_name='source.pdf',content_type='application/pdf',file_size=1,s3_key='source',schedule_a_broker_rows=[ScheduleABrokerRow(name="Source broker")])
         review = FTWilliamsReview(filing_id="qa", ftw_seq_no="1", schedule_a_records=[
             {"ftw_seq_no": "1", "query_subparts": {"Broker": [{"NameXX": "Current broker"}]}}])
         repo = SimpleNamespace(get_filing=AsyncMock(return_value=filing),
