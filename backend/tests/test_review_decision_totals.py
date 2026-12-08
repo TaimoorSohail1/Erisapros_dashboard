@@ -3,11 +3,11 @@ from app.models import ExtractedField, ExtractedFieldStatus, FormType, DocumentT
 from app.services.ftwilliams_review import FTWilliamsReviewService
 
 
-def test_printed_long_naic_counts_as_one_decision_and_never_becomes_an_update():
+def test_real_six_digit_naic_counts_as_one_prerequisite_and_never_becomes_an_update():
     field = ExtractedField(filing_id="child", source_field_name="1c. NAIC Code",
         normalized_field_name="naic", mapped_rule_key="schedule_a_part_i_1c_naic_code",
         form_type=FormType.SCHEDULE_A, source_document_type=DocumentType.SCHEDULE_A,
-        value="000-69019", proposed_value="", page=1, source_text="NAIC Code 000-69019",
+        value="541612", proposed_value="", page=1, source_text="NAIC Code 541612",
         status=ExtractedFieldStatus.LOW_CONFIDENCE,
         status_reason="Extraction requires review; automatic proposal withheld. Printed NAIC is longer than five digits.")
     service = FTWilliamsReviewService()
@@ -18,5 +18,5 @@ def test_printed_long_naic_counts_as_one_decision_and_never_becomes_an_update():
     assert totals["decision_required_count"] == 0
     assert totals["blocked_field_count"] == 1
     assert totals["will_update_count"] == 0
-    assert field.value == "000-69019"
+    assert field.value == "541612"
     assert comparisons[0].blocking_category == 'TECHNICAL'

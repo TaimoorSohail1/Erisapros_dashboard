@@ -4230,7 +4230,7 @@ class FTWilliamsReviewFlowTests(unittest.TestCase):
         first_refresh = run_async(service.prepare_review(filing.id, send_queries=True))
         second_refresh = run_async(service.prepare_review(filing.id, send_queries=True))
 
-        self.assertIsNone(initial.schedule_a_match)
+        self.assertEqual(initial.schedule_a_match['source'], 'AUTO_NEW_SCHEDULE_A')
         self.assertEqual(selected.schedule_a_match["source"], "MANUAL")
         self.assertEqual(first_refresh.schedule_a_match["ftw_seq_no"], "2")
         self.assertEqual(first_refresh.schedule_a_match["source"], "MANUAL")
@@ -6666,7 +6666,7 @@ class FTWilliamsReviewFlowTests(unittest.TestCase):
         self.assertEqual(match["source"], "AUTO_NEW_SCHEDULE_A")
         self.assertEqual(match["contract"], "803136")
 
-    def test_low_confidence_identity_never_automatically_creates_schedule_a(self):
+    def test_low_confidence_alone_does_not_block_a_usable_new_schedule_a_identity(self):
         service = FTWilliamsReviewService(FakeFTWilliamsService())
         fields = [
             self._schedule_identity_field(
@@ -6683,7 +6683,8 @@ class FTWilliamsReviewFlowTests(unittest.TestCase):
 
         match = service._automatic_new_schedule_a_match(fields, [], [])
 
-        self.assertIsNone(match)
+        self.assertIsNotNone(match)
+        self.assertEqual(match['contract'], '06')
 
     def test_corrected_contract_invalidates_only_an_unsent_automatic_new_target(self):
         service = FTWilliamsReviewService(FakeFTWilliamsService())

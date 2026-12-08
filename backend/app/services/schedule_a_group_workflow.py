@@ -229,13 +229,15 @@ async def create_schedule_a_groups(repo,filing_id,*,content=None,pages=None):
         if completed is None:return []
         evidence={**(evidence or {}),'local_ocr_source_reads':reads}
     pages,independent=completed
-    groups=corroborated_partition(pages,independent)
+    from app.services.contract_packet_source import corroborated_contract_packets
+    packet_selections = corroborated_contract_packets(pages,independent)
+    groups = [packet.group() for packet in packet_selections] if packet_selections else corroborated_partition(pages,independent)
     if not groups:
         from app.services.schedule_a_source_groups import corroborated_native_group_roles
         groups=await asyncio.to_thread(corroborated_native_group_roles,content,pages,independent)
     if len(groups)<2:return []
     parent_review=await repo.get_ftwilliams_review(parent.id)
-    if parent_review and (parent_review.active_failure or parent_review.update_attempted_count
+    if parent_review and not verified_form_only_outcome(parent_review) and (parent_review.active_failure or parent_review.update_attempted_count
         or parent_review.update_receipt or parent_review.status in {FTWilliamsReviewStatus.UPDATE_SENT,FTWilliamsReviewStatus.UPDATE_UNKNOWN,FTWilliamsReviewStatus.UPDATE_FAILED}):
         raise ValueError('Resolve the existing FT Williams update outcome before separating its source schedules.')
     roster=parent.schedule_a_broker_roster
@@ -295,13 +297,23 @@ async def create_schedule_a_groups(repo,filing_id,*,content=None,pages=None):
                 # its label. Reapply source-fact holds using the corroborated
                 # physical pages before first saving a preparing child's fields.
                 apply_source_business_review(normalized,labelled_pages)
+                from app.services.source_group_roles import select_completed_statement_roles
+                normalized=await asyncio.to_thread(select_completed_statement_roles,normalized,labelled_pages,rules,content=view)
                 normalized.classification_signals=sorted(set(normalized.classification_signals) | set(
                     await asyncio.to_thread(extract_schedule_a_classification_signals,view,name)))
+                if packet_selections:
+                    from app.services.contract_packet_source import select_contract_packet
+                    selection=next(packet for packet in packet_selections if packet.contract==group.contract_number)
+                    normalized=select_contract_packet(normalized,selection,rules,list(group.pages))
                 raw=dict(normalized.raw or {})
                 raw['local_ocr_source_reads']=raw.get('ocr_source_reads') or retained
                 raw['source_group_origin']={'source_sha256':digest,'pages':list(group.pages),'view_sha256':sha}
                 normalized.raw=raw
                 normalized=resolve_schedule_a_result(normalized,rules=rules)
+                if packet_selections:
+                    normalized.raw['extraction_stages'] = [*(normalized.raw.get('extraction_stages') or []),
+                        {'stage':'final_normalized','source_selection':normalized.raw['contract_table_selection'],
+                         'fields':[field.model_dump(mode='json') for field in normalized.fields]}]
                 mapped=map_extraction_to_rules(child.id,normalized.fields,FormType.SCHEDULE_A,DocumentType.SCHEDULE_A,rules)
                 shared=[f.model_copy(update={'id':None,'filing_id':child.id},deep=True) for f in fields if f.form_type==FormType.FORM_5500]
                 # Initializing a preparing group is idempotent. A READY group
@@ -335,6 +347,20 @@ async def create_schedule_a_groups(repo,filing_id,*,content=None,pages=None):
             details={'source_sha256':digest,'groups':[{'filing_id':c.id,'pages':c.schedule_a_source_group.pages} for c in ready]}))
         return ready
     finally:await repo.release_automation_lease(parent.id,lease)
+
+
+def verified_form_only_outcome(review):
+    """A verified shared-form-only receipt does not own a Schedule A policy.
+
+    The receipt stays on the original parent. Unknown/rejected/partly verified
+    outcomes and any Schedule A write remain protected by the existing guard.
+    """
+    receipt = review.update_receipt
+    return bool(receipt and receipt.action == 'FORM_5500_UPDATED'
+        and review.status == FTWilliamsReviewStatus.UPDATE_SENT
+        and review.update_verification_success is True and not review.active_failure
+        and not review.update_verification_mismatches and not review.update_xml_schedule_a
+        and not receipt.ftw_seq_no and not receipt.contract_number)
 
 
 async def group_summaries(repo,parent):

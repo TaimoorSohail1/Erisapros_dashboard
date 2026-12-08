@@ -102,6 +102,16 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
     # Freeze preimages before storage I/O; the in-memory repository returns live models.
     filing = filing.model_copy(deep=True)
     fields = [field.model_copy(deep=True) for field in fields]
+    context = filing.schedule_a_source_group
+    if context and context.group_key.startswith('contract-table-'):
+        from app.services.schedule_a_group_workflow import assert_group_current
+        await assert_group_current(filing, repo)
+        # These views intentionally contain intact physical pages shared with
+        # sibling policies. Reapplying a whole-page scalar reader would undo
+        # the recorded contract-column selection and mix the policies again.
+        return filing, fields
+    from app.services.source_role_recovery import recover_stored_source_roles
+    filing, fields = await recover_stored_source_roles(repo, filing, fields)
     documents = [d for d in filing.package_documents if d.get('document_type') == 'SCHEDULE_A']
     if not filing.package_documents and str(filing.document_type) in {'SCHEDULE_A', 'DocumentType.SCHEDULE_A'}:
         documents = [{'document_type': 'SCHEDULE_A', 'file_name': filing.file_name,
@@ -151,7 +161,7 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
         and not (broker_roster_is_complete(filing.schedule_a_broker_rows, roster)
                  and getattr(roster, 'source_sha256', None) == source_sha))
     source_group_errors=any(v.status=='ERROR' and v.validator in
-            {'policy_group_isolation','multiple_schedule_a_records','multiple_schedule_a_policy_groups'}
+            {'policy_group_isolation','multiple_schedule_a_records','multiple_schedule_a_policy_groups','eyemed_contract_grouping_required'}
             for field in fields for v in field.validation_results)
     needs_group_check=bool(not filing.schedule_a_parent_filing_id and (
         len(filing.schedule_a_worksheet_summaries)>1 or source_group_errors))
@@ -169,10 +179,11 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
         pages = await asyncio.to_thread(extract_pdf_layout_text_pages, content)
         if not filing.schedule_a_parent_filing_id:
             from app.services.schedule_a_source_groups import partition_schedule_a_pages,potential_mixed_packet
+            from app.services.contract_packet_source import contract_packets
             # Worksheet siblings only justify checking the PDF. They do not
             # establish multiple schedules inside its own physical pages.
             scanned_group_check = source_group_errors and not any(text.strip() for _, text in pages)
-            if scanned_group_check or potential_mixed_packet(pages) or len(partition_schedule_a_pages(pages))>1:
+            if scanned_group_check or contract_packets(pages) or potential_mixed_packet(pages) or len(partition_schedule_a_pages(pages))>1:
                 if not filing.schedule_a_group_ids and filing.schedule_a_grouping_state not in {'PREPARING','READY'}:
                     # A complete shared-insurer proof remains useful on the
                     # overview. Recover only that legal-name role before the

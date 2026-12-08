@@ -44,7 +44,9 @@ def _recipient_rows(page,tp,page_number):
         merged=[[w for line in block for w in line[c]] for c in range(5)]
         text=lambda ws:' '.join(w['text'] for w in ws)
         purpose=text(merged[3]);code=text(merged[4])
-        _require(purpose in {'Agent or Broker of Record','Other Compensation'} and code=='3','Unclassified payment purpose')
+        # Printed commission/fee column geometry owns the category. Purpose
+        # is descriptive, and a service administrator can have org code 5.
+        _require(bool(purpose) and bool(re.fullmatch(r'[0-9]',code)),'Missing payment purpose or organization code')
         amounts=[]
         for c in [1,2]:
             value=text(merged[c]);_require(not value or re.fullmatch(r'\d+(?:,\d{3})*(?:\.\d{1,2})?',value),'Competing or invalid money cells')
@@ -65,7 +67,7 @@ def _recipient_rows(page,tp,page_number):
         quote='\n'.join(' | '.join(text(ws) for ws in line) for line in block)
         row=_row(names[0],names[1:],*amounts,page_number,quote,provider='Independent Omaha recipient and payment column cells')
         _require(row is not None,'Incomplete source recipient')
-        row.organization_code='3';row.organization_code_defaulted=False
+        row.organization_code=code;row.organization_code_defaulted=False
         mark_payment_columns(row);rows.append(row)
     _require(rows,'No complete source rows')
     return rows

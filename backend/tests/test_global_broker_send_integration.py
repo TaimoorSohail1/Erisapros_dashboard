@@ -29,6 +29,18 @@ class AutomaticBrokerSendTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await integration.NewScheduleBrokerIntegrationTests.asyncTearDown(self)
 
+    async def test_descriptive_purpose_does_not_block_explicit_payment_buckets(self):
+        self.row.purpose='Agent or Broker of Record'
+        await self.repo.update_filing(self.filing.id,{'schedule_a_broker_rows':[self.row]})
+        await self.service.prepare_review(self.filing.id,send_queries=True)
+        result=await self.service.send_approved_update(self.filing.id,
+            FTWilliamsSendUpdateRequest(selected_field_ids=[],include_broker_updates=True))
+        self.assertTrue(result.update_verification_success,result.error_message)
+        saved={row['NameXX']:row for row in self.vendor.brokers['2']['Broker']}
+        self.assertEqual(saved['MERCER LLC']['CommPdAmtXX'],'100')
+        self.assertEqual(saved['MERCER LLC']['FeesPdAmtXX'],'5')
+        self.assertEqual(saved['PRESERVE LLC']['CommPdAmtXX'],'10')
+
     async def test_send_without_broker_approval_preserves_roster_and_has_verified_receipt(self):
         before_parent = deepcopy(self.vendor.parent)
         before_sibling = deepcopy(self.vendor.schedules['1'])

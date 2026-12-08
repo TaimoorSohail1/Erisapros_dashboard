@@ -26,7 +26,7 @@ def test_zero_unit_is_retained_in_original_and_omitted_from_selected_policy():
     assert updated[-1].processing_warnings
 
 
-@pytest.mark.parametrize('fault',['manual','keep_current','unseparated','nonzero','other_carrier','other_document','different_proposal','duplicate_ein'])
+@pytest.mark.parametrize('fault',['manual','keep_current','unseparated','nonzero','missing_carrier','other_document','different_proposal','duplicate_ein'])
 def test_unsupported_or_reviewer_owned_identifiers_are_not_shortened(fault):
     from app.services.source_contract_formatting import normalize_source_contract_fields
     fields=source_identity();policy=fields[-1]
@@ -34,7 +34,7 @@ def test_unsupported_or_reviewer_owned_identifiers_are_not_shortened(fault):
     if fault=='keep_current':policy.keep_current_context={'current_value':'CURRENT'}
     if fault=='unseparated':policy.source_text=policy.source_text.replace(' 00000','00000')
     if fault=='nonzero':policy.source_text=policy.source_text.replace(' 00000',' 12345')
-    if fault=='other_carrier':fields[0].value=fields[0].proposed_value='Another Company'
+    if fault=='missing_carrier':fields[0].value=fields[0].proposed_value=''
     if fault=='other_document':policy.source_document_type=DocumentType.PLAN_WORKSHEET
     if fault=='different_proposal':policy.proposed_value='REVIEWED-123'
     if fault=='duplicate_ein':fields.insert(0,fields[1].model_copy(deep=True))

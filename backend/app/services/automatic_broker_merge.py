@@ -47,8 +47,9 @@ def accepted_row(original):
             setattr(row, attr, money_proposal(value) if value else None)
         if row.commission_total is None and row.fee_total is None:
             raise ValueError('No usable extracted payment amount.')
-        if row.purpose and not payment_category(row.purpose) and row.purpose.upper() not in {'COMMISSIONS AND FEES', 'COMMISSION AND FEES'}:
-            raise ValueError('Payment category is unusable.')
+        # These totals already occupy the extractor's named Commission/Fees
+        # buckets. Purpose describes the service (for example Agent of Record
+        # or Administration); it is not a second payment-category selector.
     # Preserve the original row/evidence. The wire copy is policy-accepted, not
     # verified. Its real vendor format is still checked by the payload builder.
     row.validation_results = []
