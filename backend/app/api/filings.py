@@ -73,6 +73,8 @@ router = APIRouter(prefix="/filings", tags=["filings"])
 async def continue_ftw_automation(
     filing_id: str,
     review: FTWilliamsReview | None,
+    *,
+    propagate_failure: bool = False,
 ) -> FTWilliamsReview | None:
     """Continue the optional workflow after a reviewer resolves one exception."""
     settings = get_settings()
@@ -80,6 +82,8 @@ async def continue_ftw_automation(
         return review
     from app.services.field_decisions import FieldDecisionService
     if await FieldDecisionService(get_repository()).pending(filing_id):
+        if propagate_failure:
+            raise ValueError('Another field choice is still being verified; automatic continuation will retry.')
         return review
     try:
         await FTWAutomationService(settings=settings).run(filing_id, review=review)
@@ -93,6 +97,8 @@ async def continue_ftw_automation(
                 details={"error": str(exc)},
             )
         )
+        if propagate_failure:
+            raise
         return review
 
 

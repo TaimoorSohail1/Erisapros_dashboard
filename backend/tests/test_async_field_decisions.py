@@ -35,8 +35,19 @@ class AsyncDecisionTests(unittest.IsolatedAsyncioTestCase):
         service = FieldDecisionService(self.repo)
         await service.process_once()
         self.assertEqual((await service.status(self.filing.id, operation))['state'], 'SAVED')
-        with patch('app.api.filings.continue_ftw_automation', new=AsyncMock(side_effect=ValueError('FTW temporarily unavailable'))):
+        from app.config import get_settings
+        with patch.object(get_settings(), 'ftw_automation_enabled', True), \
+             patch('app.api.filings.FTWAutomationService.run', new=AsyncMock(
+                 side_effect=[ValueError('FTW temporarily unavailable'), None])) as automation:
             await service.process_once()
+            self.assertEqual((await service.status(self.filing.id, operation))['state'], 'SAVED')
+            future = datetime.utcnow() + timedelta(seconds=31)
+            class FutureClock(datetime):
+                @classmethod
+                def utcnow(cls): return future
+            with patch('app.services.field_decisions.datetime', FutureClock):
+                await service.process_once()
+            self.assertEqual(automation.await_count, 2, 'A temporary automation failure must retry the saved command.')
         self.assertEqual((await service.status(self.filing.id, operation))['state'], 'SAVED')
         self.assertEqual((await service.field(self.filing.id, field.id)).proposed_value, '102')
 

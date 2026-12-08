@@ -138,7 +138,7 @@ class FieldDecisionService:
                     if await self.pending(fid):continue
                     from app.api.filings import continue_ftw_automation
                     review=await self.repo.get_ftwilliams_review(fid)
-                    await continue_ftw_automation(fid,review)
+                    await continue_ftw_automation(fid,review,propagate_failure=True)
                     await self.jobs.update(job['_id'],{'automation_pending':False,'updated_at':datetime.utcnow()})
                     return True
                 if job['state']=='RESERVING':

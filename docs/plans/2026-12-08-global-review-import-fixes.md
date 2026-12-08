@@ -142,3 +142,20 @@ ShareFile MD5 signature. The resulting tree-aware preflight covers 303 roots and
 and six redundant views while retaining receipt-bearing canonical trees. One
 different-destination group remains unresolved; 27 roots have no Schedule A.
 These counts remain preparation evidence, not applied migration or live QA.
+
+Recovery review additionally exercised the native automation-continuation helper,
+rather than replacing that helper in a test. It exposed a swallowed failure that
+cleared the saved command's continuation outbox. The worker now requests error
+propagation from that helper and retries after backoff, preserving SAVED status
+and the chosen value. Thirty native decision/Mongo/source-refresh tests passed.
+Two legacy broker-test stubs were upgraded to complete Filing models; the 54
+affected tests and 35 subtests passed without weakening production guards.
+
+An isolated localhost-Mongo operator test interrupted consolidation after its
+first supersession and resumed the same journal. Stable owner/job IDs, linked
+aliases, retained reviewer fields/receipts, guarded partial state and idempotent
+replay all passed; no production connection was used. Current client-ledger
+capture has 49 surviving original clients (Woodland intentionally deleted),
+302 visible roots and 28 source views before consolidation. A separate read-only
+preservation baseline retained 17,938 fields, 31 reviewer choices and 162 receipt
+contexts. These baselines do not authorize replaying any verified vendor update.
