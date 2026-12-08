@@ -196,6 +196,39 @@ class ContentOwnershipTests(unittest.IsolatedAsyncioTestCase):
                             s['filing']['verified_update_count'] == 3 for s in snapshots))
         self.assertIn('<InsCarrierName>CHOSEN CARRIER</InsCarrierName>', (await self.repo.get_filing(filing.id)).proposed_xml)
 
+    async def test_rescan_preserves_explicit_mark_missing_and_ignore_choices(self):
+        from app.services.import_outbox import process_content_import_once
+        service = ShareFileService()
+        await self._baseline(service)
+        self.tree['f_sa'].append(fixture._file('original', 'Original Schedule A.pdf'))
+        self.payloads['original'] = b'%PDF-1.4 source carrier'
+        async def provider(_bytes, _name, kind):
+            return NormalizedExtractionResult(provider='fixture', fields=[
+                NormalizedExtractionField(field_name='1a. Name of Insurance Company', value='Source Carrier',
+                                          confidence=.98, page=1, source_text='Insurance company Source Carrier')
+            ] if kind == DocumentType.SCHEDULE_A else [])
+        with self.enable_ownership(), \
+             patch('app.services.filing_pipeline.get_repository', return_value=self.repo), \
+             patch('app.services.filing_pipeline.ExtractionService.extract_document', side_effect=provider), \
+             patch('app.services.filing_pipeline.auto_query_ftw_current', new=AsyncMock()):
+            await service.sync_changes(BackgroundTasks(), process_new_files=True)
+            filing = (await self.repo.list_filings())[0]
+            await process_content_import_once(self.repo)
+            field = next(f for f in await self.repo.list_fields(filing.id) if f.value == 'Source Carrier')
+            for status, reason in [(ExtractedFieldStatus.MISSING, 'Marked missing by reviewer.'),
+                                   (ExtractedFieldStatus.IGNORED, 'Ignored by reviewer.')]:
+                with self.subTest(choice=status):
+                    await self.repo.update_field(filing.id, field.id, '', status=status, status_reason=reason)
+                    with patch.object(ShareFileService, '_get_item', new=AsyncMock(return_value=fixture._folder('f_c', 'The International Group TEST'))), \
+                         patch.object(ShareFileService, '_target_folder_path_parts', new=AsyncMock(return_value=['The International Group TEST'])):
+                        await service.sync_changes(BackgroundTasks(), process_new_files=True, target_folder_id='f_c')
+                    await process_content_import_once(self.repo)
+                    refreshed = next(f for f in await self.repo.list_fields(filing.id) if f.value == 'Source Carrier')
+                    self.assertEqual((refreshed.id, refreshed.status, refreshed.proposed_value, refreshed.status_reason),
+                                     (field.id, status, '', reason))
+                    self.assertNotIn('<InsCarrierName>SOURCE CARRIER</InsCarrierName>',
+                                     (await self.repo.get_filing(filing.id)).proposed_xml or '')
+
     async def test_changed_worksheet_refreshes_context_without_duplicating_schedule(self):
         import hashlib
         from app.services.import_outbox import process_content_import_once
