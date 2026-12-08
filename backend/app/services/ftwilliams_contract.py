@@ -166,9 +166,11 @@ def normalize_ftw_update_value(
         return f"{digits[:2]}-{digits[2:]}"
 
     if tag in NAIC_TAGS:
-        if not re.fullmatch(r"\d{5}", text):
+        from app.services.source_value_formats import printed_naic_company_code
+        normalized=printed_naic_company_code(text)
+        if normalized is None:
             _raise(tag, text, "expected exactly 5 digits")
-        return text
+        return normalized
 
     if tag in PLAN_NUMBER_TAGS:
         if not re.fullmatch(r"\d{1,3}", text):
@@ -339,6 +341,10 @@ def _normalize_money(tag: str, value: str) -> str:
     negative_parentheses = value.startswith("(") and value.endswith(")")
     inner = value[1:-1].strip() if negative_parentheses else value
     inner = inner.replace("$", "").strip()
+    if negative_parentheses:
+        if inner.startswith('-') and '$' not in value:
+            _raise(tag, value, "ambiguous signs; expected one negative accounting amount")
+        inner = inner.removeprefix('-')
     inner = re.sub(r"^([+-]?)\.(\d{1,2})$", r"\g<1>0.\2", inner)
     if not re.fullmatch(r"-?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?", inner):
         _raise(tag, value, "expected a numeric amount with at most 2 decimal places")

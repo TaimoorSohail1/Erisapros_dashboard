@@ -19,13 +19,13 @@ def normalize_source_contract_fields(fields):
                 CONTRACT,'schedule_a_part_i_1a_name_of_insurance_company','schedule_a_part_i_1b_insurance_carrier_ein'))
             or policy.source_document_type!=DocumentType.SCHEDULE_A or not policy.page
             or policy.status!=ExtractedFieldStatus.MATCHED or _has_reviewer_choice(policy)
-            or not carrier or not ein
-            or re.sub(r'[^A-Z0-9]','',carrier.value.upper()) not in {
-                'LINCOLNNATIONALLIFEINSURANCECOMPANY','THELINCOLNNATIONALLIFEINSURANCECOMPANY'}
-            or re.sub(r'\D','',ein.proposed_value or ein.value)!='350472300'):
+            or not carrier or not str(carrier.proposed_value or carrier.value or '').strip()
+            or not ein or len(re.sub(r'\D','',ein.proposed_value or ein.value))!=9):
         return fields
-    quotes=re.findall(r'^[ \t]*\([ \t]*d[ \t]*\)[ \t]*Contract[ \t]+or[ \t]+identification'
-        r'[ \t]+number[ \t]*:[ \t]*([^\r\n]*)',policy.source_text or '',re.I|re.M)
+    quotes=re.findall(r'^[ \t]*(?:\([ \t]*d[ \t]*\)[ \t]*Contract[ \t]+or[ \t]+identification'
+        r'[ \t]+number|(?:Group[ \t]+)?Policy[ \t]+Number|Contract[ \t]+(?:or[ \t]+identification[ \t]+)?Number)'
+        r'[ \t]*:[ \t]*([^\r\n]*)',policy.source_text or '',re.I|re.M)
+    quotes=list(dict.fromkeys(quotes))
     match=re.fullmatch(r'([A-Za-z0-9]+)[ \t]+00000[ \t]*',quotes[0]) if len(quotes)==1 else None
     if not match:
         return fields

@@ -364,6 +364,11 @@ def values_meaningfully_different(
 ) -> bool:
     current = str(current_value or "").strip()
     proposed = str(proposed_value or "").strip()
+    if tag in {'InsCarrierNAICCode','InsCarrierNAIC','NAICCode'}:
+        from app.services.source_value_formats import printed_naic_company_code
+        first,second=printed_naic_company_code(current),printed_naic_company_code(proposed)
+        if first is not None and second is not None:
+            return first != second
     if tag and re.fullmatch(r'FeesPdText(?:\d+|XX)',tag):
         # Singular/plural payment labels do not change the recipient's purpose.
         # Keep this scoped to purpose fields, without merging payment categories
@@ -604,7 +609,9 @@ def _looks_numeric(value: str) -> bool:
 def _parse_decimal(value: str) -> Decimal | None:
     cleaned = value.strip().replace("$", "").replace(",", "")
     if cleaned.startswith("(") and cleaned.endswith(")"):
-        cleaned = f"-{cleaned[1:-1]}"
+        if cleaned[1:-1].lstrip().startswith('-') and '$' not in value:
+            return None
+        cleaned = f"-{cleaned[1:-1].removeprefix('-')}"
     try:
         return Decimal(cleaned)
     except (InvalidOperation, ValueError):

@@ -37,6 +37,10 @@ def _carrier_header(text):
     """Completed carrier report identity, independent of filename or FTW data."""
     flat = re.sub(r'\s+', ' ', text).strip()
     has = lambda label: label.casefold() in flat.casefold()
+    statement = completed_benefit_statement(text)
+    if statement:
+        return ('Completed benefit statement', statement['contract'], statement['ein'],
+            tuple(statement['period']), statement['carrier'], statement['naic'], statement['benefit'], statement['persons'])
     from app.services.schedule_a_lettered_coverage import lettered_coverage_header
     lettered = lettered_coverage_header(text)
     if lettered:
@@ -73,13 +77,30 @@ def _carrier_header(text):
     return None
 
 
+def completed_benefit_statement(text):
+    """Completed Part I/III statements with explicit per-benefit legacy IDs."""
+    flat = re.sub(r'\s+', ' ', text).strip()
+    if not all(label in flat.upper() for label in ('INFORMATION FOR COMPLETION OF PART I',
+            'INFORMATION FOR COMPLETION OF PART III', 'BENEFITS PROVIDED PERSONS COVERED', 'NAME OF EACH RECIPIENT')):
+        return None
+    carrier = re.search(r'Name of Carrier:\s*(.+?)\s*-\s*NAIC Code\s+(\d{5})\b', flat, re.I)
+    ein = re.search(r'EIN Number:\s*(\d{2}-\d{7})\b', flat, re.I)
+    contract = re.search(r'Legacy Group ID:\s*([A-Z0-9/-]+(?:\s+[A-Z0-9/-]+)?)(?=\s+Type of Contract:)', flat, re.I)
+    period = re.search(r'Data for Period:\s*(\d{2}-\d{2}-\d{4})\s+to\s+(\d{2}-\d{2}-\d{4})', flat, re.I)
+    benefit = re.search(r'Benefits Provided Persons Covered\s+(.+?)\s+(\d+(?:,\d{3})*)(?=\s+(?:Name of Each Recipient|Amount of))', flat, re.I)
+    if not all((carrier, ein, contract, period, benefit)):
+        return None
+    return dict(carrier=carrier[1], naic=carrier[2], ein=ein[1], contract=re.sub(r'\s+', '', contract[1]),
+        period=[value.replace('-', '/') for value in period.groups()], benefit=benefit[1].upper(), persons=benefit[2].replace(',', ''))
+
+
 def _starts_schedule(text):
     if _carrier_header(text):
         return True
     # Carrier statements can be completed schedules without the official
     # Part I grid. Require the full labelled insurance/contract identity.
     if (re.search(r'INSURANCE\s+INFORMATION',text,re.I)
-            and re.search(r'FORM\s+5500\s*[^\w\r\n]*\s*SCHEDULE\s+A\b',text,re.I)
+            and re.search(r'FORM\s+5500[^\w\r\n]*SCHEDULE\s+A\b',text,re.I)
             and all(re.search(label,text,re.I) for label in (
                 r'Policyholder\s+Name\s*:',r'Policy\s+Number\s*:',r'Policy\s+Type\s*:',
                 r'Policy\s+Contract\s+Year\s*:',r'Number\s+of\s+covered\s+lives\s*:',r'\bEIN\s*:',r'\bNAIC\s*:'))):
@@ -119,6 +140,8 @@ def partition_schedule_a_pages(pages):
         benefits.update(re.sub(r'\s+',' ',v).strip().upper() for v in re.findall(r'(?im)^\s*Policy\s+Type\s*:[ \t]*([^\n]+)',text))
         benefits.update(re.sub(r'\s+',' ',v).strip().upper() for v in re.findall(
             r'(?im)^[ \t]*1[.)][ \t]*COVERAGE[ \t]*-[ \t]*([^\r\n \t][^\r\n]*)',text))
+        if carrier and carrier[0] == 'Completed benefit statement':
+            benefits.add(carrier[6])
         group_pages=tuple(range(first,last+1))
         groups.append(SourceScheduleGroup(f'pages-{first}-{last}',group_pages,
             next(iter(contracts),None),next(iter(benefits)) if len(benefits)==1 else None))

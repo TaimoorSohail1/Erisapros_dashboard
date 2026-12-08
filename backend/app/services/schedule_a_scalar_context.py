@@ -42,7 +42,9 @@ def money_proposal(value):
     if negative:text=text[1:-1].strip()
     text=text.removeprefix('$').strip()
     if not re.fullmatch(r'-?\s*(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?',text):return None
-    if negative and text.startswith('-'):return None
+    if negative and text.startswith('-'):
+        if '$' not in str(value):return None
+        text=text.removeprefix('-')
     try:
         number=Decimal(text.replace(',','').replace(' ',''))
         if negative:number=-number

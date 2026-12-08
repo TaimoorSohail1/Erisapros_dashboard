@@ -39,6 +39,40 @@ Independent changes may proceed while unrelated ordinary conflicts remain open.
 Partial receipts must not mark an entire filing complete. Preserve completed
 historical receipts and do not resend completed filings.
 
+## Source selection before matching
+
+Recover labelled values from the hash-bound original before matching, comparing
+or constructing an update. Repeated primary coverage grids are deduplicated;
+column headings cannot serve as policy IDs. A multi-year workbook requires a
+unique declared-year tab with a compatible printed reporting period. An absent
+current-year value never borrows an older year's value. Native numeric cells
+own cents precision; a generic premium ledger total is not an experience-rated
+line 9a amount. Selected readings replaced by recovery remain in the audit.
+
+Use the same separated all-zero NAIC-prefix normalization at identity,
+comparison and wire boundaries. Preserve real six/seven-digit source codes as
+technical input issues. A separately labelled zero reporting unit can select
+its printed contract base across carriers without deleting original digits.
+New-destination preparation requires a usable selected policy/EIN pair and the
+existing complete-query, authorization and duplicate checks; confidence alone
+does not veto that preparation. A retained optical read can recover a labelled
+value with an uncertainty warning, without claiming independent verification.
+
+Completed benefit statements retain their own issuer, contract, population and
+payments. Corroborated tables may contain multiple contracts on the same
+physical page: keep the v1 page-view format intact and record the contract
+column selection in the child's group key, context and extraction evidence.
+Only scoped fields and recipient payments enter that child. Later whole-page
+readers must not replace the selection. Unscoped readings remain archived.
+Different benefit populations are not added without a printed combined count.
+
+A verified Form-5500-only receipt remains on its parent and does not prevent
+separating unsent Schedule A statements. Unknown outcomes, Schedule A writes,
+reviewer ownership and source/field bindings keep their existing protections.
+Broker purpose describes the service; it does not invalidate already explicit
+Commission and Fees buckets. Typed payment columns retain their actual source
+organization codes, including service administrators.
+
 ## Validation
 
 Regression coverage must include source priority, real FTW conflicts, zero/empty,

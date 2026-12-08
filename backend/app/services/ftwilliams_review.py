@@ -7651,8 +7651,9 @@ class FTWilliamsReviewService:
     def _normalize_naic_identity(value: object) -> str:
         # Only complete five-digit codes (including the printed zero-padded
         # format) can confirm or contradict a candidate's identity.
-        match = re.fullmatch(r"(?:0+\s*-\s*)?([0-9]{5})", str(value or "").strip())
-        return match[1] if match and match[1] != "00000" else ""
+        from app.services.source_value_formats import printed_naic_company_code
+        code=printed_naic_company_code(value)
+        return code if code and code!='00000' else ''
 
     def _schedule_match_payload(self, status: FTWilliamsStatusItem, fields: list[ExtractedField]) -> dict:
         match_details = self._schedule_match_details(fields, status)
@@ -8033,18 +8034,19 @@ class FTWilliamsReviewService:
         )
         if not contract_field or not ein_field:
             return None
-        if (
-            float(contract_field.confidence or 0) < 0.8
-            or float(ein_field.confidence or 0) < 0.8
-            or contract_field.status != ExtractedFieldStatus.MATCHED
-            or ein_field.status != ExtractedFieldStatus.MATCHED
-        ):
+        if any(field.status in {ExtractedFieldStatus.IGNORED,ExtractedFieldStatus.MISSING}
+               or field.keep_current_context for field in (contract_field,ein_field)):
             return None
         contract = contract_field.proposed_value or contract_field.value
         carrier_ein = ein_field.proposed_value or ein_field.value
         normalized_contract = self._normalize_contract(contract)
         normalized_ein = self._normalize_ein_digits(carrier_ein)
-        if not normalized_contract or not normalized_ein:
+        from app.services.source_value_formats import usable_policy_identifier
+        if (not usable_policy_identifier(contract) or len(normalized_ein)!=9
+                or re.search(r'[A-Za-z]',str(carrier_ein))
+                or any(v.status=='ERROR' and v.validator in {'policy_group_isolation',
+                    'multiple_schedule_a_records','multiple_schedule_a_policy_groups','eyemed_contract_grouping_required'}
+                    for field in fields for v in field.validation_results)):
             return None
         if self._possible_padded_contract_matches({'contract': contract, 'carrier_ein': carrier_ein}, records):
             return None
