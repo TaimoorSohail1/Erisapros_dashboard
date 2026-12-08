@@ -252,3 +252,32 @@ class ContentOwnershipTests(unittest.IsolatedAsyncioTestCase):
             result = await service.sync_changes(BackgroundTasks(), process_new_files=True)
             self.assertEqual(result['failed'], 0, result)
         self.assertEqual(len(await self.repo.list_filings()), 2)
+
+    async def test_deleting_during_extraction_does_not_resurrect_the_owner(self):
+        from app.api.filings import delete_filing_from_dashboard
+        from app.services.import_outbox import process_content_import_once
+        service = ShareFileService()
+        await self._baseline(service)
+        self.tree['f_sa'].append(fixture._file('original', 'Original Schedule A.pdf'))
+        self.payloads['original'] = b'%PDF-1.4 same carrier'
+        entered, finish = asyncio.Event(), asyncio.Event()
+        async def provider(*_args):
+            entered.set()
+            await finish.wait()
+            return NormalizedExtractionResult(provider='fixture', fields=[])
+        with self.enable_ownership():
+            await service.sync_changes(BackgroundTasks(), process_new_files=True)
+        filing = (await self.repo.list_filings())[0]
+        with patch('app.services.filing_pipeline.get_repository', return_value=self.repo), \
+             patch('app.api.filings.get_repository', return_value=self.repo), \
+             patch('app.services.filing_pipeline.ExtractionService.extract_document', side_effect=provider), \
+             patch('app.services.filing_pipeline.auto_query_ftw_current', new=AsyncMock()) as query, \
+             patch('app.api.filings.FTWLocalAgentService') as agent:
+            agent.return_value.cancel_undispatched_jobs_for_filing = AsyncMock(return_value=[])
+            processing = asyncio.create_task(process_content_import_once(self.repo))
+            await asyncio.wait_for(entered.wait(), 2)
+            await delete_filing_from_dashboard(filing.id)
+            finish.set()
+            await processing
+        self.assertEqual((await self.repo.get_filing(filing.id)).status.value, 'DELETED')
+        query.assert_not_awaited()

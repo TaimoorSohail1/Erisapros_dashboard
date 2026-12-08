@@ -85,6 +85,17 @@ async def process_package_extraction_job(filing_id: str, job_id: str, documents:
     return await _process_package_extraction_job(filing_id, job_id, documents)
 
 
+async def stop_inactive_extraction(repo, filing_id, job_id):
+    filing = await repo.get_filing(filing_id)
+    if filing and filing.status not in {FilingStatus.DELETED, FilingStatus.SUPERSEDED}:
+        return False
+    await repo.update_extraction_job(job_id, {
+        'status': ExtractionJobStatus.FAILED, 'next_retry_at': None,
+        'last_error': 'The source filing is no longer active; extraction was stopped without sending.',
+    })
+    return True
+
+
 async def _process_package_extraction_job(filing_id: str, job_id: str, documents: list[dict]) -> None:
     repo = get_repository()
     rule_snapshot = await FieldRuleService(repo).published_snapshot()
@@ -102,6 +113,8 @@ async def _process_package_extraction_job(filing_id: str, job_id: str, documents
             if (job and job.attempts and (job.status in {ExtractionJobStatus.EXTRACTING, ExtractionJobStatus.SENT_TO_GROUNDX} or interrupted)
                     and not checkpoints):
                 raise GroundXSubmissionUncertain('This interrupted extraction predates provider checkpoints. Verify its existing provider process before retrying; no upload was repeated.')
+            if await stop_inactive_extraction(repo, filing_id, job_id):
+                return
             await repo.update_extraction_job(
                 job_id,
                 {
@@ -111,7 +124,7 @@ async def _process_package_extraction_job(filing_id: str, job_id: str, documents
                     "last_error": None,
                 },
             )
-            await repo.update_filing(filing_id, {"status": FilingStatus.EXTRACTING, "error_message": None})
+            await repo.update_active_filing(filing_id, {"status": FilingStatus.EXTRACTING, "error_message": None})
             await repo.add_audit(
                 AuditLog(
                     filing_id=filing_id,
@@ -147,6 +160,8 @@ async def _process_package_extraction_job(filing_id: str, job_id: str, documents
                 document_type = DocumentType(document.get("document_type") or classify_document(file_name))
                 form_type = form_type_for_document(document_type)
                 extraction = await extractor.extract_document(file_bytes, file_name, document_type)
+                if await stop_inactive_extraction(repo, filing_id, job_id):
+                    return
                 providers.append(f"{document_label(document_type)}: {extraction.provider}")
                 schedule_a_worksheet_summaries.extend(extraction.schedule_a_worksheet_summaries)
                 if document_type == DocumentType.SCHEDULE_A:
@@ -231,7 +246,7 @@ async def _process_package_extraction_job(filing_id: str, job_id: str, documents
                 get_settings(),
                 "Extraction completed; automation is waiting for fresh FT Williams current data.",
             )
-            await repo.update_filing(
+            await repo.update_active_filing(
                 filing_id,
                 {
                     "status": summary["status"],
@@ -260,6 +275,8 @@ async def _process_package_extraction_job(filing_id: str, job_id: str, documents
                     **automation_values,
                 },
             )
+            if await stop_inactive_extraction(repo, filing_id, job_id):
+                return
             await supersede_duplicate_active_package_rows(filing_id)
             await repo.update_extraction_job(
                 job_id,
@@ -323,7 +340,7 @@ async def _process_package_extraction_job(filing_id: str, job_id: str, documents
             if latest and latest.status == ExtractionJobStatus.COMPLETED:
                 # The interruption may be in query/dispatch after extraction
                 # persisted. Redelivery must not repeat that completed job.
-                await repo.update_filing(filing_id, {'status': FilingStatus.NEEDS_REVIEW,
+                await repo.update_active_filing(filing_id, {'status': FilingStatus.NEEDS_REVIEW,
                     'error_message': 'Extraction completed, but subsequent processing was interrupted. Refresh current FT Williams data before further action.'})
                 await repo.add_audit(AuditLog(filing_id=filing_id, event='EXTRACTION_POSTPROCESS_INTERRUPTED',
                     message='Completed extraction retained; do not replay an uncertain filing update.', details={'job_id': job_id}))
@@ -332,10 +349,12 @@ async def _process_package_extraction_job(filing_id: str, job_id: str, documents
                     'status': ExtractionJobStatus.FAILED, 'last_error': 'Extraction interrupted; inspect its provider checkpoint before resuming.',
                     'next_retry_at': None,
                 })
-                await repo.update_filing(filing_id, {'status': FilingStatus.FAILED,
+                await repo.update_active_filing(filing_id, {'status': FilingStatus.FAILED,
                     'error_message': 'Extraction interrupted; provider checkpoints were retained for safe recovery.'})
             raise
         except Exception as exc:
+            if await stop_inactive_extraction(repo, filing_id, job_id):
+                return
             error = str(exc)
             terminal = attempt >= max_attempts or isinstance(exc, GroundXSubmissionUncertain)
             retry_at = datetime.utcnow() + timedelta(seconds=5 * attempt)
@@ -357,7 +376,7 @@ async def _process_package_extraction_job(filing_id: str, job_id: str, documents
                 )
             )
             if terminal:
-                await repo.update_filing(filing_id, {"status": FilingStatus.FAILED, "error_message": error})
+                await repo.update_active_filing(filing_id, {"status": FilingStatus.FAILED, "error_message": error})
                 for document in documents:
                     sharefile_item_id = document.get("sharefile_item_id")
                     if sharefile_item_id:

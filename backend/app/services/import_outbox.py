@@ -17,6 +17,8 @@ active_import_processing = ContextVar('active_import_processing', default=None)
 
 async def assert_import_not_refreshing(repo, filing_id):
     filing = await repo.get_filing(filing_id)
+    if filing and filing.status in {FilingStatus.DELETED, FilingStatus.SUPERSEDED}:
+        raise ValueError('This filing is no longer active. No update was sent.')
     token = filing.import_reprocessing_job_id if filing else None
     if token and active_import_processing.get() != (filing_id, token):
         raise ValueError('This filing is being refreshed. Wait until processing finishes before sending.')

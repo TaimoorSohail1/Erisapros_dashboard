@@ -293,6 +293,7 @@ class Repository:
     async def get_filing(self, filing_id: str) -> Filing | None: ...
     async def get_filings_by_ids(self, filing_ids: set[str]) -> list[Filing]: ...
     async def update_filing(self, filing_id: str, values: dict) -> Filing | None: ...
+    async def update_active_filing(self, filing_id: str, values: dict) -> Filing | None: ...
     async def save_broker_review(self, filing_id: str, expected_updated_at: datetime, values: dict) -> Filing | None: ...
     async def source_verification_evidence(self, filing_id: str, file_name: str, source_sha256: str) -> dict | None: ...
     async def save_source_verification(self, filing: Filing, fields: list[tuple[ExtractedField, ExtractedField]], values: dict) -> Filing | None: ...
@@ -888,6 +889,18 @@ class MongoRepository(Repository):
         values['updated_at'] = datetime.utcnow()
         doc = await self.db.filings.find_one_and_update(
             {'_id': ObjectId(filing_id), 'updated_at': _mongo_update_value(expected_updated_at)},
+            {'$set': values}, return_document=ReturnDocument.AFTER)
+        return from_mongo(doc, Filing) if doc else None
+
+    async def update_active_filing(self, filing_id: str, values: dict) -> Filing | None:
+        if not ObjectId.is_valid(filing_id):
+            return None
+        values = {key: _mongo_update_value(value) for key, value in values.items()}
+        if 'proposed_xml' in values or 'package_documents' in values:
+            values.update(dashboard_identity_values(values))
+        values['updated_at'] = datetime.utcnow()
+        doc = await self.db.filings.find_one_and_update(
+            {'_id': ObjectId(filing_id), 'status': {'$nin': ['DELETED', 'SUPERSEDED']}},
             {'$set': values}, return_document=ReturnDocument.AFTER)
         return from_mongo(doc, Filing) if doc else None
 
@@ -2237,6 +2250,12 @@ class MemoryRepository(Repository):
             setattr(filing, key, value)
         filing.updated_at = datetime.utcnow()
         return filing
+
+    async def update_active_filing(self, filing_id: str, values: dict) -> Filing | None:
+        filing = self.filings.get(filing_id)
+        if not filing or filing.status in {FilingStatus.DELETED, FilingStatus.SUPERSEDED}:
+            return None
+        return await self.update_filing(filing_id, values)
 
     async def try_acquire_automation_lease(self, filing_id: str, lease_id: str, seconds: int) -> bool:
         filing = self.filings.get(filing_id)
