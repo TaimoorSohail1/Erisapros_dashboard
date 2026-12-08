@@ -52,14 +52,25 @@ await render({...sourceProps,rows:[{...row,city:'',state:'',zip_code:'',decision
   roster:{...sourceProps.roster,write_strategy:'MERGE',acceptance_basis:'EXTRACTION_POLICY',
     merge_actions:[{extracted_index:0,action:'SKIPPED',reason:'Recipient is ambiguous; existing entry preserved.'}],
     payment_reconciliation:{required:true,expected_commission:'999',expected_fees:'500'}}});
-assert.match(document.querySelector('#broker-source-status').textContent,/process automatically/);
+assert.match(document.querySelector('#broker-source-status').textContent,/Broker updates run automatically/);
 assert.equal(buttons().some(button=>button.textContent==='Approve'),false);
 assert.doesNotMatch(document.body.textContent,/Reconcile commission and fee totals|Ready for approval/);
-assert.match(document.body.textContent,/Skipped broker row 1: Recipient is ambiguous/);
+assert.match(document.body.textContent,/1 broker row was not included/);
+assert.doesNotMatch(document.body.textContent,/Independent source read unavailable|Recipient is ambiguous/);
 assert.equal(saves.length,0,'Rendering automatic acceptance must not create a reviewer approval.');
 
+await render({...sourceProps,rows:[row,row,row],onReviewDestination:()=>{},roster:{...sourceProps.roster,
+  write_strategy:'MERGE',destination_ready:false,
+  destination_reason:'The current FT Williams Schedule A list is loaded, but this source policy has no eligible existing match.',
+  merge_actions:[0,1,2].map(extracted_index=>({extracted_index,action:'SKIPPED',reason:'Payment category is unusable.'}))}});
+assert.equal(document.querySelector('#broker-source-status').textContent,'Choose the correct FT Williams record to continue.');
+assert.match(document.body.textContent,/3 broker rows were not included/);
+assert.doesNotMatch(document.body.textContent,/Paused:|Skipped broker row|Payment category is unusable|no eligible existing match/);
+assert.ok(button('Review Schedule A'));
+assert.equal(saves.length,0,'Shorter status text must not approve or send a blocked broker list.');
+
 await render(sourceProps);
-assert.match(document.querySelector('#broker-source-status').textContent,/Paused: Source coverage needs confirmation/);
+assert.equal(document.querySelector('#broker-source-status').textContent,'Check broker details to continue.');
 assert.doesNotMatch(document.querySelector('#broker-source-status').textContent,/Ready for approval/);
 
 // Verified source rosters, with blank or complete addresses, require no approval.
@@ -113,8 +124,8 @@ const heldRows=[{...row,name:'Mercer',address_line_1:'4565 PAYSPHERE CIR',commis
   {...row,name:'Mercer',address_line_1:'4565 PAYSPHERE CIRCLE',commission_total:'0',fee_total:'1133.09',validation_results:[identityHold]}];
 let heldSaves=0;
 await render({...sourceProps,rows:heldRows,onSaveReview:async()=>{heldSaves++;return true;}});
-assert.match(document.body.textContent,/Paused:/);
-assert.match(document.body.textContent,/Confirm whether these entries belong to one broker or separate recipients/);
+assert.equal(document.querySelector('#broker-source-status').textContent,'Check broker details to continue.');
+assert.match(document.body.textContent,/Broker identity not confirmed/);
 assert.doesNotMatch(document.body.textContent,/Ready for approval/);
 assert.equal(button('Approve').disabled,false);
 await click('Approve');assert.equal(heldSaves,0,'Do not submit a review the server must reject');
@@ -128,7 +139,7 @@ assert.doesNotMatch(document.body.textContent,/Broker list approved/,'An old ros
 // Newly returned source holds must be visible before attempting a save.
 await render({...sourceProps,onRefreshReview:async()=>({schedule_a_broker_rows:[heldRows[0]],schedule_a_broker_roster:sourceProps.roster}),onSaveReview:async()=>{heldSaves++;return true;}});
 await click('Approve');assert.equal(heldSaves,0);assert.equal(button('Approve').disabled,false);
-assert.match(document.body.textContent,/Confirm whether these entries belong to one broker or separate recipients/);
+assert.match(document.body.textContent,/Broker identity not confirmed/);
 // Unknown future blocking validators retain their actual explanation.
 await render({...sourceProps,rows:[{...row,validation_results:[{validator:'future_source_check',status:'ERROR',reason:'Source payment evidence is inconsistent.'}]}]});
 assert.match(document.body.textContent,/Source payment evidence is inconsistent/);assert.equal(button('Approve').disabled,false);
@@ -202,7 +213,7 @@ let addressSaves=[];
 const partialRow={...row,address_line_1:'',state:'',zip_code:'',organization_code:null};
 const addressProps={...sourceProps,rows:[partialRow],onSaveReview:async(rows,review)=>{addressSaves.push({rows,review});return true;}};
 await render(addressProps);
-assert.match(document.body.textContent,/Address is incomplete/);
+assert.equal(document.querySelector('#broker-source-status').textContent,'Check broker details to continue.');
 await click('Edit');
 for (const label of ['Street','Address line 2','City','State','ZIP']) assert.equal(input(label).required,false);
 assert.equal(input('Organization code').value,'3');
@@ -225,7 +236,7 @@ assert.match(document.body.textContent,/edits are retained/);
 if(process.env.BROKER_UI_REPLAY_FILE){
   const captured=JSON.parse(await readFile(process.env.BROKER_UI_REPLAY_FILE,'utf8'));
   await render({...sourceProps,rows:captured.source_rows});
-  assert.match(document.body.textContent,/Paused: Confirm whether these entries belong to one broker or separate recipients/);
+  assert.equal(document.querySelector('#broker-source-status').textContent,'Check broker details to continue.');
   assert.doesNotMatch(document.body.textContent,/Ready for approval/);
   assert.equal(button('Approve').disabled,false);
   assert.equal(document.querySelectorAll('tbody tr').length,captured.source_rows.length);
