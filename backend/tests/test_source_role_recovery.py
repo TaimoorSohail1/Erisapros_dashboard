@@ -93,6 +93,36 @@ def test_a_year_tab_name_alone_cannot_promote_an_old_reporting_period():
     assert workbook_observations(content.getvalue(),'2025')==({},[])
 
 
+def test_selected_workbook_year_clears_other_old_sheet_financial_fields_only():
+    async def run():
+        content=workbook();repo=MemoryRepository()
+        document=dict(document_type='SCHEDULE_A',file_name='years.xlsx',s3_key='stored',
+            source_sha256=hashlib.sha256(content).hexdigest(),filing_year='2025')
+        filing=await repo.create_filing(Filing(file_name='years.xlsx',content_type='application/octet-stream',
+            file_size=len(content),s3_key='stored',package_documents=[document]))
+        def field(key,value,page=1,**kw):
+            return ExtractedField(filing_id=filing.id,source_field_name=key,normalized_field_name=key,
+                mapped_rule_key=key,form_type=FormType.SCHEDULE_A,source_document_type='SCHEDULE_A',
+                value=value,proposed_value=value,page=page,**kw)
+        fields=await repo.add_fields([
+            field(PREFIX+'1f_policy_year_beginning_date','05/01/2017'),
+            field('schedule_a_part_iii_9c_1_h_total_retention','2759.88',source_text='2017-18 Period Total: 2759.88'),
+            field('schedule_a_part_iii_9b_1_claims_paid','17.50'),
+            field('schedule_a_part_iii_9c_1_d_other_expenses','30.00',page=2),
+            field('schedule_a_part_iii_9b_4_claims_charged','21.00',status=ExtractedFieldStatus.EDITED),
+        ])
+        with patch('app.services.storage.StorageService.load_pdf',return_value=content):
+            _,after=await recover_stored_source_roles(repo,filing,fields)
+        assert after[0].value=='01/01/2025'
+        for old in after[1:3]:
+            assert old.value==old.proposed_value==''
+            assert old.status==ExtractedFieldStatus.MISSING
+            assert old.page==2 and old.source_text is None
+        assert after[3].value=='30.00'  # Already sourced from the selected year.
+        assert after[4].value=='21.00'  # Explicit reviewer choice remains intact.
+    asyncio.run(run())
+
+
 def test_one_retained_optical_read_can_recover_a_labelled_group_number_without_claiming_verification():
     from app.services.source_role_recovery import recover_optical_roles,CONTRACT
     async def run():
