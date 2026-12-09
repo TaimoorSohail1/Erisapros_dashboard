@@ -604,7 +604,16 @@ class FTWAutomationService:
                         next_action="RETRY_AFTER_CURRENT_QUERY", audit_event="FTW_GROUP_PLAN_IDENTITY_CHANGED",
                     )
                 review = refreshed
-            return await self._run_with_process_lock(filing_id, review=review)
+            decision = await self._run_with_process_lock(filing_id, review=review)
+            if (self.settings.ftw_attachment_count_sync_enabled and self.settings.ftw_automation_enabled
+                    and self.settings.ftw_automation_auto_send_enabled
+                    and decision.status in {FTWAutomationStatus.COMPLETED, FTWAutomationStatus.SAFE_TO_SEND, FTWAutomationStatus.ACTION_NEEDED}):
+                await self.review_service.maintain_attachment_count(
+                    filing_id, repo=self.repo, settings=self.settings,
+                    owned_plan_key=plan_key if plan_lease_acquired else None,
+                    owned_plan_lease_id=lease_id if plan_lease_acquired else None,
+                )
+            return decision
         finally:
             if plan_key and plan_lease_acquired:
                 await self.repo.release_ftw_plan_lease(plan_key, lease_id)

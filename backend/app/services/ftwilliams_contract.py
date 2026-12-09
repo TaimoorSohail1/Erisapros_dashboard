@@ -31,6 +31,8 @@ class FTWPayloadValidationError(ValueError):
 
 
 FORM_5500_ALLOWED_UPDATE_TAGS = set(FORM_5500_UPDATE_TAGS_BY_RULE.values()) | {
+    # Verified count-only writes/read-back on the disposable 2025 FTW plan.
+    "NumSchAAttachedCnt",
     # Structured components emitted by the dashboard's combined sponsor-address rule.
     "SDAddressLine2",
     "SDCity",
@@ -90,6 +92,7 @@ DATE_TAGS = {
 }
 
 INTEGER_TAGS = {
+    "NumSchAAttachedCnt",
     "TotPartcpBoyCnt",
     "SubtlActRtdSepCnt",
     "TotActPartcpBoyCnt",

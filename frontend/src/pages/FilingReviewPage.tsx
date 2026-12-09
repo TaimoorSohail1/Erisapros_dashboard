@@ -26,6 +26,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "../router";
 import { ftwWorkflowStep } from "../ftwWorkflowStep";
 import { sentExtractionWarnings } from "../sentExtractionWarnings";
+import { AttachmentCountNotice } from "../ui/AttachmentCountNotice";
 import { brokerMatchChoices, brokerCurrentRows, type BrokerMatchChoice } from "../brokerMatchChoices";
 import { useDialogFocus } from "../ui/useDialogFocus";
 import {
@@ -1274,6 +1275,7 @@ export function FilingReviewPage() {
       {toast ? <ReviewToastMessage toast={toast} onClose={() => setToast(null)} /> : null}
 
       <main className="approval-workspace">
+        <AttachmentCountNotice status={filing.ftw_review?.schedule_a_attachment_count} />
         <div className="workflow-command-center">
           <AutomationWorkflowNotice
             filing={filing}

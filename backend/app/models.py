@@ -1182,7 +1182,18 @@ class FTWilliamsUpdateReceipt(BaseModel):
     ftw_plan_url: str | None = None
 
 
+class FTWAttachmentCountStatus(BaseModel):
+    state: Literal['NOT_CHECKED', 'PENDING', 'VERIFIED', 'UNAVAILABLE'] = 'NOT_CHECKED'
+    current_count: str | None = None
+    expected_count: int | None = None
+    reason: str | None = None
+    attempted: bool = False
+    verified_at: datetime | None = None
+    inventory_sha256: str | None = None
+
+
 class FTWilliamsReview(BaseModel):
+    schedule_a_attachment_count: FTWAttachmentCountStatus | None = None
     decision_policy_version: str | None = None
     update_progress: Literal['PENDING', 'PARTIAL', 'COMPLETE'] = 'PENDING'
     source_context_sha256: str | None = None

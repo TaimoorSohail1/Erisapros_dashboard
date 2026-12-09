@@ -12506,6 +12506,21 @@ td { border-top: 1px solid #dce3ea; padding: 12px 16px; vertical-align: top; }
   width: fit-content;
 }
 
+.attachment-count-note {
+  align-items: baseline;
+  background: #f8fafc;
+  border: 1px solid #dce3ea;
+  border-radius: 8px;
+  color: #52647a;
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 12px;
+  gap: 5px 12px;
+  padding: 10px 14px;
+}
+
+.attachment-count-note.verified { color: #047857; }
+
 .workflow-dialog .workflow-result-list .verification-result-copy {
   display: grid;
   flex: 1;
