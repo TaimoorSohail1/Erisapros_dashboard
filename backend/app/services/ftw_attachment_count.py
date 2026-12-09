@@ -8,7 +8,7 @@ import json
 import xml.etree.ElementTree as ET
 from uuid import uuid4
 
-from app.models import AuditLog, FormType, FTWAttachmentCountStatus, FTWilliamsQueryRequest
+from app.models import AuditLog, FilingStatus, FormType, FTWAttachmentCountStatus, FTWilliamsQueryRequest
 from app.services.ftwilliams_contract import normalize_ftw_update_value
 
 
@@ -134,7 +134,8 @@ class AttachmentCountService:
             return None
         filing = await self.repo.get_filing(filing_id)
         review = await self.repo.get_ftwilliams_review(filing_id)
-        if not filing or not review or str(filing.status) in {'DELETED', 'SUPERSEDED', 'REJECTED'}:
+        inactive = {FilingStatus.DELETED, FilingStatus.SUPERSEDED, FilingStatus.REJECTED}
+        if not filing or not review or filing.status in inactive:
             return None
         # Respect evaluation-only runs, split-source validity and import ownership.
         if await self.repo.validation_hold_for_filing(filing_id):
@@ -150,7 +151,9 @@ class AttachmentCountService:
             await assert_import_not_refreshing(self.repo, filing_id)
             await assert_filing_mutations_allowed(filing_id, self.repo)
             source = await self.repo.get_filing(filing_id)
-            if not source or is_qa_scoped(source, self.settings):
+            if not source or source.status in inactive:
+                raise CountUnavailable('This filing is no longer active; no count update was sent.')
+            if is_qa_scoped(source, self.settings):
                 raise CountUnavailable('Count maintenance is excluded from scoped QA sources.')
 
         try:
