@@ -162,6 +162,26 @@ class AttachmentCountTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await service.sync(f.id)).state,'UNAVAILABLE')
         self.assertEqual(vendor.writes,[])
 
+    async def test_refreshing_or_deleted_filing_does_not_send_count(self):
+        from app.models import FilingStatus
+        for action in ['refresh','delete']:
+            vendor=Vendor();service,repo,f,r=await self.setup_case(vendor)
+            original=vendor.run_query
+            async def changes(payload):
+                result=await original(payload)
+                if action=='refresh': f.import_reprocessing_job_id='new-import'
+                else: f.status=FilingStatus.DELETED
+                return result
+            vendor.run_query=changes
+            self.assertEqual((await service.sync(f.id)).state,'UNAVAILABLE')
+            self.assertEqual(vendor.writes,[])
+
+    async def test_qa_bound_sources_never_receive_independent_count_writes(self):
+        vendor=Vendor();service,repo,f,r=await self.setup_case(vendor)
+        f.qa_run_binding={'run_id':'closed-private-qa'}
+        self.assertEqual((await service.sync(f.id)).state,'UNAVAILABLE')
+        self.assertEqual(vendor.writes,[])
+
     async def test_automation_noop_still_repairs_count_without_resending_fields(self):
         from types import MethodType
         from app.services.ftwilliams_review import FTWilliamsReviewService
