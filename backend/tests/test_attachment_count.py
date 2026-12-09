@@ -182,6 +182,23 @@ class AttachmentCountTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await service.sync(f.id)).state,'UNAVAILABLE')
         self.assertEqual(vendor.writes,[])
 
+    async def test_inactive_sources_never_query_or_write_count(self):
+        from app.models import FilingStatus
+        for status in [FilingStatus.DELETED,FilingStatus.SUPERSEDED,FilingStatus.REJECTED]:
+            vendor=Vendor();vendor.fail_query=True
+            service,repo,f,r=await self.setup_case(vendor);f.status=status
+            self.assertIsNone(await service.sync(f.id));self.assertEqual(vendor.writes,[])
+
+    async def test_rejection_during_inventory_prevents_count_send(self):
+        from app.models import FilingStatus
+        vendor=Vendor();service,repo,f,r=await self.setup_case(vendor)
+        original=vendor.run_query
+        async def rejects(payload):
+            result=await original(payload);f.status=FilingStatus.REJECTED;return result
+        vendor.run_query=rejects
+        self.assertEqual((await service.sync(f.id)).state,'UNAVAILABLE')
+        self.assertEqual(vendor.writes,[])
+
     async def test_automation_noop_still_repairs_count_without_resending_fields(self):
         from types import MethodType
         from app.services.ftwilliams_review import FTWilliamsReviewService
