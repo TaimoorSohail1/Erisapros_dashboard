@@ -141,13 +141,20 @@ class AttachmentCountService:
             return None
         from app.services.automation_validation import assert_filing_mutations_allowed
         from app.services.import_outbox import assert_import_not_refreshing
+        from app.services.ftw_qa_guard import is_qa_scoped
         from app.services.ftwilliams_automation import FTWAutomationPolicy
         state = FTWAttachmentCountStatus(state='UNAVAILABLE')
         lease_id, acquired = owned_plan_lease_id or str(uuid4()), False
         key = self.plan_key(review)
-        try:
+        async def authorize_source():
             await assert_import_not_refreshing(self.repo, filing_id)
             await assert_filing_mutations_allowed(filing_id, self.repo)
+            source = await self.repo.get_filing(filing_id)
+            if not source or is_qa_scoped(source, self.settings):
+                raise CountUnavailable('Count maintenance is excluded from scoped QA sources.')
+
+        try:
+            await authorize_source()
             if (not review.current_query_success or review.current_query_complete is not True
                     or not review.current_year_exists or review.bring_forward_required or review.active_failure):
                 raise CountUnavailable('The current-year destination must be confirmed before maintaining its count.')
@@ -177,8 +184,7 @@ class AttachmentCountService:
                     raise CountUnavailable('FT Williams has not confirmed this Form 5500 is editable.')
                 # Recheck source/destination authorization immediately before the
                 # count-only write. Neither scalar nor broker payload is included.
-                await assert_import_not_refreshing(self.repo, filing_id)
-                await assert_filing_mutations_allowed(filing_id, self.repo)
+                await authorize_source()
                 current = await self.repo.get_ftwilliams_review(filing_id)
                 if not current or self._identity(current) != identity or self.plan_key(current) != key:
                     raise CountUnavailable('The confirmed destination changed before count maintenance.')

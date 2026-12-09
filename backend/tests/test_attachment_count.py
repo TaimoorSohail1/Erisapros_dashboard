@@ -176,6 +176,12 @@ class AttachmentCountTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await service.sync(f.id)).state,'UNAVAILABLE')
             self.assertEqual(vendor.writes,[])
 
+    async def test_qa_bound_sources_never_receive_independent_count_writes(self):
+        vendor=Vendor();service,repo,f,r=await self.setup_case(vendor)
+        f.qa_run_binding={'run_id':'closed-private-qa'}
+        self.assertEqual((await service.sync(f.id)).state,'UNAVAILABLE')
+        self.assertEqual(vendor.writes,[])
+
     async def test_automation_noop_still_repairs_count_without_resending_fields(self):
         from types import MethodType
         from app.services.ftwilliams_review import FTWilliamsReviewService
