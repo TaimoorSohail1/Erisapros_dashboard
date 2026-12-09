@@ -11,7 +11,9 @@ The global capability is independently controlled by
 `FTW_ATTACHMENT_COUNT_SYNC_ENABLED` (default false). The accepted release scope
 includes enabling this flag after disposable-plan write/read-back proof. Existing
 automation controls, target/account restrictions and source validation holds stay
-in effect. There is no new public write endpoint or bulk historical migration.
+in effect. Scoped private QA sources cannot receive independent count writes.
+Active re-imports and mid-query deletions also prevent count writes. There is no
+new public write endpoint or bulk historical migration.
 
 Maintenance runs after ordinary automation/manual sends, including verified
 no-ops, under the shared database plan/year lease. It renews the unexpired lease
@@ -32,11 +34,13 @@ does not add a periodic historical retry job.
 
 ## Validation and rollout
 
-- Sixteen focused tests cover blank/wrong/matching counts, confirmed zero,
+- Eighteen focused tests cover blank/wrong/matching counts, confirmed zero,
   duplicate policy identities, gaps and slots above 20, incomplete inventories,
   lock/target changes, concurrent filings, vendor rejection, lost acknowledgement,
-  validation-only holds and automatic/manual integration.
-- Full backend suite: 1,352 tests passed, 33 skipped. Review/dashboard/field-rule/
+  validation-only and private QA holds, concurrent re-import/deletion and
+  automatic/manual integration.
+- Full backend baseline: 1,353 tests passed, 33 skipped, followed by all eighteen
+  focused tests after the final QA-source guard. Review/dashboard/field-rule/
   ShareFile/agent UI checks, polling checks, production build and built-app smoke
   test passed.
 - Disposable 2025 FT Williams plan accepted count one and zero and returned exact
