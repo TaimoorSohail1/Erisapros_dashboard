@@ -300,6 +300,7 @@ class Repository:
     async def try_acquire_automation_lease(self, filing_id: str, lease_id: str, seconds: int) -> bool: ...
     async def release_automation_lease(self, filing_id: str, lease_id: str) -> None: ...
     async def try_acquire_ftw_plan_lease(self, plan_key: str, lease_id: str, seconds: int) -> bool: ...
+    async def renew_ftw_plan_lease(self, plan_key: str, lease_id: str, seconds: int) -> bool: ...
     async def release_ftw_plan_lease(self, plan_key: str, lease_id: str) -> None: ...
     async def add_fields(self, fields: list[ExtractedField]) -> list[ExtractedField]: ...
     async def replace_fields(self, filing_id: str, fields: list[ExtractedField]) -> list[ExtractedField]: ...
@@ -342,6 +343,7 @@ class Repository:
     async def get_ftwilliams_review(self, filing_id: str) -> FTWilliamsReview | None: ...
     async def get_ftwilliams_reviews_by_filing_ids(self, filing_ids: set[str]) -> list[FTWilliamsReview]: ...
     async def upsert_ftwilliams_review(self, review: FTWilliamsReview) -> FTWilliamsReview: ...
+    async def save_ftw_attachment_count(self, filing_id: str, status: dict) -> None: ...
     async def get_ftwilliams_schema(self, cache_key: str) -> FTWilliamsSchemaSnapshot | None: ...
     async def upsert_ftwilliams_schema(self, snapshot: FTWilliamsSchemaSnapshot) -> FTWilliamsSchemaSnapshot: ...
     async def get_ftwilliams_plan_mapping(
@@ -1005,6 +1007,14 @@ class MongoRepository(Repository):
             return False
         return bool(doc and doc.get("lease_id") == lease_id)
 
+    async def renew_ftw_plan_lease(self, plan_key: str, lease_id: str, seconds: int) -> bool:
+        now = datetime.utcnow()
+        result = await self.db.ftw_automation_plan_leases.update_one(
+            {"_id": plan_key, "lease_id": lease_id, "expires_at": {"$gt": now}},
+            {"$set": {"expires_at": now + timedelta(seconds=max(30, seconds)), "updated_at": now}},
+        )
+        return bool(result.matched_count)
+
     async def release_ftw_plan_lease(self, plan_key: str, lease_id: str) -> None:
         await self.db.ftw_automation_plan_leases.update_one(
             {"_id": plan_key, "lease_id": lease_id},
@@ -1419,6 +1429,11 @@ class MongoRepository(Repository):
             return_document=ReturnDocument.AFTER,
         )
         return from_mongo(doc, FTWilliamsReview)
+
+    async def save_ftw_attachment_count(self, filing_id: str, status: dict) -> None:
+        await self.db.ftwilliams_reviews.update_one(
+            {"filing_id": filing_id}, {"$set": {"schedule_a_attachment_count": status, "updated_at": datetime.utcnow()}},
+        )
 
     async def get_ftwilliams_schema(self, cache_key: str) -> FTWilliamsSchemaSnapshot | None:
         doc = await self.db.ftwilliams_schemas.find_one({"cache_key": cache_key})
@@ -2290,6 +2305,14 @@ class MemoryRepository(Repository):
         )
         return True
 
+    async def renew_ftw_plan_lease(self, plan_key: str, lease_id: str, seconds: int) -> bool:
+        now = datetime.utcnow()
+        current = self.ftw_automation_plan_leases.get(plan_key)
+        if not current or current[0] != lease_id or current[1] <= now:
+            return False
+        self.ftw_automation_plan_leases[plan_key] = (lease_id, now + timedelta(seconds=max(30, seconds)))
+        return True
+
     async def release_ftw_plan_lease(self, plan_key: str, lease_id: str) -> None:
         current = self.ftw_automation_plan_leases.get(plan_key)
         if current and current[0] == lease_id:
@@ -2538,6 +2561,13 @@ class MemoryRepository(Repository):
         review.updated_at = datetime.utcnow()
         self.ftwilliams_reviews[review.filing_id] = review
         return review
+
+    async def save_ftw_attachment_count(self, filing_id: str, status: dict) -> None:
+        from app.models import FTWAttachmentCountStatus
+        review = self.ftwilliams_reviews.get(filing_id)
+        if review:
+            review.schedule_a_attachment_count = FTWAttachmentCountStatus(**status)
+            review.updated_at = datetime.utcnow()
 
     async def get_ftwilliams_plan_mapping(
         self,

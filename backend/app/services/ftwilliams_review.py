@@ -758,6 +758,7 @@ class FTWilliamsReviewService:
         from app.services.schedule_a_group_workflow import source_group_matching_fields
         matching_fields=source_group_matching_fields(fields,filing.schedule_a_source_group.benefit if filing.schedule_a_source_group else None)
         review = FTWilliamsReview(
+            schedule_a_attachment_count=existing_review.schedule_a_attachment_count if existing_review else None,
             decision_policy_version=POLICY_VERSION,
             update_progress=existing_review.update_progress if existing_review else 'PENDING',
             filing_id=filing_id,
@@ -2247,15 +2248,42 @@ class FTWilliamsReviewService:
         if not filing:
             raise ValueError("Filing not found")
         selected_ids = payload.selected_field_ids or []
-        return await self.approve_and_update(
-            filing_id,
-            reason=payload.reason,
-            send_to_ftw=True,
-            refresh_current_before_update=payload.refresh_current_before_update,
-            run_edit_checks=payload.run_edit_checks,
-            selected_field_ids=selected_ids,
-            include_broker_updates=payload.include_broker_updates,
-        )
+        from app.services.ftw_attachment_count import AttachmentCountService
+        settings = get_settings()
+        current = await repo.get_ftwilliams_review(filing_id)
+        key = AttachmentCountService.plan_key(current) if current else None
+        lease_id = str(uuid4())
+        acquired = False
+        if settings.ftw_attachment_count_sync_enabled and key:
+            acquired = await repo.try_acquire_ftw_plan_lease(key, lease_id, settings.ftw_automation_lease_seconds)
+            if not acquired:
+                raise ValueError('Another update is processing this FT Williams plan year. Please retry after it finishes.')
+        try:
+            result = await self.approve_and_update(
+                filing_id, reason=payload.reason, send_to_ftw=True,
+                refresh_current_before_update=payload.refresh_current_before_update,
+                run_edit_checks=payload.run_edit_checks, selected_field_ids=selected_ids,
+                include_broker_updates=payload.include_broker_updates,
+            )
+            if result and result.update_verification_success and settings.ftw_attachment_count_sync_enabled:
+                await self.maintain_attachment_count(filing_id, repo=repo, settings=settings,
+                                                     owned_plan_key=key if acquired else None,
+                                                     owned_plan_lease_id=lease_id if acquired else None)
+                result = await repo.get_ftwilliams_review(filing_id) or result
+            return result
+        finally:
+            if acquired:
+                await repo.release_ftw_plan_lease(key, lease_id)
+
+    async def maintain_attachment_count(self, filing_id, *, repo, settings, owned_plan_key=None, owned_plan_lease_id=None):
+        # Count maintenance is independent of already verified ordinary/broker
+        # updates. A database or vendor failure must not relabel those as failed.
+        from app.services.ftw_attachment_count import AttachmentCountService
+        try:
+            return await AttachmentCountService(repo, self, settings).sync(
+                filing_id, owned_plan_key=owned_plan_key, owned_plan_lease_id=owned_plan_lease_id)
+        except Exception:
+            return None
 
     async def dismiss_active_failure(self, filing_id: str, reason: str) -> FTWilliamsReview:
         repo = get_repository()

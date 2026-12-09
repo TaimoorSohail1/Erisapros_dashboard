@@ -482,6 +482,15 @@ export interface FTWilliamsUpdateReceipt {
 }
 
 export interface FTWilliamsReview {
+  schedule_a_attachment_count?: {
+    state: "NOT_CHECKED" | "PENDING" | "VERIFIED" | "UNAVAILABLE";
+    current_count?: string | null;
+    expected_count?: number | null;
+    reason?: string | null;
+    attempted?: boolean;
+    verified_at?: string | null;
+    inventory_sha256?: string | null;
+  } | null;
   decision_policy_version?: string | null;
   update_progress?: "PENDING" | "PARTIAL" | "COMPLETE";
   broker_updates_pending?: boolean;
