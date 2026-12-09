@@ -140,11 +140,13 @@ class AttachmentCountService:
         if await self.repo.validation_hold_for_filing(filing_id):
             return None
         from app.services.automation_validation import assert_filing_mutations_allowed
+        from app.services.import_outbox import assert_import_not_refreshing
         from app.services.ftwilliams_automation import FTWAutomationPolicy
         state = FTWAttachmentCountStatus(state='UNAVAILABLE')
         lease_id, acquired = owned_plan_lease_id or str(uuid4()), False
         key = self.plan_key(review)
         try:
+            await assert_import_not_refreshing(self.repo, filing_id)
             await assert_filing_mutations_allowed(filing_id, self.repo)
             if (not review.current_query_success or review.current_query_complete is not True
                     or not review.current_year_exists or review.bring_forward_required or review.active_failure):
@@ -175,6 +177,7 @@ class AttachmentCountService:
                     raise CountUnavailable('FT Williams has not confirmed this Form 5500 is editable.')
                 # Recheck source/destination authorization immediately before the
                 # count-only write. Neither scalar nor broker payload is included.
+                await assert_import_not_refreshing(self.repo, filing_id)
                 await assert_filing_mutations_allowed(filing_id, self.repo)
                 current = await self.repo.get_ftwilliams_review(filing_id)
                 if not current or self._identity(current) != identity or self.plan_key(current) != key:
