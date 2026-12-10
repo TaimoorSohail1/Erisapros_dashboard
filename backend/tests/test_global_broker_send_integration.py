@@ -65,6 +65,73 @@ class AutomaticBrokerSendTests(unittest.IsolatedAsyncioTestCase):
             FTWilliamsSendUpdateRequest(selected_field_ids=[], include_broker_updates=True))
         self.assertEqual(len(self.vendor.sent), count)
 
+    async def test_unique_recipient_address_change_sends_without_approval_and_is_idempotent(self):
+        self.vendor.brokers['2']['Broker'][0].update(
+            NameXX='ALLIANT INSURANCE SERVICES INC', AddressLine1XX='916 MAIN ST',
+            CityXX='VANCOUVER', StateXX='WA', ZipCodeXX='98660', CommPdAmtXX='0', FeesPdAmtXX='0')
+        source = self.row.model_copy(deep=True, update={
+            'name': 'ALLIANT INS SERVICES INC', 'address_line_1': '701 B ST FLR 6',
+            'city': 'SAN DIEGO', 'state': 'CA', 'zip_code': '92101',
+            'commission_total': '4796.98', 'fee_total': '0'})
+        original = source.model_dump(mode='json')
+        preserved = deepcopy(self.vendor.brokers['2']['Broker'][1:])
+        await self.repo.update_filing(self.filing.id, {'schedule_a_broker_rows': [source]})
+        fresh = await self.service.prepare_review(self.filing.id, send_queries=True)
+        self.assertTrue(fresh.broker_updates_pending, fresh.schedule_a_broker_roster.merge_actions)
+        result = await self.service.send_approved_update(self.filing.id,
+            FTWilliamsSendUpdateRequest(selected_field_ids=[], include_broker_updates=True))
+        self.assertTrue(result.update_verification_success, result.error_message)
+        self.assertTrue(result.broker_update_verified)
+        saved = self.vendor.brokers['2']['Broker']
+        self.assertEqual(saved[0]['CommPdAmtXX'], '4797')  # Existing FTW whole-dollar contract.
+        self.assertEqual(saved[0]['CityXX'], 'SAN DIEGO')
+        self.assertEqual(saved[0]['StateXX'], 'CA')
+        self.assertEqual(saved[0]['NewVendorFieldXX'], 'preserve')
+        self.assertEqual(saved[1:], preserved)
+        stored = await self.repo.get_filing(self.filing.id)
+        self.assertEqual(stored.schedule_a_broker_rows[0].model_dump(mode='json'), original)
+        refreshed = await self.service.prepare_review(self.filing.id, send_queries=True)
+        self.assertFalse(refreshed.broker_updates_pending)
+        count = len(self.vendor.sent)
+        await self.service.send_approved_update(self.filing.id,
+            FTWilliamsSendUpdateRequest(selected_field_ids=[], include_broker_updates=True))
+        self.assertEqual(len(self.vendor.sent), count)
+
+    async def test_separate_payments_for_one_recipient_are_combined_before_send_and_readback(self):
+        self.vendor.brokers['2']['Broker'][0].update(
+            NameXX='CENTRO BENEFITS RESEARCH LLC', AddressLine1XX='325 N KIRKWOOD ROAD',
+            AddressLine2XX='SUITE 300', CityXX='KIRKWOOD', StateXX='MO', ZipCodeXX='63122')
+        commission = self.row.model_copy(deep=True, update={
+            'name': 'CENTRO BENEFITS RESEARCH LLC', 'address_line_1': '24500 CHAGRIN BLVD STE 365',
+            'city': 'BEACHWOOD', 'state': 'OH', 'zip_code': '44122-5646',
+            'commission_total': '7484', 'fee_total': '0'})
+        fees = commission.model_copy(deep=True, update={'commission_total': '0', 'fee_total': '1497'})
+        original = [row.model_dump(mode='json') for row in [commission, fees]]
+        preserved = deepcopy(self.vendor.brokers['2']['Broker'][1:])
+        await self.repo.update_filing(self.filing.id, {'schedule_a_broker_rows': [commission, fees]})
+        fresh = await self.service.prepare_review(self.filing.id, send_queries=True)
+        self.assertTrue(fresh.broker_updates_pending, fresh.schedule_a_broker_roster.merge_actions)
+        result = await self.service.send_approved_update(self.filing.id,
+            FTWilliamsSendUpdateRequest(selected_field_ids=[], include_broker_updates=True))
+        self.assertTrue(result.update_verification_success, result.error_message)
+        saved = self.vendor.brokers['2']['Broker']
+        self.assertEqual(len(saved), 2)
+        self.assertEqual(saved[0]['CommPdAmtXX'], '7484')
+        self.assertEqual(saved[0]['FeesPdAmtXX'], '1497')
+        self.assertEqual(saved[0]['CityXX'], 'BEACHWOOD')
+        self.assertEqual(saved[0].get('AddressLine2XX'), '')
+        self.assertEqual(saved[0]['NewVendorFieldXX'], 'preserve')
+        self.assertEqual(saved[1:], preserved)
+        stored = await self.repo.get_filing(self.filing.id)
+        self.assertEqual([r.model_dump(mode='json') for r in stored.schedule_a_broker_rows], original)
+        refreshed = await self.service.prepare_review(self.filing.id, send_queries=True)
+        self.assertFalse(refreshed.broker_updates_pending)
+        self.assertTrue(refreshed.broker_update_verified)
+        count = len(self.vendor.sent)
+        await self.service.send_approved_update(self.filing.id,
+            FTWilliamsSendUpdateRequest(selected_field_ids=[], include_broker_updates=True))
+        self.assertEqual(len(self.vendor.sent), count)
+
     async def test_legacy_flat_source_has_one_structured_send_and_verified_receipt(self):
         await self.repo.update_filing(self.filing.id, {'schedule_a_broker_rows': [], 'schedule_a_broker_roster': None})
         await self.repo.add_fields([ExtractedField(filing_id=self.filing.id, source_field_name=suffix,
@@ -76,6 +143,30 @@ class AutomaticBrokerSendTests(unittest.IsolatedAsyncioTestCase):
             FTWilliamsSendUpdateRequest(selected_field_ids=[], include_broker_updates=True))
         self.assertTrue(result.update_verification_success, result.error_message)
         self.assertIsNotNone(result.update_receipt)
+
+    async def test_new_recipient_payment_parts_create_one_row_and_do_not_duplicate_on_retry(self):
+        source = self.row.model_copy(deep=True, update={
+            'name': 'NEW BENEFITS LLC', 'address_line_1': '100 MAIN ST',
+            'city': 'ATLANTA', 'state': 'GA', 'zip_code': '30339',
+            'commission_total': '100.25', 'fee_total': '0'})
+        fees = source.model_copy(deep=True, update={'commission_total': '0', 'fee_total': '25.25'})
+        preserved = deepcopy(self.vendor.brokers['2']['Broker'])
+        await self.repo.update_filing(self.filing.id, {'schedule_a_broker_rows': [source, fees]})
+        await self.service.prepare_review(self.filing.id, send_queries=True)
+        result = await self.service.send_approved_update(self.filing.id,
+            FTWilliamsSendUpdateRequest(selected_field_ids=[], include_broker_updates=True))
+        self.assertTrue(result.update_verification_success, result.error_message)
+        saved = self.vendor.brokers['2']['Broker']
+        self.assertEqual(saved[:2], preserved)
+        self.assertEqual(len(saved), 3)
+        self.assertEqual(saved[2]['CommPdAmtXX'], '100')
+        self.assertEqual(saved[2]['FeesPdAmtXX'], '25')
+        refreshed = await self.service.prepare_review(self.filing.id, send_queries=True)
+        self.assertFalse(refreshed.broker_updates_pending)
+        count = len(self.vendor.sent)
+        await self.service.send_approved_update(self.filing.id,
+            FTWilliamsSendUpdateRequest(selected_field_ids=[], include_broker_updates=True))
+        self.assertEqual(len(self.vendor.sent), count)
         refreshed = await self.service.prepare_review(self.filing.id, send_queries=True)
         self.assertTrue(refreshed.broker_update_verified)
         self.assertFalse(refreshed.broker_updates_pending)
