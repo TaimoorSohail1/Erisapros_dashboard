@@ -77,6 +77,23 @@ Broker purpose describes the service; it does not invalidate already explicit
 Commission and Fees buckets. Typed payment columns retain their actual source
 organization codes, including service administrators.
 
+## Recipient moves and separate payments
+
+In automatic MERGE mode, a uniquely named recipient in both usable source and
+complete current rosters may update its prior address. This fallback uses the
+existing canonical name aliases, never amounts or row order. Multiple offices
+remain separate; ambiguous recipients are skipped while independent updates
+continue. Manual matching defaults and explicit reviewer bindings are retained.
+
+Combine separate source payments only when full canonical source name, address,
+city, state, ZIP and organization code identify the same recipient. Group before
+wire name truncation. Sum exact decimal amounts before the existing FTW numeric
+conversion; deduplicate repeated observations by physical source page/cell ID,
+not equal amounts. Original source rows, evidence and source-index actions remain
+available. Unusable payments are excluded individually. The final merged XML
+continues to own pending detection and readback, so retrying cannot add a duplicate
+recipient or overwrite one payment component with another.
+
 ## Validation
 
 Regression coverage must include source priority, real FTW conflicts, zero/empty,

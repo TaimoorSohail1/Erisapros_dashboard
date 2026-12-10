@@ -27,6 +27,7 @@ def match_schedule_a_brokers(
     *,
     decisions: Mapping[int, Mapping[str, object]] | None = None,
     use_payment_identity: bool = True,
+    allow_unique_address_change: bool = False,
 ) -> list[ScheduleABrokerMatch]:
     """Match extracted brokers to FT rows without relying on row order."""
     decisions = decisions or {}
@@ -163,6 +164,17 @@ def match_schedule_a_brokers(
         elif len(address_matches) == 1:
             selected = address_matches[0]
             reason = "Matched by a unique exact broker address."
+        if selected is None and allow_unique_address_change:
+            # A move does not create a new recipient. This fallback requires a
+            # unique identity in BOTH complete rosters, not merely the rows left
+            # after another source row consumed a possible destination.
+            name_key = _broker_name_key(row.name)
+            source_count = sum(_broker_name_key(source.name) == name_key for source in extracted_rows)
+            current_candidates = [index for index, current in enumerate(normalized_current)
+                                  if name_key and _broker_name_key(current.name) == name_key]
+            if source_count == 1 and len(current_candidates) == 1 and current_candidates[0] in available:
+                selected = current_candidates[0]
+                reason = "Matched a unique recipient by name; source address replaces the prior address."
         duplicate_candidates = identity_matches or name_matches or address_matches
         if (
             selected is None
@@ -547,6 +559,8 @@ def _broker_address_key(row: ScheduleABrokerRow) -> str:
         "ROAD": "RD",
         "AVENUE": "AVE",
         "BOULEVARD": "BLVD",
+        "PARKWAY": "PKWY",
+        "DRIVE": "DR",
     }
     words = re.findall(r"[A-Z0-9]+", text)
     return "".join(aliases.get(word, word) for word in words)
