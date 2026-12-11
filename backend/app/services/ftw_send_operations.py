@@ -45,17 +45,17 @@ class FTWSendOperations:
 
     async def _context(self, filing_id, payload):
         from app.services.ftwilliams_review import FTWilliamsReviewService
-        filing = await self.repo.get_filing(filing_id)
+        filing,review,source_fields = await asyncio.gather(self.repo.get_filing(filing_id),
+            self.repo.get_ftwilliams_review(filing_id),self.repo.list_fields(filing_id))
         if not filing or filing.status in {'DELETED', 'SUPERSEDED'}:
             raise HTTPException(404, 'Filing not found')
         if filing.schedule_a_group_ids or filing.schedule_a_grouping_state:
             raise HTTPException(409, 'Choose an individual Schedule A before sending.')
         if filing.import_reprocessing_job_id:
             raise HTTPException(409, 'The source is being refreshed. Retry after processing finishes.')
-        review = await self.repo.get_ftwilliams_review(filing_id)
         if not review:
             raise HTTPException(409, 'Refresh FT Williams data before sending.')
-        fields = {f.id:f for f in await self.repo.list_fields(filing_id)}
+        fields = {f.id:f for f in source_fields}
         selected = payload.selected_field_ids or []
         if any(fid not in fields for fid in selected):
             raise HTTPException(409, 'A selected field no longer exists. Refresh before sending.')

@@ -120,6 +120,18 @@ class SharedWorksheetDecisionTests(unittest.IsolatedAsyncioTestCase):
                 result=await service.apply(filing,fields,{**target,**delta},self.vendor.parent,{},current_complete=True)
                 self.assertIsNone(next(f for f in result if f.id==other.id).shared_decision_id)
 
+    async def test_schedule_a_mirror_can_share_only_when_it_agrees_with_the_worksheet(self):
+        from app.services.shared_worksheet_decisions import SharedWorksheetDecisions
+        field,_,_=await self.scenario()
+        review=await self.repo.get_ftwilliams_review(self.filing.id)
+        row=next(r for r in review.fields if r.field_id==field.id)
+        row.selected_source='SCHEDULE_A'
+        filing=await self.repo.get_filing(self.filing.id)
+        payload=FieldEditRequest(proposed_value='NEW SPONSOR LLC')
+        self.assertIsNotNone(SharedWorksheetDecisions.capture(filing,field,review,payload))
+        row.proposed_value='CARRIER ONLY VALUE'
+        self.assertIsNone(SharedWorksheetDecisions.capture(filing,field,review,payload))
+
     async def test_keep_current_once_reuses_choice_but_changed_vendor_value_needs_fresh_choice(self):
         field,sibling,other=await self.scenario()
         await update_field(self.filing.id,field.id,FieldEditRequest(proposed_value='OLD SPONSOR LLC',decision='KEEP_CURRENT'))

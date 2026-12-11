@@ -102,13 +102,16 @@ class SharedWorksheetDecisions:
         key = _canonical(field)
         # Carrier-specific source readings cannot establish a worksheet-wide
         # decision. A same-value worksheet mirror can reuse one later.
-        if not key or field.source_document_type != 'PLAN_WORKSHEET' or field.selected_source=='SCHEDULE_A':
+        if not key or field.source_document_type != 'PLAN_WORKSHEET':
             return None
         target = {'ftw_customer_id':review.ftw_customer_id,'ftw_plan_id':review.ftw_plan_id,'year':review.year}
         scope = _scope(filing,target)
         row = next((r for r in review.fields if r.field_id == field.id),None)
-        if not scope or not row or row.selected_source=='SCHEDULE_A' or not row.current_value.strip() or not row.proposed_value.strip():
+        if not scope or not row or not row.current_value.strip() or not row.proposed_value.strip():
             return None
+        if ((field.selected_source=='SCHEDULE_A' or row.selected_source=='SCHEDULE_A')
+                and values_meaningfully_different(field.value,row.proposed_value,tag=resolve_ftw_tag(field))):
+            return None  # A carrier-only override is not a shared worksheet choice.
         return {'scope':scope,'rule_key':key,'source_value':row.proposed_value,'current_value':row.current_value,
             'choice':payload.decision,'approved_value':payload.proposed_value,'origin_filing_id':filing.id,
             'origin_field_id':field.id,'actor':actor or {},'created_at':datetime.utcnow()}
