@@ -112,7 +112,7 @@ class SharedWorksheetDecisions:
         if ((field.selected_source=='SCHEDULE_A' or row.selected_source=='SCHEDULE_A')
                 and values_meaningfully_different(field.value,row.proposed_value,tag=resolve_ftw_tag(field))):
             return None  # A carrier-only override is not a shared worksheet choice.
-        return {'scope':scope,'rule_key':key,'source_value':row.proposed_value,'current_value':row.current_value,
+        return {'scope':scope,'rule_key':key,'source_value':field.value,'current_value':row.current_value,
             'choice':payload.decision,'approved_value':payload.proposed_value,'origin_filing_id':filing.id,
             'origin_field_id':field.id,'actor':actor or {},'created_at':datetime.utcnow()}
 

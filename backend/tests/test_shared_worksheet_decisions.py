@@ -93,6 +93,16 @@ class SharedWorksheetDecisionTests(unittest.IsolatedAsyncioTestCase):
             FTWilliamsSendUpdateRequest(selected_field_ids=[other.id],include_broker_updates=False))
         self.assertEqual(len(self.vendor.sent),sent)
 
+    async def test_revising_a_custom_choice_keeps_the_original_worksheet_binding(self):
+        field,sibling,other=await self.scenario()
+        await update_field(self.filing.id,field.id,FieldEditRequest(proposed_value='FIRST APPROVED LLC'))
+        await update_field(self.filing.id,field.id,FieldEditRequest(proposed_value='LATEST APPROVED LLC'))
+        review=await self.service.prepare_review(sibling.id,send_queries=True)
+        row=next(r for r in review.fields if r.field_id==other.id)
+        self.assertEqual(row.selected_source,'SHARED_REVIEWER')
+        self.assertEqual(row.extracted_value,'NEW SPONSOR LLC')
+        self.assertEqual(row.proposed_value,'LATEST APPROVED LLC')
+
     async def test_lost_save_ack_preserves_original_shared_conflict_for_retry(self):
         import json
         from types import SimpleNamespace
