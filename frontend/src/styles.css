@@ -5323,6 +5323,15 @@ td { border-top: 1px solid #dce3ea; padding: 12px 16px; vertical-align: top; }
   border-color: #bbf7d0;
 }
 
+.review-toast.toast-info {
+  background: #f0f9ff;
+  border-color: #bae6fd;
+}
+
+.review-toast.toast-info > svg {
+  color: #0369a1;
+}
+
 .review-toast.toast-success > svg {
   color: #0f7a4f;
 }

@@ -149,6 +149,15 @@ def match_schedule_a_brokers(
                            if not _location_conflicts(row, normalized_current[index])
                            and _broker_alias_core_key(row.name)
                            and _broker_alias_core_key(row.name) == _broker_alias_core_key(normalized_current[index].name)]
+        if allow_unique_address_change:
+            # A truncated legal suffix is not another recipient. Require the
+            # complete location as well as a compatible name; address alone
+            # cannot assign a source payment to an unrelated organization.
+            address_matches = sorted(set(address_matches) | {
+                index for index in available
+                if _same_complete_location(row, normalized_current[index])
+                and _location_name_compatible(row.name, normalized_current[index].name)
+            })
 
         selected: int | None = None
         reason = ""
@@ -227,7 +236,44 @@ def match_schedule_a_brokers(
             )
         )
 
+    if allow_unique_address_change:
+        _resolve_brand_placeholders(extracted_rows, normalized_current, matches, reserved)
     return matches
+
+
+def _resolve_brand_placeholders(rows, current, matches, reserved):
+    """Resolve an address-less brand stub only by a unique remaining pairing.
+
+    Complete office matches are established first. This is independent of row
+    order and amounts; multiple possible offices/stubs remain unresolved.
+    """
+    assigned = {m.ftw_index for m in matches if m.resolved and m.ftw_index is not None}
+    pending = [m for m in matches if m.status in {'AUTO_NEW', 'NEEDS_CONFIRMATION'}]
+    candidates = {}
+    for match in pending:
+        row = rows[match.extracted_index]
+        if not row.address_line_1 or not _zip_key(row.zip_code) or not row.state:
+            continue
+        words = re.findall(r'[A-Z0-9]+', row.name.upper())
+        candidates[match.extracted_index] = [i for i, stub in enumerate(current)
+            if i not in assigned and i not in reserved
+            and not any(getattr(stub, attr) for attr in BROKER_IDENTITY_ATTRIBUTES[1:])
+            and re.fullmatch(r'[A-Z0-9]{3,}', stub.name.upper())
+            and words and words[0] == stub.name.upper()]
+    for match in pending:
+        indexes = candidates.get(match.extracted_index, [])
+        if not indexes:
+            continue
+        unique = len(indexes) == 1 and sum(indexes[0] in choices for choices in candidates.values()) == 1
+        if unique:
+            match.ftw_index = indexes[0]
+            match.status, match.resolved = 'AUTO_MATCHED', True
+            match.current_row = current[indexes[0]]
+            match.reason = 'Matched the unique remaining brand placeholder after other offices were identified.'
+        else:
+            match.status, match.resolved = 'NEEDS_CONFIRMATION', False
+            match.reason = 'A brand placeholder could represent more than one recipient; existing entries preserved.'
+        match.candidate_ftw_indexes = indexes
 
 
 def resolved_schedule_a_broker_rows(
@@ -462,6 +508,31 @@ def _broker_alias_core_key(value: object) -> str:
     text = re.sub(r"\bNORTHEAST\b", "NE", text, flags=re.I)
     text = re.sub(r"\bAND\b", "", text, flags=re.I)
     return _broker_name_key(text)
+
+
+def _same_complete_location(first: ScheduleABrokerRow, second: ScheduleABrokerRow) -> bool:
+    return bool(_broker_address_key(first) and _zip_key(first.zip_code)
+        and _broker_address_key(first) == _broker_address_key(second)
+        and _zip_key(first.zip_code) == _zip_key(second.zip_code)
+        and not _location_conflicts(first, second))
+
+
+def _location_name_compatible(first: object, second: object) -> bool:
+    if _broker_alias_core_key(first) and _broker_alias_core_key(first) == _broker_alias_core_key(second):
+        return True
+    names = [re.findall(r'[A-Z0-9]+', str(value or '').upper()) for value in (first, second)]
+    if min(map(len, names)) >= 2 and names[0][:-1] == names[1][:-1]:
+        a, b = names[0][-1], names[1][-1]
+        suffixes = {'LLC', 'LLP', 'LTD', 'LIMITED', 'INC', 'INCORPORATED', 'CORP', 'CORPORATION'}
+        if a != b and any(full in suffixes and len(part) >= 2 and full.startswith(part)
+                          for part, full in ((a, b), (b, a))):
+            return True
+    # FTW's wire-sized names can end mid-word. This is usable only with a
+    # complete unique location, never as a name-only/address-change fallback.
+    keys = [_broker_name_key(value) for value in (first, second)]
+    shorter, longer = sorted(keys, key=len)
+    return bool(len(shorter) >= 20 and min(len(str(first or '')), len(str(second or ''))) >= 30
+                and longer.startswith(shorter))
 
 
 def _broker_compensation_matches(extracted: ScheduleABrokerRow, current: ScheduleABrokerRow) -> bool:

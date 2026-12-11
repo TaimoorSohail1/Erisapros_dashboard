@@ -626,6 +626,8 @@ class NormalizedExtractionResult(BaseModel):
 
 
 class ExtractedField(BaseModel):
+    shared_decision_id: str | None = None
+    shared_year_resolution: str | None = None
     decision_revision: int = 0
     pending_decision_id: str | None = None
     applied_decision_id: str | None = None
@@ -751,6 +753,8 @@ class Filing(BaseModel):
     automation_policy_version: str | None = None
     automation_last_evaluated_at: datetime | None = None
     automation_completed_at: datetime | None = None
+    ftw_send_operation_id: str | None = None
+    ftw_send_operation_state: str | None = None
     verified_update_count: int | None = None
     verified_update_at: datetime | None = None
     verified_update_action: str | None = None
@@ -1406,6 +1410,7 @@ class FTWilliamsPlanYearResolutionRequest(BaseModel):
 
 
 class FTWilliamsSendUpdateRequest(BaseModel):
+    request_id: str | None = Field(default=None, min_length=8, max_length=100)
     reason: str = ""
     refresh_current_before_update: bool = True
     run_edit_checks: bool = False

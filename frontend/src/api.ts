@@ -47,6 +47,10 @@ export class FieldDecisionUnconfirmedError extends Error {
   }
 }
 
+export class FTWSendUnconfirmedError extends Error {
+  constructor() { super("We’re checking whether this update was queued. Refresh the filing to see its progress."); }
+}
+
 function isClientFacingError(value: unknown): value is ClientFacingError {
   if (!value || typeof value !== "object") return false;
   const candidate = value as Partial<ClientFacingError>;
@@ -522,13 +526,29 @@ export async function sendApprovedFTWilliamsUpdate(
     run_edit_checks?: boolean;
     selected_field_ids?: string[];
     include_broker_updates?: boolean;
+    request_id?: string;
   },
-): Promise<{ ftw_review: FTWilliamsReview | null }> {
-  return request("/filings/" + filingId + "/ftw/send-update", {
+): Promise<{ ftw_review: FTWilliamsReview | null; operation_id?: string; state?: string }> {
+  const options = {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload)
-  });
+    headers: { "Content-Type": "application/json", Prefer: "respond-async" },
+    body: JSON.stringify({ ...payload, request_id: payload.request_id || crypto.randomUUID() })
+  };
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try { return await requestWithTimeout("/filings/" + filingId + "/ftw/send-update", options); }
+    catch (error) {
+      if (error instanceof ApiRequestError && ![0, 502, 503, 504].includes(error.status)) throw error;
+      if (attempt === 2) throw new FTWSendUnconfirmedError();
+      await new Promise(resolve => window.setTimeout(resolve, 250 * (attempt + 1)));
+    }
+  }
+  throw new FTWSendUnconfirmedError();
+}
+
+export function getFTWSendOperation(filingId: string, operationId: string): Promise<{
+  operation_id: string; state: string; error?: string | null; ftw_review: FTWilliamsReview | null;
+}> {
+  return request(`/filings/${filingId}/ftw/send-operations/${operationId}`);
 }
 
 export async function retryExtraction(filingId: string): Promise<{ id: string; status: string; job_id?: string }> {

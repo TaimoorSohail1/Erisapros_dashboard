@@ -89,7 +89,12 @@ class FTWAutomationPolicy:
                 ['Each Schedule A in this source package is evaluated independently.'],'EVALUATE_SOURCE_GROUPS')
 
         pending_question_11 = has_pending_question_11_update(review)
-        if filing.automation_status == FTWAutomationStatus.COMPLETED and filing.automation_completed_at and not pending_question_11:
+        unfinished = bool(review and (review.broker_updates_pending
+            or any(f.changed and f.update_included for f in review.fields)
+            or unresolved_ordinary_fields(review)
+            or review.status in {FTWilliamsReviewStatus.UPDATE_FAILED, FTWilliamsReviewStatus.UPDATE_UNKNOWN}))
+        if (filing.automation_status == FTWAutomationStatus.COMPLETED and filing.automation_completed_at
+                and not pending_question_11 and not unfinished):
             return self._decision(
                 FTWAutomationStatus.COMPLETED,
                 True,
@@ -652,7 +657,11 @@ class FTWAutomationService:
             if not filing:
                 raise ValueError("Filing not found")
             fields = await self.repo.list_fields(filing_id)
-            active_review = review or await self.repo.get_ftwilliams_review(filing_id)
+            stored_review = await self.repo.get_ftwilliams_review(filing_id)
+            # A callback may carry the pre-send comparison. Once completed,
+            # durable preparation/readback owns the remaining-work decision.
+            active_review = (stored_review if filing.automation_status == FTWAutomationStatus.COMPLETED and stored_review
+                             else review or stored_review)
             active_review = await self._auto_select_new_schedule_a(
                 filing_id,
                 active_review,

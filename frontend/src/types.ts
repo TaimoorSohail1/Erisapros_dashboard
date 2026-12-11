@@ -274,6 +274,8 @@ export interface Filing {
   automation_policy_version?: string | null;
   automation_last_evaluated_at?: string | null;
   automation_completed_at?: string | null;
+  ftw_send_operation_id?: string | null;
+  ftw_send_operation_state?: string | null;
   automation_run_id?: string | null;
   automation_bring_forward_approved_target_key?: string | null;
   automation_bring_forward_approved_at?: string | null;

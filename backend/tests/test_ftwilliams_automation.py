@@ -275,6 +275,16 @@ class FTWAutomationPolicyTests(unittest.TestCase):
         self.assertEqual(FTWAutomationPolicy(settings).evaluate(filing,review,[extracted]).status,
                          FTWAutomationStatus.COMPLETED)
 
+    def test_completed_status_does_not_hide_newly_prepared_broker_changes(self):
+        from app.models import ScheduleABrokerRosterReview
+        filing, review, extracted, settings = self.safe_case()
+        filing.automation_status = FTWAutomationStatus.COMPLETED
+        filing.automation_completed_at = datetime.utcnow()
+        review.broker_updates_pending = True
+        review.schedule_a_broker_roster = ScheduleABrokerRosterReview(write_strategy='MERGE')
+        decision = FTWAutomationPolicy(settings).evaluate(filing, review, [extracted])
+        self.assertEqual(decision.status, FTWAutomationStatus.SAFE_TO_SEND)
+
     def test_automation_uses_lookup_identity_without_saved_mapping(self):
         filing, review, extracted, settings = self.safe_case()
         review.browser_mapping_confirmed = False

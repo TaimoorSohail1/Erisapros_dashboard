@@ -460,7 +460,7 @@ assert.match(
 );
 assert.match(
   source,
-  /if \(!id \|\| ftwSendInFlightRef\.current\) return;[\s\S]*?ftwSendInFlightRef\.current = true;[\s\S]*?finally \{[\s\S]*?ftwSendInFlightRef\.current = false;/,
+  /if \(!id \|\| ftwSendInFlightRef\.current \|\| pendingFtwSend\) return;[\s\S]*?ftwSendInFlightRef\.current = true;[\s\S]*?finally \{[\s\S]*?ftwSendInFlightRef\.current = false;/,
   "The duplicate-send guard must cover the complete FT Williams request lifecycle.",
 );
 assert.match(

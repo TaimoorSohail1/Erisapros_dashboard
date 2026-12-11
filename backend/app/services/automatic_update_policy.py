@@ -5,6 +5,18 @@ attributes have exactly one writer, the structured broker merge.
 """
 
 POLICY_VERSION = 'schedule-a-priority-2026-12-07'
+AUTOMATIC_ADDRESS_RULES = frozenset({'form_5500_part_i_1f_plan_sponsor_address'})
+
+
+def usable_automatic_address(value, current_values):
+    """Do not guess missing postal digits or borrow an absent source locality."""
+    import re
+    from app.services.xml_builder import _split_form_5500_sponsor_address
+    text = re.sub(r'\s+', ' ', str(value or '')).strip(' ,')
+    if not re.search(r'\b[A-Z]{2}\s+\d{5}(?:[- ]?\d{4})?$', text, re.I):
+        return False
+    parts = _split_form_5500_sponsor_address(text, current_values)
+    return all(str(parts.get(key) or '').strip() for key in ('street', 'city', 'state', 'zip'))
 BROKER_RULE_KEYS = frozenset('schedule_a_part_i_' + suffix for suffix in (
     '3a_name_of_agent_broker_person', '3b_amount_of_commissions',
     '3c_amount_of_fees', '3d_purpose', '3e_organizational_code',

@@ -32,9 +32,11 @@ import { useDialogFocus } from "../ui/useDialogFocus";
 import {
   ApiRequestError,
   FieldDecisionUnconfirmedError,
+  FTWSendUnconfirmedError,
   confirmFTWilliamsBringForward,
   getFiling,
   getFieldDecision,
+  getFTWSendOperation,
   getFTWLocalAgentStatus,
   getFTWilliamsBringForwardLink,
   reconcileFTWilliamsBringForward,
@@ -74,7 +76,7 @@ type ReviewToast = {
   reason?: string | null;
   sticky?: boolean;
   title: string;
-  tone: "error" | "success" | "warning";
+  tone: "error" | "success" | "warning" | "info";
 } | null;
 
 type TimedOutFtwRequest = { filingId: string; previousReceiptId: string | null };
@@ -225,13 +227,53 @@ export function FilingReviewPage() {
   const previousFilingRef = useRef<FilingDetail | null>(null);
   const bringForwardOpenedRef = useRef(false);
   const ftwSendInFlightRef = useRef(false);
+  const ftwSendRequestRef = useRef<{ signature: string; id: string } | null>(null);
   const auditPdfInFlightRef = useRef(false);
+  const pendingFtwSend = Boolean(filing?.ftw_send_operation_id &&
+    ["QUEUED", "RUNNING", "VERIFYING", "UNKNOWN"].includes(filing.ftw_send_operation_state || ""));
   const pollingPaused = ftwBusy || ftwSendBusy || auditPdfBusy || xmlBusy || retryBusy || rulesBusy || Boolean(decisionAction) || fieldSavingIds.size > 0;
   const shouldPollReview = !pollingPaused && (
     isProcessingStatus(filing?.status ?? "UPLOADED")
     || ["PROCESSING", "BRING_FORWARD_REQUIRED", "SAFE_TO_SEND"].includes(filing?.automation_status || "DISABLED")
     || Boolean(timedOutFtwRequest?.filingId === id)
+    || pendingFtwSend
   );
+
+  useEffect(() => {
+    const operationId = filing?.ftw_send_operation_id;
+    if (!id || !operationId || !pendingFtwSend) return;
+    let active = true;
+    let inFlight = false;
+    const poll = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const result = await getFTWSendOperation(id, operationId);
+        if (!active) return;
+        if (["SUCCEEDED", "FAILED", "STALE"].includes(result.state)) {
+          ftwSendRequestRef.current = null;
+          const updated = await getFiling(id);
+          if (!active) return;
+          setFiling(updated); previousFilingRef.current = updated;
+          setToast(result.state === "SUCCEEDED"
+            ? { tone: "success", title: "FT Williams update verified", message: "The selected changes were checked against saved FT Williams values.", sticky: true }
+            : { tone: "error", title: result.state === "STALE" ? "Queued update needs refreshing" : "FT Williams needs attention",
+                message: result.error || "Refresh the filing to see the remaining issue.", sticky: true });
+        } else {
+          setFiling(current => current && current.id === id
+            ? { ...current, ftw_send_operation_state: result.state } : current);
+          setToast({ tone: "info", title: result.state === "QUEUED" ? "Update queued" : "Update in progress",
+            message: result.state === "QUEUED" ? "This update will continue automatically when the current plan update finishes."
+              : "We’re checking the saved FT Williams result. No additional send is needed." });
+        }
+      } catch {
+        // Observation failure never authorizes a second submission. Keep the
+        // durable operation ID and resume polling after the connection recovers.
+      } finally { inFlight = false; }
+    };
+    void poll(); const timer = window.setInterval(() => void poll(), 2000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [id, filing?.ftw_send_operation_id, pendingFtwSend]);
 
   useEffect(() => setShowAdvancedReview(false), [id]);
 
@@ -1084,7 +1126,7 @@ export function FilingReviewPage() {
   }
 
   async function sendFtwUpdate() {
-    if (!id || ftwSendInFlightRef.current) return;
+    if (!id || ftwSendInFlightRef.current || pendingFtwSend) return;
     if (filing?.automation_validation_run_id) return;
     ftwSendInFlightRef.current = true;
     setTimedOutFtwRequest(null);
@@ -1093,13 +1135,34 @@ export function FilingReviewPage() {
     setMessage("");
     setToast(null);
     try {
+      const signature = JSON.stringify([id, selectedSendFieldIds.map(fieldId => {
+        const field = filing?.fields.find(row => row.id === fieldId);
+        return [fieldId, field?.proposed_value, field?.decision_revision];
+      }), includeSendBrokerUpdates, reason, includeSendBrokerUpdates ? filing?.schedule_a_broker_rows : null]);
+      if (ftwSendRequestRef.current?.signature !== signature) {
+        ftwSendRequestRef.current = { signature, id: crypto.randomUUID() };
+      }
       const sendResult = await sendApprovedFTWilliamsUpdate(id, {
+        request_id: ftwSendRequestRef.current.id,
         reason,
         refresh_current_before_update: true,
         run_edit_checks: true,
         selected_field_ids: selectedSendFieldIds,
         include_broker_updates: includeSendBrokerUpdates,
       });
+      if (sendResult.operation_id) {
+        const updated = await getFiling(id);
+        const queued = { ...updated, ftw_send_operation_id: sendResult.operation_id,
+          ftw_send_operation_state: sendResult.state || "QUEUED" };
+        setFiling(queued); previousFilingRef.current = queued;
+        setToast(sendResult.state === "SUCCEEDED"
+          ? { tone: "success", title: "FT Williams update verified", message: "The selected changes were checked against saved FT Williams values." }
+          : ["FAILED", "STALE"].includes(sendResult.state || "")
+            ? { tone: "warning", title: "Queued update needs refreshing", message: "Refresh this filing to check the latest values before sending again." }
+            : { tone: "info", title: "Update queued", message: "Your selected update will run automatically. You can continue reviewing other fields." });
+        if (["SUCCEEDED", "FAILED", "STALE"].includes(sendResult.state || "")) ftwSendRequestRef.current = null;
+        return;
+      }
       const sentReview = sendResult.ftw_review;
       const updatedFiling = await getFiling(id);
       setFiling(updatedFiling);
@@ -1131,6 +1194,13 @@ export function FilingReviewPage() {
       });
       setSendValidationNotice(null);
     } catch (error) {
+      if (error instanceof FTWSendUnconfirmedError) {
+        setToast({ tone: "info", title: "Checking update progress", message: error.message });
+        const updated = await getFiling(id).catch(() => null);
+        if (updated) { setFiling(updated); previousFilingRef.current = updated; }
+        return;
+      }
+      ftwSendRequestRef.current = null;
       const errorMessage = error instanceof Error ? error.message : "Could not send selected FT Williams changes";
       const failure = error instanceof ApiRequestError
         ? error.clientError
@@ -1715,7 +1785,7 @@ function ReviewStat({ icon, label, value, detail, tone }: { icon: ReactNode; lab
 }
 
 function ReviewToastMessage({ onClose, toast }: { onClose: () => void; toast: NonNullable<ReviewToast> }) {
-  const Icon = toast.tone === "success" ? CheckCircle2 : AlertTriangle;
+  const Icon = toast.tone === "success" ? CheckCircle2 : toast.tone === "info" ? RefreshCw : AlertTriangle;
   return (
     <div className={`review-toast toast-${toast.tone}`} role="status" aria-live="polite">
       <Icon size={18} />

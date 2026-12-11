@@ -29,6 +29,33 @@ class AutomaticBrokerSendTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await integration.NewScheduleBrokerIntegrationTests.asyncTearDown(self)
 
+    async def test_truncated_legal_suffix_updates_unique_location_and_is_idempotent(self):
+        self.vendor.brokers['2']['Broker'][0].update(
+            NameXX='NFP CORPORATE SERVICES (NY) LLC', AddressLine1XX='PO BOX 9101',
+            CityXX='PLAINVIEW', StateXX='NY', ZipCodeXX='11803', CommPdAmtXX='', FeesPdAmtXX='')
+        source = self.row.model_copy(deep=True, update={
+            'name':'NFP Corporate Services (NY) LL', 'address_line_1':'PO Box 9101',
+            'city':'Plainview', 'state':'NY', 'zip_code':'11803',
+            'commission_total':'4249.32', 'fee_total':'1198.65'})
+        preserved = deepcopy(self.vendor.brokers['2']['Broker'][1:])
+        await self.repo.update_filing(self.filing.id, {'schedule_a_broker_rows':[source]})
+        fresh = await self.service.prepare_review(self.filing.id, send_queries=True)
+        self.assertTrue(fresh.broker_updates_pending, fresh.schedule_a_broker_roster.merge_actions)
+        result = await self.service.send_approved_update(self.filing.id,
+            FTWilliamsSendUpdateRequest(selected_field_ids=[], include_broker_updates=True))
+        self.assertTrue(result.update_verification_success, result.error_message)
+        saved = self.vendor.brokers['2']['Broker']
+        self.assertEqual(len(saved), 2)
+        self.assertEqual(saved[0]['CommPdAmtXX'], '4249')
+        self.assertEqual(saved[0]['FeesPdAmtXX'], '1199')
+        self.assertEqual(saved[0]['NewVendorFieldXX'], 'preserve')
+        self.assertEqual(saved[1:], preserved)
+        await self.service.prepare_review(self.filing.id, send_queries=True)
+        count = len(self.vendor.sent)
+        await self.service.send_approved_update(self.filing.id,
+            FTWilliamsSendUpdateRequest(selected_field_ids=[], include_broker_updates=True))
+        self.assertEqual(len(self.vendor.sent), count)
+
     async def test_descriptive_purpose_does_not_block_explicit_payment_buckets(self):
         self.row.purpose='Agent or Broker of Record'
         await self.repo.update_filing(self.filing.id,{'schedule_a_broker_rows':[self.row]})

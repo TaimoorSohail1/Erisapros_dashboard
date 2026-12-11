@@ -544,6 +544,10 @@ class FTWilliamsReviewService:
             )
             error_message = "; ".join(filter(None, [error_message, lock_message]))
 
+        from app.services.shared_worksheet_decisions import SharedWorksheetDecisions
+        shared_target = review_identity_base | self._identity_from_status(matched_schedule_a)
+        fields = await SharedWorksheetDecisions(repo).apply(filing,fields,shared_target,
+            form_5500_current,schedule_a_current,current_complete=current_query_success and current_query_complete is True)
         plan_year_conflict = self._plan_year_conflict(fields, form_5500_current, schedule_a_current)
         plan_year_resolution = self._effective_plan_year_resolution(
             existing_review,
@@ -551,6 +555,7 @@ class FTWilliamsReviewService:
             form_5500_current,
             schedule_a_current,
         )
+        plan_year_resolution = plan_year_resolution or next((f.shared_year_resolution for f in fields if f.shared_year_resolution),None)
         plan_year_update_confirmed = plan_year_resolution is not None
         form_5500_block_reason = None if plan_year_update_confirmed else self._form_5500_update_block_reason(fields, form_5500_current)
         schedule_a_block_reason = None if plan_year_update_confirmed else self._schedule_a_update_block_reason(fields, schedule_a_current)
@@ -1065,6 +1070,12 @@ class FTWilliamsReviewService:
         review = await repo.get_ftwilliams_review(filing_id)
         if not review or not review.current_query_success:
             raise ValueError("Query current FT Williams values before resolving the plan year conflict.")
+        old_target = (review.ftw_customer_id,review.ftw_plan_id,review.year,review.ftw_seq_no)
+        review = await self.prepare_review(filing_id,send_queries=True,reuse_current_snapshot=False,
+            apply_automatic_derivations=False)
+        if (review.current_query_complete is not True or not review.current_query_success
+                or old_target != (review.ftw_customer_id,review.ftw_plan_id,review.year,review.ftw_seq_no)):
+            raise ValueError('The current plan-year comparison changed or is incomplete. Review the fresh values before deciding.')
         try:
             selected_resolution = FTWilliamsPlanYearResolution(str(getattr(resolution, "value", resolution)))
         except ValueError as exc:
@@ -1082,6 +1093,9 @@ class FTWilliamsReviewService:
             reason = "Plan year confirmed from current FT Williams values."
         if not selected_begin or not selected_end:
             raise ValueError("Both plan year beginning and ending dates are required before resolving this conflict.")
+        from app.services.shared_worksheet_decisions import SharedWorksheetDecisions
+        shared_year_snapshot = SharedWorksheetDecisions.capture_year(filing,fields,review,
+            selected_resolution,selected_begin,selected_end)
 
         field_by_rule = {str(field.mapped_rule_key or ""): field for field in fields}
         missing_fields: list[ExtractedField] = []
@@ -1157,6 +1171,7 @@ class FTWilliamsReviewService:
                 },
             )
         )
+        await SharedWorksheetDecisions(repo).publish(shared_year_snapshot)
         return resolved_review
 
     async def select_schedule_a_match(self, filing_id: str, payload: FTWilliamsScheduleAMatchRequest) -> FTWilliamsReview:
@@ -1295,8 +1310,12 @@ class FTWilliamsReviewService:
                 error_message,
                 "Schedule A broker rows need confirmation before FT Williams can be updated.",
             ]))
+        from app.services.shared_worksheet_decisions import SharedWorksheetDecisions
+        fields = await SharedWorksheetDecisions(repo).apply(filing,fields,self._identity_from_review(review),
+            form_5500_current,schedule_a_current,current_complete=review.current_query_complete is True)
         plan_year_conflict = self._plan_year_conflict(fields, form_5500_current, schedule_a_current)
         plan_year_resolution = self._effective_plan_year_resolution(review, fields, form_5500_current, schedule_a_current)
+        plan_year_resolution = plan_year_resolution or next((f.shared_year_resolution for f in fields if f.shared_year_resolution),None)
         plan_year_update_confirmed = plan_year_resolution is not None
         form_5500_block_reason = None if plan_year_update_confirmed else self._form_5500_update_block_reason(fields, form_5500_current)
         schedule_a_block_reason = None if plan_year_update_confirmed else self._schedule_a_update_block_reason(fields, schedule_a_current)
@@ -2215,6 +2234,8 @@ class FTWilliamsReviewService:
     ) -> None:
         from app.services.question_11_policy import is_question_11
         for field in fields:
+            if field.shared_decision_id:
+                continue  # Scoped choices are rebound on each fresh comparison, never persisted as source edits.
             original = before.get(field.id)
             if not original or ((original.status == ExtractedFieldStatus.EDITED or original.keep_current_context)
                                 and not is_question_11(field)):
@@ -2237,12 +2258,13 @@ class FTWilliamsReviewService:
                 raise ValueError("An extracted field changed during automatic verification. Refresh the review before continuing.")
             field.updated_at = saved.updated_at
 
-    async def send_approved_update(self, filing_id: str, payload: FTWilliamsSendUpdateRequest) -> FTWilliamsReview | None:
+    async def send_approved_update(self, filing_id: str, payload: FTWilliamsSendUpdateRequest, *, admission_check=None) -> FTWilliamsReview | None:
         from app.services.import_outbox import assert_import_not_refreshing
         await assert_import_not_refreshing(get_repository(), filing_id)
         from app.services.field_decisions import FieldDecisionService
         if await FieldDecisionService(get_repository()).pending(filing_id):
-            raise ValueError('A field choice is still being verified. Wait before sending.')
+            from app.services.ftw_send_operations import FTWPlanBusy
+            raise FTWPlanBusy('A field choice is still being verified. Wait before sending.')
         repo = get_repository()
         filing = await repo.get_filing(filing_id)
         if not filing:
@@ -2254,11 +2276,18 @@ class FTWilliamsReviewService:
         key = AttachmentCountService.plan_key(current) if current else None
         lease_id = str(uuid4())
         acquired = False
-        if settings.ftw_attachment_count_sync_enabled and key:
+        heartbeat = None
+        if key:
             acquired = await repo.try_acquire_ftw_plan_lease(key, lease_id, settings.ftw_automation_lease_seconds)
             if not acquired:
-                raise ValueError('Another update is processing this FT Williams plan year. Please retry after it finishes.')
+                from app.services.ftw_send_operations import FTWPlanBusy
+                raise FTWPlanBusy('Another update is processing this FT Williams plan year. Please retry after it finishes.')
+            from app.services.ftw_send_operations import renew_plan_lease
+            heartbeat = asyncio.create_task(renew_plan_lease(repo,key,lease_id,
+                settings.ftw_automation_lease_seconds,asyncio.current_task()))
         try:
+            if admission_check:
+                await admission_check()
             result = await self.approve_and_update(
                 filing_id, reason=payload.reason, send_to_ftw=True,
                 refresh_current_before_update=payload.refresh_current_before_update,
@@ -2272,6 +2301,12 @@ class FTWilliamsReviewService:
                 result = await repo.get_ftwilliams_review(filing_id) or result
             return result
         finally:
+            if heartbeat:
+                heartbeat.cancel()
+                try:
+                    await heartbeat
+                except asyncio.CancelledError:
+                    pass
             if acquired:
                 await repo.release_ftw_plan_lease(key, lease_id)
 
@@ -4284,6 +4319,10 @@ class FTWilliamsReviewService:
                                "year": review.year, "sequence": review.ftw_seq_no},
                     "selected_field_ids": [f.field_id for f in review.fields if f.changed and f.update_included
                         and f.form_type == (FormType.FORM_5500 if operation == "update_5500" else FormType.SCHEDULE_A)]}))
+            from app.services.ftw_send_operations import active_send_operation
+            journal = active_send_operation.get()
+            if journal:
+                await journal(review, operation)
             return await self.ftwilliams.send_xml(operation, xml)
         if review.update_xml_5500 and "DOL5500Data" in review.update_xml_5500:
             form_response = await dispatch("update_5500", review.update_xml_5500)
@@ -5873,6 +5912,7 @@ class FTWilliamsReviewService:
         from app.services.schedule_a_scalar_context import normalize_money_proposal
         from app.services.carrier_spelling import source_verified_carrier_spelling, source_verified_carrier_shorthand, source_verified_carrier_reporter
         from app.services.schedule_a_policy_aliases import verified_contract_equivalence
+        from app.services.automatic_update_policy import AUTOMATIC_ADDRESS_RULES, usable_automatic_address
         for field in fields:
             restore_single_value_proposal(field)
             normalize_money_proposal(field)
@@ -6043,7 +6083,16 @@ class FTWilliamsReviewService:
                 and not _reviewer_owned(field)
                 and sponsor_locality_component_repair(extracted_proposed_value, current_values)
             )
-            if validation_blocking:
+            automatic_address = field.mapped_rule_key in AUTOMATIC_ADDRESS_RULES and not _reviewer_owned(field)
+            if (automatic_address and extracted_proposed_value.strip()
+                    and (validation_blocking or not usable_automatic_address(extracted_proposed_value, current_values))):
+                decision = FTWFieldDecision.KEEP_CURRENT if current_value.strip() else FTWFieldDecision.SKIP_EMPTY
+                changed = update_included = validation_blocking = False
+                proposed_value = current_value
+                validation_status = 'SKIPPED'
+                decision_reason = 'Extracted address is incomplete or unusable; the current address is preserved and other updates may continue.'
+                validation_message = decision_reason
+            elif validation_blocking:
                 decision = FTWFieldDecision.BLOCKED
                 decision_reason = validation_message or "The value cannot be sent safely to FT Williams."
             elif validation_status == "UNSUPPORTED":
@@ -6090,6 +6139,9 @@ class FTWilliamsReviewService:
             elif not update_included:
                 decision = FTWFieldDecision.BLOCKED
                 decision_reason = validation_message or update_exclusion_reason or "The field is not safe to update."
+            elif automatic_address:
+                decision = FTWFieldDecision.WILL_UPDATE
+                decision_reason = 'Customer policy: the valid extracted address updates automatically.'
             elif sponsor_locality_repair:
                 decision = FTWFieldDecision.WILL_UPDATE
                 decision_reason = "The complete source address matches; repeated locality in the stored street components will be corrected without changing the address."
@@ -6132,7 +6184,7 @@ class FTWilliamsReviewService:
                 FTWilliamsComparisonField(
                     decision_policy_version=POLICY_VERSION,
                     field_owner=field_owner(field),
-                    selected_source=('REVIEWER' if field.status == ExtractedFieldStatus.EDITED or field.keep_current_context else
+                    selected_source=('SHARED_REVIEWER' if field.shared_decision_id else 'REVIEWER' if field.status == ExtractedFieldStatus.EDITED or field.keep_current_context else
                                      field.selected_source or getattr(field.source_document_type, 'value', None)),
                     blocking_category=('CONFLICT' if decision == FTWFieldDecision.CONFLICT else
                                        'TECHNICAL' if decision == FTWFieldDecision.BLOCKED else None),

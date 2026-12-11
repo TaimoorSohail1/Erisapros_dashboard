@@ -385,6 +385,8 @@ async def run_worker() -> None:
     decision_worker=asyncio.create_task(run_field_decision_worker())
     from app.services.import_outbox import run_content_import_worker
     import_worker = asyncio.create_task(run_content_import_worker())
+    from app.services.ftw_send_operations import run_ftw_send_worker
+    send_worker = asyncio.create_task(run_ftw_send_worker())
     maintenance_worker = asyncio.create_task(run_maintenance_worker(queue, maintenance_queue))
     registration_worker = (
         asyncio.create_task(run_webhook_registration_loop(settings.sharefile_webhook_discovery_interval_seconds))
@@ -397,7 +399,7 @@ async def run_worker() -> None:
             if messages:
                 await process_sqs_messages(queue, messages, extraction_queue, maintenance_queue)
     finally:
-        for task in (extraction_worker, maintenance_worker, registration_worker, decision_worker, import_worker):
+        for task in (extraction_worker, maintenance_worker, registration_worker, decision_worker, import_worker, send_worker):
             if task is not None:
                 task.cancel()
                 with suppress(asyncio.CancelledError):
