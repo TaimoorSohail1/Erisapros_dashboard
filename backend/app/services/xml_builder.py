@@ -724,6 +724,11 @@ def _form_5500_sponsor_address_values(
         ):
             continue
         values[tag] = normalized
+    if (all(parsed.get(key) for key in ('street','city','state','zip'))
+            and not parsed.get('line2') and str(current.get('SDAddressLine2') or '').strip()):
+        # A complete source address owns its unit as well as its street. An
+        # omitted source unit must not attach an old destination's suite.
+        values['SDAddressLine2'] = ''
     return values
 
 

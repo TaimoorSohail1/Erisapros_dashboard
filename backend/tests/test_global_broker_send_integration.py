@@ -29,6 +29,33 @@ class AutomaticBrokerSendTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await integration.NewScheduleBrokerIntegrationTests.asyncTearDown(self)
 
+    async def test_truncated_legal_suffix_updates_unique_location_and_is_idempotent(self):
+        self.vendor.brokers['2']['Broker'][0].update(
+            NameXX='NFP CORPORATE SERVICES (NY) LLC', AddressLine1XX='PO BOX 9101',
+            CityXX='PLAINVIEW', StateXX='NY', ZipCodeXX='11803', CommPdAmtXX='', FeesPdAmtXX='')
+        source = self.row.model_copy(deep=True, update={
+            'name':'NFP Corporate Services (NY) LL', 'address_line_1':'PO Box 9101',
+            'city':'Plainview', 'state':'NY', 'zip_code':'11803',
+            'commission_total':'4249.32', 'fee_total':'1198.65'})
+        preserved = deepcopy(self.vendor.brokers['2']['Broker'][1:])
+        await self.repo.update_filing(self.filing.id, {'schedule_a_broker_rows':[source]})
+        fresh = await self.service.prepare_review(self.filing.id, send_queries=True)
+        self.assertTrue(fresh.broker_updates_pending, fresh.schedule_a_broker_roster.merge_actions)
+        result = await self.service.send_approved_update(self.filing.id,
+            FTWilliamsSendUpdateRequest(selected_field_ids=[], include_broker_updates=True))
+        self.assertTrue(result.update_verification_success, result.error_message)
+        saved = self.vendor.brokers['2']['Broker']
+        self.assertEqual(len(saved), 2)
+        self.assertEqual(saved[0]['CommPdAmtXX'], '4249')
+        self.assertEqual(saved[0]['FeesPdAmtXX'], '1199')
+        self.assertEqual(saved[0]['NewVendorFieldXX'], 'preserve')
+        self.assertEqual(saved[1:], preserved)
+        await self.service.prepare_review(self.filing.id, send_queries=True)
+        count = len(self.vendor.sent)
+        await self.service.send_approved_update(self.filing.id,
+            FTWilliamsSendUpdateRequest(selected_field_ids=[], include_broker_updates=True))
+        self.assertEqual(len(self.vendor.sent), count)
+
     async def test_descriptive_purpose_does_not_block_explicit_payment_buckets(self):
         self.row.purpose='Agent or Broker of Record'
         await self.repo.update_filing(self.filing.id,{'schedule_a_broker_rows':[self.row]})
@@ -40,6 +67,36 @@ class AutomaticBrokerSendTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved['MERCER LLC']['CommPdAmtXX'],'100')
         self.assertEqual(saved['MERCER LLC']['FeesPdAmtXX'],'5')
         self.assertEqual(saved['PRESERVE LLC']['CommPdAmtXX'],'10')
+
+    async def test_flat_city_and_brand_placeholder_stay_verified_after_first_write(self):
+        rows=[ScheduleABrokerRow(name='NFP Corporate Services NY - New York, NY',
+            address_line_1='200 Park Avenue, Suite 3202 New York',state='NY',zip_code='10166',
+            commission_total='733.57',fee_total='0'),
+            ScheduleABrokerRow(name='NFP Corporate Services NY - New York, NY',address_line_1='PO Box 786677',
+                city='Philadelphia',state='PA',zip_code='19178-6677',commission_total='477.77',fee_total='0')]
+        self.vendor.brokers['2']={'Broker':[
+            {'NameXX':'NFP','NewVendorFieldXX':'preserved'},
+            {'NameXX':'NFP CORPORATE SERVICES NY - NEW YOR','AddressLine1XX':'PO BOX 786677',
+             'CityXX':'PHILADELPHIA','StateXX':'PA','ZipCodeXX':'19178-6677','CommPdAmtXX':'478',
+             'FeesPdAmtXX':'0','CodeXX':'3','FeesPdTextXX':'COMMISSIONS'}]}
+        await self.repo.update_filing(self.filing.id,{'schedule_a_broker_rows':rows})
+        await self.service.prepare_review(self.filing.id,send_queries=True)
+        result=await self.service.send_approved_update(self.filing.id,
+            FTWilliamsSendUpdateRequest(selected_field_ids=[],include_broker_updates=True))
+        self.assertTrue(result.update_verification_success,result.error_message)
+        self.assertTrue(result.broker_update_verified)
+        saved=self.vendor.brokers['2']['Broker']
+        self.assertEqual(saved[0]['CityXX'],'NEW YORK')
+        self.assertEqual(saved[0]['CommPdAmtXX'],'734')
+        self.assertEqual(saved[1]['CommPdAmtXX'],'478')
+        self.assertEqual(saved[0]['NewVendorFieldXX'],'preserved')
+        count=len(self.vendor.sent)
+        review=await self.service.prepare_review(self.filing.id,send_queries=True)
+        self.assertFalse(review.broker_updates_pending)
+        self.assertTrue(review.broker_update_verified)
+        await self.service.send_approved_update(self.filing.id,
+            FTWilliamsSendUpdateRequest(selected_field_ids=[],include_broker_updates=True))
+        self.assertEqual(len(self.vendor.sent),count)
 
     async def test_send_without_broker_approval_preserves_roster_and_has_verified_receipt(self):
         before_parent = deepcopy(self.vendor.parent)

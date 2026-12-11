@@ -3128,6 +3128,7 @@ def parse_plan_worksheet_text(
 
     sponsor_name = regex_first(compact, [r"Plan sponsor name\s+(.+?)\s+Plan sponsor address"], flags=re.IGNORECASE)
     sponsor_address = regex_first(compact, [r"Plan sponsor address\s+(.+?)\s+Plan sponsor phone number"], flags=re.IGNORECASE)
+    sponsor_phone = regex_first(compact,[r'Plan sponsor phone number\s+([+(0-9][0-9 ()+.-]{8,25})'],flags=re.IGNORECASE)
     sponsor_ein = regex_first(compact, [r"\bEIN\s+([0-9]{2}-[0-9]{7})\b"], flags=re.IGNORECASE)
     business_code = regex_first(compact, [r"Business code\s+([0-9]{4,6})\b"], flags=re.IGNORECASE)
     plan_number = regex_first(compact, [r"Plan number\(s\)\s+([0-9]{3})\b"], flags=re.IGNORECASE)
@@ -3149,6 +3150,7 @@ def parse_plan_worksheet_text(
     add("1d. Plan Sponsor Name", sponsor_name, 0.95)
     add("1e. Plan Sponsor EIN", sponsor_ein, 0.95)
     add("1f. Plan Sponsor Address", sponsor_address, 0.92)
+    add("1h. Plan Sponsor Phone Number", sponsor_phone.strip() if sponsor_phone else None, 0.95)
     add("1g. Business Code", business_code, 0.94)
     if isinstance(plan_year, tuple) and len(plan_year) >= 2:
         plan_year_begin = normalize_worksheet_date(plan_year[0], default_year, end_of_month=False)

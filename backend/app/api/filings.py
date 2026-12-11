@@ -453,6 +453,9 @@ async def update_field(filing_id: str, field_id: str, payload: FieldEditRequest,
     existing_field = next((item for item in existing_fields if item.id == field_id), None)
     if not existing_field:
         raise HTTPException(status_code=404, detail="Field not found")
+    from app.services.shared_worksheet_decisions import SharedWorksheetDecisions
+    shared_choices = SharedWorksheetDecisions(repo)
+    shared_snapshot = shared_choices.capture(filing,existing_field,existing_review,payload)
     from app.services.decision_context import active_decision
     operation=active_decision.get()
     if existing_field.pending_decision_id and (not operation or operation['operation_id']!=existing_field.pending_decision_id):
@@ -472,6 +475,7 @@ async def update_field(filing_id: str, field_id: str, payload: FieldEditRequest,
             raise HTTPException(status_code=409, detail="A complete fresh vendor comparison is required. Refresh FTW data.")
         if old_target != target or payload.proposed_value != comparison.current_value:
             raise HTTPException(status_code=409, detail="FT Williams target or current value changed. Review the fresh comparison before keeping it.")
+        shared_snapshot = shared_choices.capture(filing,existing_field,fresh,payload)
         latest_filing = await repo.get_filing(filing_id)
         if not latest_filing or latest_filing.status in {FilingStatus.DELETED, FilingStatus.SUPERSEDED}:
             raise HTTPException(status_code=409, detail="This filing is no longer active; the choice was not applied.")
@@ -482,6 +486,7 @@ async def update_field(filing_id: str, field_id: str, payload: FieldEditRequest,
         if latest is None:
             raise HTTPException(status_code=409, detail="Source field changed. Refresh the filing review.")
         context = service.current_preservation_context(latest_filing, latest, fresh, comparison.current_value)
+        shared_snapshot = await shared_choices.checkpoint(shared_snapshot,operation)
         field = await repo.update_field(filing_id, field_id, latest.proposed_value,
             status=latest.status, status_reason=latest.status_reason, keep_current_context=context)
         latest_fields = [field if f.id == field_id else f for f in latest_fields]
@@ -507,7 +512,10 @@ async def update_field(filing_id: str, field_id: str, payload: FieldEditRequest,
             details={"field_id": field_id, "target": target, "context_sha256": context,
                      "actor": claims.get("email") or claims.get("sub"), "vendor_write": False}))
         if not (request and getattr(request.state,'defer_decision_automation',False)):
+            await shared_choices.publish(shared_snapshot)
             fresh = await continue_ftw_automation(filing_id, fresh)
+        elif request:
+            request.state.shared_decision_snapshot = shared_snapshot
         latest_filing = await repo.get_filing(filing_id)
         return {"field": field, "proposed_xml": latest_filing.proposed_xml or "", "ftw_review": fresh}
     proposed_value = "" if payload.mark_missing else payload.proposed_value
@@ -551,6 +559,7 @@ async def update_field(filing_id: str, field_id: str, payload: FieldEditRequest,
         raise HTTPException(status_code=409, detail="This filing is being refreshed. Retry the choice after processing finishes.")
     field_status = ExtractedFieldStatus.MISSING if payload.mark_missing else ExtractedFieldStatus.EDITED
     status_reason = "Marked missing by reviewer." if payload.mark_missing else "Value confirmed by reviewer."
+    shared_snapshot = await shared_choices.checkpoint(shared_snapshot,operation)
     field = await repo.update_field(
         filing_id,
         field_id,
@@ -631,7 +640,10 @@ async def update_field(filing_id: str, field_id: str, payload: FieldEditRequest,
     except ValueError:
         pass
     if not (request and getattr(request.state,'defer_decision_automation',False)):
+        await shared_choices.publish(shared_snapshot)
         ftw_review = await continue_ftw_automation(filing_id, ftw_review)
+    elif request:
+        request.state.shared_decision_snapshot = shared_snapshot
     await repo.add_event(
         ReviewEvent(
             filing_id=filing_id,
@@ -917,7 +929,13 @@ async def set_ftwilliams_schedule_a_contract_type(filing_id: str, payload: FTWil
 
 
 @router.post("/{filing_id}/ftw/send-update")
-async def send_approved_ftwilliams_update(filing_id: str, payload: FTWilliamsSendUpdateRequest):
+async def send_approved_ftwilliams_update(filing_id: str, payload: FTWilliamsSendUpdateRequest, request: Request = None):
+    if request and 'respond-async' in request.headers.get('prefer','').lower():
+        from fastapi.responses import JSONResponse
+        from app.services.ftw_send_operations import FTWSendOperations
+        claims = getattr(request.state,'user',{})
+        actor = {k:claims[k] for k in ('sub','email') if k in claims}
+        return JSONResponse(await FTWSendOperations(get_repository()).submit(filing_id,payload,actor),status_code=202)
     try:
         review = await FTWilliamsReviewService().send_approved_update(filing_id, payload)
     except ValueError as exc:
@@ -935,6 +953,12 @@ async def send_approved_ftwilliams_update(filing_id: str, payload: FTWilliamsSen
     # Manual selection must not trigger a second automatic write of unselected fields.
     # Scheduled automation and its existing opt-in policy are independent.
     return {"ftw_review": review}
+
+
+@router.get('/{filing_id}/ftw/send-operations/{operation_id}')
+async def ftw_send_operation_status(filing_id: str, operation_id: str):
+    from app.services.ftw_send_operations import FTWSendOperations
+    return await FTWSendOperations(get_repository()).status(filing_id,operation_id)
 
 
 @router.get("/{filing_id}/ftw/audit-pdf")

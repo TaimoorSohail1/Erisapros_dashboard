@@ -89,7 +89,12 @@ class FTWAutomationPolicy:
                 ['Each Schedule A in this source package is evaluated independently.'],'EVALUATE_SOURCE_GROUPS')
 
         pending_question_11 = has_pending_question_11_update(review)
-        if filing.automation_status == FTWAutomationStatus.COMPLETED and filing.automation_completed_at and not pending_question_11:
+        unfinished = bool(review and (review.broker_updates_pending
+            or any(f.changed and f.update_included for f in review.fields)
+            or unresolved_ordinary_fields(review)
+            or review.status in {FTWilliamsReviewStatus.UPDATE_FAILED, FTWilliamsReviewStatus.UPDATE_UNKNOWN}))
+        if (filing.automation_status == FTWAutomationStatus.COMPLETED and filing.automation_completed_at
+                and not pending_question_11 and not unfinished):
             return self._decision(
                 FTWAutomationStatus.COMPLETED,
                 True,
@@ -558,6 +563,7 @@ class FTWAutomationService:
         review = review or await self.repo.get_ftwilliams_review(filing_id)
         plan_key = self._plan_lease_key(review)
         plan_lease_acquired = False
+        plan_heartbeat = None
         try:
             if plan_key:
                 wait_attempts = max(
@@ -581,6 +587,9 @@ class FTWAutomationService:
                         ["Another automation worker is updating this FT Williams plan year."],
                         "WAIT_FOR_ACTIVE_RUN",
                     )
+                from app.services.ftw_send_operations import renew_plan_lease
+                plan_heartbeat = asyncio.create_task(renew_plan_lease(self.repo,plan_key,lease_id,
+                    self.settings.ftw_automation_lease_seconds,asyncio.current_task()))
             if filing and filing.schedule_a_parent_filing_id and (
                 filing.automation_status != FTWAutomationStatus.COMPLETED or has_pending_question_11_update(review)
             ):
@@ -614,7 +623,17 @@ class FTWAutomationService:
                     owned_plan_lease_id=lease_id if plan_lease_acquired else None,
                 )
             return decision
+        except asyncio.CancelledError as exc:
+            if not exc.args or exc.args[0] != 'send-operation-lease-lost':
+                raise
+            asyncio.current_task().uncancel()
+            return await self._stop_safely(filing_id,run_id=lease_id,
+                reason='The exclusive plan update lease was lost. Refresh FT Williams before resuming.',
+                next_action='RETRY_AFTER_CURRENT_QUERY',audit_event='FTW_AUTOMATION_PLAN_LEASE_LOST')
         finally:
+            if plan_heartbeat:
+                plan_heartbeat.cancel()
+                await asyncio.gather(plan_heartbeat,return_exceptions=True)
             if plan_key and plan_lease_acquired:
                 await self.repo.release_ftw_plan_lease(plan_key, lease_id)
             await self.repo.release_automation_lease(filing_id, lease_id)
@@ -652,7 +671,11 @@ class FTWAutomationService:
             if not filing:
                 raise ValueError("Filing not found")
             fields = await self.repo.list_fields(filing_id)
-            active_review = review or await self.repo.get_ftwilliams_review(filing_id)
+            stored_review = await self.repo.get_ftwilliams_review(filing_id)
+            # A callback may carry the pre-send comparison. Once completed,
+            # durable preparation/readback owns the remaining-work decision.
+            active_review = (stored_review if filing.automation_status == FTWAutomationStatus.COMPLETED and stored_review
+                             else review or stored_review)
             active_review = await self._auto_select_new_schedule_a(
                 filing_id,
                 active_review,

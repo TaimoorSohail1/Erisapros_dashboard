@@ -47,11 +47,14 @@ async def lifespan(app: FastAPI):
     poll_task = None
     decision_task = None
     import_task = None
+    send_task = None
     if not settings.sharefile_work_queue_url:
         from app.services.field_decisions import run_field_decision_worker
         decision_task=asyncio.create_task(run_field_decision_worker())
         from app.services.import_outbox import run_content_import_worker
         import_task = asyncio.create_task(run_content_import_worker())
+        from app.services.ftw_send_operations import run_ftw_send_worker
+        send_task = asyncio.create_task(run_ftw_send_worker())
     webhook_auto_register_task = None
     # With SQS configured, a dedicated worker owns all ShareFile work. These
     # legacy local loops remain only for developer environments without SQS.
@@ -71,7 +74,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
-        for task in (poll_task, webhook_auto_register_task, decision_task, import_task):
+        for task in (poll_task, webhook_auto_register_task, decision_task, import_task, send_task):
             if task:
                 task.cancel()
                 with suppress(asyncio.CancelledError):

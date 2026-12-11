@@ -164,6 +164,8 @@ class FieldDecisionService:
             try:
                 job=await self.jobs.get(job['_id'])
                 if job['state']=='SAVED':
+                    from app.services.shared_worksheet_decisions import SharedWorksheetDecisions
+                    await SharedWorksheetDecisions(self.repo).publish(job.get('shared_decision_snapshot'),job['_id'])
                     await self._clear_pending(job)
                     if await self.pending(fid):continue
                     from app.api.filings import continue_ftw_automation
@@ -190,7 +192,9 @@ class FieldDecisionService:
                     'field_snapshot':job['field_snapshot'],'field_binding':job['field_binding']})
                 try:await update_field(fid,field.id,FieldEditRequest(**job['payload']),request)
                 finally:active_decision.reset(token)
-                saved=await self.jobs.update(job['_id'],{'state':'SAVED','automation_pending':True,'owner':None,'lease_until':None,'updated_at':datetime.utcnow()},where={'owner':owner})
+                saved=await self.jobs.update(job['_id'],{'state':'SAVED','automation_pending':True,
+                    'shared_decision_snapshot':getattr(request.state,'shared_decision_snapshot',None),
+                    'owner':None,'lease_until':None,'updated_at':datetime.utcnow()},where={'owner':owner})
                 if not saved:return True
                 await self._clear_pending(job)
                 return True

@@ -190,7 +190,13 @@ async def _process_package_extraction_job(filing_id: str, job_id: str, documents
                         raise ValueError('Stored source differs from the queued document hash; extraction was withheld.')
                 document_type = DocumentType(document.get("document_type") or classify_document(file_name))
                 form_type = form_type_for_document(document_type)
-                extraction = await extractor.extract_document(file_bytes, file_name, document_type)
+                if document_type == DocumentType.PLAN_WORKSHEET:
+                    from app.services.shared_worksheet_decisions import SharedWorksheetDecisions
+                    current_filing = await repo.get_filing(filing_id)
+                    extraction = await SharedWorksheetDecisions(repo).extract_worksheet(
+                        current_filing,file_bytes,file_name,rule_snapshot.version,extractor)
+                else:
+                    extraction = await extractor.extract_document(file_bytes, file_name, document_type)
                 if await stop_inactive_extraction(repo, filing_id, job_id):
                     return
                 providers.append(f"{document_label(document_type)}: {extraction.provider}")

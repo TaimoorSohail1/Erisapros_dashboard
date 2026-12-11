@@ -608,6 +608,24 @@
     "order": 23
   },
   {
+    "key": "form_5500_part_i_1h_plan_sponsor_phone_number",
+    "label": "1h. Plan Sponsor Phone Number",
+    "ftw_field": "1h. Plan Sponsor Phone Number",
+    "xml_tag": "SDPhoneNum",
+    "priority": "LOW",
+    "source": "Form 5500 - Part I",
+    "form_section": "Form 5500 - Part I",
+    "field_type": "Dynamic",
+    "existing_or_new": "BOTH",
+    "existing_behavior": "Review Only",
+    "new_behavior": "Add",
+    "notes": "US sponsor telephone number; source and current values retained.",
+    "client_notes": "Review a meaningful change once for the same client, plan and year.",
+    "aliases": ["1h. Plan Sponsor Phone Number", "Plan Sponsor Phone Number", "Sponsor Phone Number"],
+    "required": false,
+    "order": 24
+  },
+  {
     "key": "form_5500_part_i_6_plan_year_beginning_date",
     "label": "6. Plan Year Beginning Date",
     "ftw_field": "6. Plan Year Beginning Date",
