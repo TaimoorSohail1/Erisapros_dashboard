@@ -486,6 +486,7 @@ async def update_field(filing_id: str, field_id: str, payload: FieldEditRequest,
         if latest is None:
             raise HTTPException(status_code=409, detail="Source field changed. Refresh the filing review.")
         context = service.current_preservation_context(latest_filing, latest, fresh, comparison.current_value)
+        shared_snapshot = await shared_choices.checkpoint(shared_snapshot,operation)
         field = await repo.update_field(filing_id, field_id, latest.proposed_value,
             status=latest.status, status_reason=latest.status_reason, keep_current_context=context)
         latest_fields = [field if f.id == field_id else f for f in latest_fields]
@@ -558,6 +559,7 @@ async def update_field(filing_id: str, field_id: str, payload: FieldEditRequest,
         raise HTTPException(status_code=409, detail="This filing is being refreshed. Retry the choice after processing finishes.")
     field_status = ExtractedFieldStatus.MISSING if payload.mark_missing else ExtractedFieldStatus.EDITED
     status_reason = "Marked missing by reviewer." if payload.mark_missing else "Value confirmed by reviewer."
+    shared_snapshot = await shared_choices.checkpoint(shared_snapshot,operation)
     field = await repo.update_field(
         filing_id,
         field_id,

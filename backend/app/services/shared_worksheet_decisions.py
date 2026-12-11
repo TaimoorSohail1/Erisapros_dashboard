@@ -52,6 +52,24 @@ class SharedWorksheetDecisions:
         self.repo = repo
         self.records = AtomicRecords(repo,'shared_plan_field_decisions')
 
+    async def checkpoint(self, snapshot, operation):
+        """Retain the pre-edit conflict if the field-save acknowledgement is lost."""
+        if not operation:
+            return snapshot
+        jobs=AtomicRecords(self.repo,'field_decision_jobs')
+        job=await jobs.get(operation['operation_id'])
+        if not job or job.get('state')!='VERIFYING':
+            raise ValueError('The field decision no longer owns its verification command.')
+        if job.get('shared_decision_snapshot'):
+            return job['shared_decision_snapshot']
+        if snapshot:
+            snapshot={**snapshot,'created_at':job['created_at'],'actor':job.get('actor') or {}}
+            saved=await jobs.update(job['_id'],{'shared_decision_snapshot':snapshot},
+                where={'state':'VERIFYING','owner':job.get('owner'),'shared_decision_snapshot':None})
+            if not saved:
+                raise ValueError('The shared field choice could not be durably recorded.')
+        return snapshot
+
     async def extract_worksheet(self, filing, content, file_name, rule_version, extractor):
         import re
         from app.repositories import dashboard_sharefile_company_identity

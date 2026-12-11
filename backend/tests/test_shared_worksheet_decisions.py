@@ -63,6 +63,36 @@ class SharedWorksheetDecisionTests(unittest.IsolatedAsyncioTestCase):
             FTWilliamsSendUpdateRequest(selected_field_ids=[other.id],include_broker_updates=False))
         self.assertEqual(len(self.vendor.sent),sent)
 
+    async def test_lost_save_ack_preserves_original_shared_conflict_for_retry(self):
+        import json
+        from types import SimpleNamespace
+        from datetime import datetime,timedelta
+        from pymongo.errors import AutoReconnect
+        from unittest.mock import patch
+        from app.services.field_decisions import FieldDecisionService
+        field,sibling,other=await self.scenario()
+        request=SimpleNamespace(headers={'prefer':'respond-async'},state=SimpleNamespace(user={'sub':'reviewer'}))
+        response=await update_field(self.filing.id,field.id,FieldEditRequest(
+            proposed_value='CUSTOM APPROVED LLC',request_id='shared-ack-loss',expected_revision=0),request)
+        operation=json.loads(response.body)['operation_id'];worker=FieldDecisionService(self.repo)
+        original=self.repo.update_field;lost=False
+        async def save_then_lose_ack(*args,**kwargs):
+            nonlocal lost
+            saved=await original(*args,**kwargs)
+            if saved and not lost:
+                lost=True
+                raise AutoReconnect('Simulated acknowledgement loss')
+            return saved
+        with patch.object(self.repo,'update_field',side_effect=save_then_lose_ack):
+            await worker.process_once()
+        await worker.jobs.update(operation,{'retry_at':datetime.utcnow()-timedelta(seconds=1)})
+        await worker.process_once();await worker.process_once()
+        self.assertEqual((await worker.status(self.filing.id,operation))['state'],'SAVED')
+        review=await self.service.prepare_review(sibling.id,send_queries=True)
+        row=next(r for r in review.fields if r.field_id==other.id)
+        self.assertEqual(row.selected_source,'SHARED_REVIEWER')
+        self.assertEqual(row.proposed_value,'CUSTOM APPROVED LLC')
+
     async def test_newer_shared_choice_invalidates_prepared_dispatch(self):
         from app.services.shared_worksheet_decisions import SharedWorksheetDecisions
         from datetime import timedelta
