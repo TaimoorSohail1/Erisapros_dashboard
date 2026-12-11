@@ -51,6 +51,7 @@ SCHEDULE_A_TAGS_BY_RULE = {
 
 
 FORM_5500_TAGS_BY_RULE = {
+    "form_5500_part_i_1h_plan_sponsor_phone_number": "SDPhoneNum",
     "form_5500_part_i_1a_plan_name": "PLAN_NAME0",
     "form_5500_part_i_1b_plan_number_pn": "SPONS_DFE_PN",
     "form_5500_part_i_1c_plan_effective_date": "PLAN_EFF_DATE",
@@ -120,6 +121,7 @@ SCHEDULE_A_CURRENT_TAGS_BY_RULE = {
 
 
 FORM_5500_CURRENT_TAGS_BY_RULE = {
+    "form_5500_part_i_1h_plan_sponsor_phone_number": "SDPhoneNum",
     "form_5500_part_i_1a_plan_name": "PlanName",
     "form_5500_part_i_1b_plan_number_pn": "SponsDfePlanNum",
     "form_5500_part_i_1c_plan_effective_date": "PlanEffDate",
@@ -152,6 +154,8 @@ FORM_5500_CURRENT_TAGS_BY_RULE = {
 # FT rejected them with error 60 for this update operation.
 FORM_5500_VERIFIED_UPDATE_RULES = frozenset(
     {
+        # Disposable QA parent write/readback and complete restore, 2026-12-11.
+        "form_5500_part_i_1h_plan_sponsor_phone_number",
         "form_5500_part_i_1a_plan_name",
         "form_5500_part_i_1b_plan_number_pn",
         "form_5500_part_i_1c_plan_effective_date",
@@ -364,6 +368,11 @@ def values_meaningfully_different(
 ) -> bool:
     current = str(current_value or "").strip()
     proposed = str(proposed_value or "").strip()
+    if tag == 'SDPhoneNum':
+        def phone(value):
+            digits=re.sub(r'\D','',value)
+            return digits[1:] if len(digits)==11 and digits.startswith('1') else digits
+        return phone(current)!=phone(proposed)
     if tag in {'InsCarrierNAICCode','InsCarrierNAIC','NAICCode'}:
         from app.services.source_value_formats import printed_naic_company_code
         first,second=printed_naic_company_code(current),printed_naic_company_code(proposed)

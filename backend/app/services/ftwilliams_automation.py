@@ -563,6 +563,7 @@ class FTWAutomationService:
         review = review or await self.repo.get_ftwilliams_review(filing_id)
         plan_key = self._plan_lease_key(review)
         plan_lease_acquired = False
+        plan_heartbeat = None
         try:
             if plan_key:
                 wait_attempts = max(
@@ -586,6 +587,9 @@ class FTWAutomationService:
                         ["Another automation worker is updating this FT Williams plan year."],
                         "WAIT_FOR_ACTIVE_RUN",
                     )
+                from app.services.ftw_send_operations import renew_plan_lease
+                plan_heartbeat = asyncio.create_task(renew_plan_lease(self.repo,plan_key,lease_id,
+                    self.settings.ftw_automation_lease_seconds,asyncio.current_task()))
             if filing and filing.schedule_a_parent_filing_id and (
                 filing.automation_status != FTWAutomationStatus.COMPLETED or has_pending_question_11_update(review)
             ):
@@ -619,7 +623,17 @@ class FTWAutomationService:
                     owned_plan_lease_id=lease_id if plan_lease_acquired else None,
                 )
             return decision
+        except asyncio.CancelledError as exc:
+            if not exc.args or exc.args[0] != 'send-operation-lease-lost':
+                raise
+            asyncio.current_task().uncancel()
+            return await self._stop_safely(filing_id,run_id=lease_id,
+                reason='The exclusive plan update lease was lost. Refresh FT Williams before resuming.',
+                next_action='RETRY_AFTER_CURRENT_QUERY',audit_event='FTW_AUTOMATION_PLAN_LEASE_LOST')
         finally:
+            if plan_heartbeat:
+                plan_heartbeat.cancel()
+                await asyncio.gather(plan_heartbeat,return_exceptions=True)
             if plan_key and plan_lease_acquired:
                 await self.repo.release_ftw_plan_lease(plan_key, lease_id)
             await self.repo.release_automation_lease(filing_id, lease_id)

@@ -627,6 +627,7 @@ class NormalizedExtractionResult(BaseModel):
 
 class ExtractedField(BaseModel):
     shared_decision_id: str | None = None
+    shared_decision_version: str | None = None
     shared_year_resolution: str | None = None
     decision_revision: int = 0
     pending_decision_id: str | None = None
@@ -1090,6 +1091,8 @@ class FTWilliamsFailureNotificationResponse(BaseModel):
 
 
 class FTWilliamsComparisonField(BaseModel):
+    shared_decision_id: str | None = None
+    shared_decision_version: str | None = None
     decision_policy_version: str | None = None
     field_owner: Literal['ORDINARY', 'BROKERS'] = 'ORDINARY'
     blocking_category: Literal['CONFLICT', 'TECHNICAL'] | None = None

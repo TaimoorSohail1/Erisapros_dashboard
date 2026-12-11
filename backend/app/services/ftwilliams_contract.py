@@ -185,6 +185,16 @@ def normalize_ftw_update_value(
             _raise(tag, text, "expected exactly 6 digits")
         return text
 
+    if tag == 'SDPhoneNum':
+        if not re.fullmatch(r'[+()\d .-]+',text):
+            _raise(tag,text,'expected a 10-digit US phone number without an extension')
+        digits=re.sub(r'\D','',text)
+        if len(digits)==11 and digits.startswith('1'):
+            digits=digits[1:]
+        if len(digits)!=10:
+            _raise(tag,text,'expected a 10-digit US phone number')
+        return digits
+
     if tag == "SDState":
         if not re.fullmatch(r"[A-Za-z]{2}", text):
             _raise(tag, text, "expected a two-letter US state code")
@@ -280,6 +290,8 @@ def normalize_ftw_update_value(
 
 
 def ftw_expected_format(tag: str) -> str:
+    if tag=='SDPhoneNum':
+        return '10-digit US phone number (formatting and leading country code 1 are normalized)'
     """Return the reviewer-facing format from the same contract used at send time."""
     if tag in DATE_TAGS:
         return "Valid date in MM/DD/YYYY format"

@@ -20,6 +20,11 @@ from app.services.extractor import (
 
 
 class PlanWorksheetExtractionTests(unittest.TestCase):
+    def test_sponsor_phone_is_extracted_without_capturing_the_following_ein(self):
+        fields=parse_plan_worksheet_text('Plan sponsor name EXAMPLE LLC Plan sponsor address 123 MAIN ST BOSTON MA 02110 '
+            'Plan sponsor phone number (202) 555-0100 EIN 12-3456789 Business code 123456')
+        values={f.field_name:f.value for f in fields}
+        self.assertEqual(values['1h. Plan Sponsor Phone Number'],'(202) 555-0100')
     def test_welfare_plan_label_does_not_create_review_only_question(self):
         fields = parse_plan_worksheet_text(
             "Plan name(s) EXAMPLE WELFARE BENEFIT PLAN "

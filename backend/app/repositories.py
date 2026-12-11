@@ -442,6 +442,7 @@ class MongoRepository(Repository):
     async def ensure_indexes(self) -> None:
         await self.db.ftw_send_operations.create_index([('state',1),('created_at',1)],name='ftw_send_queue_idx')
         await self.db.ftw_send_operations.create_index([('filing_id',1),('created_at',1)],name='ftw_send_filing_idx')
+        await self.db.shared_plan_refresh_operations.create_index([('state',1),('created_at',1)],name='shared_plan_refresh_queue_idx')
         await self.db.field_decision_jobs.create_index([('state',1),('created_at',1)],name='field_decision_queue_idx')
         await self.db.field_decision_jobs.create_index([('filing_id',1),('state',1)],name='field_decision_filing_idx')
         await self.db.filing_import_outbox.create_index([('state', 1), ('created_at', 1)], name='content_import_dispatch_idx')

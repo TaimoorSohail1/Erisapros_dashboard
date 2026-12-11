@@ -17,6 +17,15 @@ def existing(name, street='', city='', state='', zipcode=''):
 
 
 class GlobalRecipientIdentityTests(unittest.TestCase):
+    def test_flat_source_city_and_unit_are_split_without_copying_vendor_address(self):
+        row=source(street='200 Park Avenue, Suite 3202 New York',city=None)
+        _,merged,actions=merge_brokers([row],[existing('NFP')])
+        self.assertEqual(actions[0]['action'],'UPDATE')
+        self.assertEqual(merged[0].address_line_1,'200 Park Avenue')
+        self.assertEqual(merged[0].address_line_2,'Suite 3202')
+        self.assertEqual(merged[0].city,'New York')
+        self.assertIsNone(row.city)
+
     def test_unique_remaining_brand_placeholder_reuses_row_after_other_office_is_matched(self):
         rows = [source(), source(street='PO Box 786677', city='Philadelphia', state='PA', zipcode='19178-6677')]
         current = [existing('NFP'), existing('NFP CORPORATE SERVICES NY - NEW YOR',

@@ -145,4 +145,4 @@ class VerifiedWireValueReceiptTests(unittest.IsolatedAsyncioTestCase):
         changed=await self.service.prepare_review(self.filing.id,send_queries=True)
         self.assertEqual(changed.update_confirmed_count,0)
         self.assertEqual(next(f for f in changed.fields if f.field_id==field.id).decision,
-                         FTWFieldDecision.CONFLICT)
+                         FTWFieldDecision.WILL_UPDATE)

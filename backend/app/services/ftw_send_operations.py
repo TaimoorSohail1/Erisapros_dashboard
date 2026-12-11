@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 import hashlib
 import json
 import logging
+import re
 from uuid import uuid4
 from fastapi import HTTPException
 from app.models import FTWilliamsSendUpdateRequest, FTWilliamsReview
@@ -114,6 +115,9 @@ class FTWSendOperations:
         attempt = review.model_dump(mode='json',include={
             'filing_id','ftw_customer_id','ftw_plan_id','customer_id','plan_id','year','comparison_year',
             'ftw_seq_no','schedule_a_match','schedule_a_records','update_xml_5500','update_xml_schedule_a'})
+        for attr in ('update_xml_5500','update_xml_schedule_a'):
+            if attempt.get(attr):
+                attempt[attr]=re.sub(r'(<KeyID>).*?(</KeyID>)',r'\1***\2',attempt[attr],flags=re.S)
         operations = list(dict.fromkeys([*latest.get('dispatched_operations',[]), operation]))
         for op, attr in [('update_5500','update_xml_5500'),('update_schedule_a','update_xml_schedule_a')]:
             if op not in operations:
@@ -125,7 +129,12 @@ class FTWSendOperations:
 
     async def process_once(self, *, ignore_backoff=False):
         now = datetime.utcnow()
-        jobs = await self.jobs.find({'state':{'$in':['QUEUED','RUNNING','VERIFYING','UNKNOWN']}}, 100)
+        eligibility={'state':{'$in':['QUEUED','RUNNING','VERIFYING','UNKNOWN']},'$and':[
+            {'$or':[{'owner':None},{'lease_until':None},{'lease_until':{'$lte':now}}]},
+            {'$or':[{'retry_at':None},{'retry_at':{'$lte':now}}]}]}
+        if ignore_backoff:
+            eligibility['$and'].pop()
+        jobs = await self.jobs.find(eligibility, 100)
         for job in jobs:
             if not ignore_backoff and job.get('retry_at') and job['retry_at'] > now:
                 continue
@@ -228,6 +237,9 @@ async def run_ftw_send_worker():
         while True:
             try:
                 if await FTWSendOperations(get_repository()).process_once():
+                    continue
+                from app.services.shared_worksheet_decisions import SharedWorksheetDecisions
+                if await SharedWorksheetDecisions(get_repository()).process_refresh_once():
                     continue
             except asyncio.CancelledError as exc:
                 if exc.args and exc.args[0] == 'send-operation-lease-lost':

@@ -1,12 +1,14 @@
 """Reuse verified plan choices only for the same scoped value conflict."""
-from datetime import datetime
+from datetime import datetime, timedelta
+import asyncio
 import hashlib
 import json
+from uuid import uuid4
 from app.models import ExtractedFieldStatus
 from app.models import DocumentType, NormalizedExtractionResult
 from app.services.atomic_records import AtomicRecords
 from app.services.automatic_update_policy import SCHEDULE_A_REFERENCE_RULE_MAP
-from app.services.ftwilliams_tags import normalize_compare_value, resolve_ftw_current_value
+from app.services.ftwilliams_tags import normalize_compare_value, resolve_ftw_current_value, resolve_ftw_tag, values_meaningfully_different
 
 SHARED_RULES = frozenset('form_5500_part_i_'+suffix for suffix in (
     '1a_plan_name','1b_plan_number_pn','1d_plan_sponsor_name','1e_plan_sponsor_ein',
@@ -82,12 +84,12 @@ class SharedWorksheetDecisions:
         key = _canonical(field)
         # Carrier-specific source readings cannot establish a worksheet-wide
         # decision. A same-value worksheet mirror can reuse one later.
-        if not key or field.source_document_type != 'PLAN_WORKSHEET':
+        if not key or field.source_document_type != 'PLAN_WORKSHEET' or field.selected_source=='SCHEDULE_A':
             return None
         target = {'ftw_customer_id':review.ftw_customer_id,'ftw_plan_id':review.ftw_plan_id,'year':review.year}
         scope = _scope(filing,target)
         row = next((r for r in review.fields if r.field_id == field.id),None)
-        if not scope or not row or not row.current_value.strip() or not row.proposed_value.strip():
+        if not scope or not row or row.selected_source=='SCHEDULE_A' or not row.current_value.strip() or not row.proposed_value.strip():
             return None
         return {'scope':scope,'rule_key':key,'source_value':row.proposed_value,'current_value':row.current_value,
             'choice':payload.decision,'approved_value':payload.proposed_value,'origin_filing_id':filing.id,
@@ -105,7 +107,102 @@ class SharedWorksheetDecisions:
         previous = await self.records.insert(key,value)
         # Idempotent retries cannot replace a more recently verified choice.
         if previous.get('created_at') <= snapshot['created_at']:
-            await self.records.update(key,value,where={'created_at':previous.get('created_at')})
+            saved = await self.records.update(key,value,where={'created_at':previous.get('created_at')})
+            if saved:
+                await self._enqueue_siblings(saved)
+
+    async def _enqueue_siblings(self, record):
+        scope = record['scope']
+        target = {'ftw_customer_id':scope[2],'ftw_plan_id':scope[3],'year':scope[4]}
+        if hasattr(self.repo,'db'):
+            rows = await self.repo.db.ftwilliams_reviews.find(target,{'filing_id':1}).to_list(10000)
+            ids = [r['filing_id'] for r in rows]
+        else:
+            ids = [r.filing_id for r in self.repo.ftwilliams_reviews.values()
+                if r.ftw_customer_id==scope[2] and r.ftw_plan_id==scope[3] and r.year==scope[4]]
+        jobs = AtomicRecords(self.repo,'shared_plan_refresh_operations')
+        for fid in set(ids)-{record['origin_filing_id']}:
+            filing = await self.repo.get_filing(fid)
+            if (not filing or filing.status in {'DELETED','SUPERSEDED'} or filing.schedule_a_group_ids
+                    or _scope(filing,target) != scope):
+                continue
+            key = _hash([record['_id'],record['created_at'],fid])
+            await jobs.insert(key,{'filing_id':fid,'scope':scope,'record_id':record['_id'],
+                'decision_created_at':record['created_at'],'state':'QUEUED','owner':None,'lease_until':None,
+                'retry_at':None,'created_at':datetime.utcnow()})
+
+    async def process_refresh_once(self, review_service=None):
+        from app.services.field_decisions import FieldDecisionService
+        from app.services.ftwilliams_review import FTWilliamsReviewService
+        from app.api.filings import continue_ftw_automation
+        jobs = AtomicRecords(self.repo,'shared_plan_refresh_operations')
+        now = datetime.utcnow()
+        pending = await jobs.find({'state':{'$in':['QUEUED','RUNNING']},'$and':[
+            {'$or':[{'owner':None},{'lease_until':None},{'lease_until':{'$lte':now}}]},
+            {'$or':[{'retry_at':None},{'retry_at':{'$lte':now}}]}]},100)
+        for job in pending:
+            if ((job.get('retry_at') and job['retry_at']>now)
+                    or job.get('owner') and job.get('lease_until') and job['lease_until']>now):
+                continue
+            owner=str(uuid4())
+            claimed=await jobs.update(job['_id'],{'owner':owner,'state':'RUNNING','lease_until':now+timedelta(seconds=90)},
+                where={'state':job['state'],'owner':job.get('owner'),'lease_until':job.get('lease_until')})
+            if not claimed:
+                continue
+            heartbeat = asyncio.create_task(self._refresh_heartbeat(jobs,job['_id'],owner,asyncio.current_task()))
+            try:
+                record=await self.records.get(job['record_id'])
+                filing=await self.repo.get_filing(job['filing_id'])
+                target={'ftw_customer_id':job['scope'][2],'ftw_plan_id':job['scope'][3],'year':job['scope'][4]}
+                if (not record or record['created_at'] != job['decision_created_at'] or not filing
+                        or filing.status in {'DELETED','SUPERSEDED'} or _scope(filing,target)!=job['scope']):
+                    await jobs.update(job['_id'],{'state':'STALE','owner':None,'lease_until':None},where={'owner':owner})
+                    return True
+                if filing.import_reprocessing_job_id or await FieldDecisionService(self.repo).pending(filing.id):
+                    await jobs.update(job['_id'],{'state':'QUEUED','owner':None,'lease_until':None,
+                        'retry_at':now+timedelta(seconds=2)},where={'owner':owner})
+                    return True
+                service=review_service or FTWilliamsReviewService()
+                review=await service.prepare_review(filing.id,send_queries=True,reuse_current_snapshot=False)
+                fresh_target={'ftw_customer_id':review.ftw_customer_id,'ftw_plan_id':review.ftw_plan_id,'year':review.year}
+                if _scope(filing,fresh_target)!=job['scope']:
+                    await jobs.update(job['_id'],{'state':'STALE','owner':None,'lease_until':None},where={'owner':owner})
+                    return True
+                await continue_ftw_automation(filing.id,review,propagate_failure=True)
+                await jobs.update(job['_id'],{'state':'SUCCEEDED','owner':None,'lease_until':None},where={'owner':owner})
+                return True
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                await jobs.update(job['_id'],{'state':'QUEUED','owner':None,'lease_until':None,
+                    'retry_at':datetime.utcnow()+timedelta(seconds=30)},where={'owner':owner})
+                return True
+            finally:
+                heartbeat.cancel()
+                await asyncio.gather(heartbeat,return_exceptions=True)
+        return False
+
+    @staticmethod
+    async def _refresh_heartbeat(jobs, job_id, owner, task):
+        while True:
+            await asyncio.sleep(15)
+            try:
+                saved=await jobs.update(job_id,{'lease_until':datetime.utcnow()+timedelta(seconds=90)},where={'owner':owner})
+            except Exception:
+                saved=None
+            if not saved:
+                task.cancel('send-operation-lease-lost')
+                return
+
+    async def assert_current(self, review, operation):
+        """A newer shared approval must never be overwritten by an old preview."""
+        form='FORM_5500' if operation=='update_5500' else 'SCHEDULE_A'
+        for row in review.fields:
+            if not (row.shared_decision_id and row.changed and row.update_included and row.form_type==form):
+                continue
+            record=await self.records.get(row.shared_decision_id)
+            if not record or record.get('state')!='VERIFIED' or str(record['created_at'])!=row.shared_decision_version:
+                raise ValueError('The shared plan choice changed. Refresh before sending.')
 
     @staticmethod
     def capture_year(filing, fields, review, resolution, selected_begin, selected_end):
@@ -123,9 +220,14 @@ class SharedWorksheetDecisions:
     async def _apply_year(self, scope, fields, parent, schedule):
         record = await self.records.get(_hash([scope,'__plan_year__']))
         relevant = [f for f in fields if SCHEDULE_A_REFERENCE_RULE_MAP.get(f.mapped_rule_key,f.mapped_rule_key) in YEAR_RULES]
+        context=_year_context(fields,parent,schedule)
+        original=record.get('year_context',[]) if record else []
+        approved=[normalize_compare_value(v) for v in record.get('approved_values',[])] if record else []
+        same_context=bool(len(original)==6 and context[:2]==original[:2]
+            and context[2:4] in [original[2:4],approved] and context[4:6] in [original[4:6],approved])
         if (not record or record.get('state') != 'VERIFIED' or not relevant
                 or any(f.status in {'EDITED','IGNORED'} or f.keep_current_context or f.pending_decision_id for f in relevant)
-                or _year_context(fields,parent,schedule) != record['year_context']):
+                or not same_context):
             return fields
         result = []
         for field in fields:
@@ -135,6 +237,7 @@ class SharedWorksheetDecisions:
                     'proposed_value':record['approved_values'][YEAR_RULES.index(canonical)],
                     'status':ExtractedFieldStatus.EDITED,'selected_source':'SHARED_REVIEWER',
                     'shared_decision_id':record['_id'],'shared_year_resolution':record['choice'],
+                    'shared_decision_version':str(record['created_at']),
                     'status_reason':'Verified shared plan-year pair reused for this identical conflict.'})
             result.append(field)
         return result
@@ -159,12 +262,17 @@ class SharedWorksheetDecisions:
                 if not operation or operation['state'] != 'SAVED':
                     result.append(field); continue
             current = resolve_ftw_current_value(field, current_5500 if field.form_type == 'FORM_5500' else current_schedule_a)
-            if (normalize_compare_value(field.proposed_value) != normalize_compare_value(record['source_value'])
-                    or normalize_compare_value(current) != normalize_compare_value(record['current_value'])):
+            allowed_current=[record['current_value']]
+            if record['choice']!='KEEP_CURRENT':
+                allowed_current.append(record['approved_value'])
+            tag=resolve_ftw_tag(field)
+            if (values_meaningfully_different(field.proposed_value,record['source_value'],tag=tag)
+                    or all(values_meaningfully_different(current,allowed,tag=tag) for allowed in allowed_current)):
                 result.append(field); continue
             result.append(field.model_copy(deep=True,update={
                 'proposed_value':current if record['choice']=='KEEP_CURRENT' else record['approved_value'],
                 'status':ExtractedFieldStatus.EDITED,'selected_source':'SHARED_REVIEWER',
                 'shared_decision_id':record['_id'],
+                'shared_decision_version':str(record['created_at']),
                 'status_reason':'Verified shared plan decision reused for this identical field conflict.'}))
         return result

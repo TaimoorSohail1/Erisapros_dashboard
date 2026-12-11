@@ -79,6 +79,7 @@ def recover_recipient_cells(content, pages, original_rows):
             continue
         previous = f'Previous extraction: Commission={row.commission_total}; Fees={row.fee_total}.'
         row.commission_total, row.fee_total = commission, fees
+        row.source_page = page
         # Old components describe the superseded amount and must not take
         # precedence over these freshly recovered, separately labelled cells.
         row.commission_rows = []; row.fee_rows = []; row.payment_components = []

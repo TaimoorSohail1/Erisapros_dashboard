@@ -1,7 +1,7 @@
 import hashlib
 import unittest
 from io import BytesIO
-from unittest.mock import patch
+from unittest.mock import patch,AsyncMock
 from pypdf import PdfWriter
 from pypdf.generic import DictionaryObject, NameObject, DecodedStreamObject
 from app.models import Filing, ScheduleABrokerRow, ExtractionValidationResult
@@ -27,6 +27,34 @@ def recipient_pdf():
 
 
 class RecipientCellRecoveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_recipient_recovery_preserves_reviewer_owned_payments_and_ambiguous_occurrences(self):
+        from app.services.schedule_a_recipient_cells import recover_recipient_cells
+        from app.services.extractor import extract_pdf_layout_text_pages
+        from pypdf import PdfReader
+        body=recipient_pdf()
+        row=ScheduleABrokerRow(name='EXAMPLE BROKER LLC',address_line_1='PO BOX 786677',
+            city='PHILADELPHIA',state='PA',zip_code='19178',commission_total='1304',fee_total='118433')
+        reviewer=row.model_copy(deep=True)
+        reviewer.validation_results=[ExtractionValidationResult(validator='reviewer_edit',status='PASS',reason='Saved reviewer value')]
+        self.assertIsNone(recover_recipient_cells(body,extract_pdf_layout_text_pages(body),[reviewer]))
+        writer=PdfWriter()
+        for _ in range(2):writer.add_page(PdfReader(BytesIO(body)).pages[0])
+        output=BytesIO();writer.write(output);duplicated=output.getvalue()
+        self.assertIsNone(recover_recipient_cells(duplicated,extract_pdf_layout_text_pages(duplicated),[row]))
+        self.assertEqual(row.commission_total,'1304')
+
+    async def test_group_ownership_is_checked_before_any_payment_cell_recovery(self):
+        body=recipient_pdf();repo=MemoryRepository()
+        filing=await repo.create_filing(Filing(file_name='source.pdf',content_type='application/pdf',file_size=len(body),
+            s3_key='source',package_documents=[{'file_name':'source.pdf','document_type':'SCHEDULE_A','s3_key':'source',
+                'source_sha256':hashlib.sha256(body).hexdigest()}],schedule_a_broker_rows=[ScheduleABrokerRow(name='EXAMPLE BROKER LLC')]))
+        with patch('app.services.storage.StorageService.load_pdf',return_value=body), \
+             patch('app.services.schedule_a_source_groups.potential_mixed_packet',return_value=True), \
+             patch('app.services.schedule_a_group_workflow.create_schedule_a_groups',AsyncMock(return_value=[])), \
+             patch('app.services.schedule_a_recipient_cells.recover_recipient_cells') as recover:
+            await verify_stored_schedule_a_source(repo,filing,[])
+        recover.assert_not_called()
+
     async def test_original_recipient_cells_correct_missed_digit_without_total_reconciliation(self):
         body=recipient_pdf();repo=MemoryRepository()
         original=ScheduleABrokerRow(name='EXAMPLE BROKER LLC',address_line_1='PO BOX 786677',

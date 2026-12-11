@@ -177,20 +177,7 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
         from app.services.extractor import extract_pdf_layout_text_pages, extract_schedule_a_broker_rows_from_document, extract_schedule_a_acroform
         from app.services.schedule_a_statement_evidence import statement_identity_fields
         pages = await asyncio.to_thread(extract_pdf_layout_text_pages, content)
-        if not getattr(roster, 'reviewer_confirmation', None):
-            from app.services.schedule_a_recipient_cells import recover_recipient_cells
-            recovered_rows = await asyncio.to_thread(recover_recipient_cells, content, pages, filing.schedule_a_broker_rows)
-            if recovered_rows is not None:
-                saved = await repo.save_source_verification(filing, [], {
-                    'schedule_a_broker_rows': recovered_rows, 'schedule_a_broker_roster': None})
-                if saved is None:
-                    return (await repo.get_filing(filing.id)) or filing, await repo.list_fields(filing.id)
-                filing = saved
-                roster = None
-                needs_roster = True
-                await repo.add_audit(AuditLog(filing_id=filing.id, event='BROKER_RECIPIENT_CELLS_RECOVERED',
-                    message='Recipient payments recovered from labelled original document cells; previous readings retained.',
-                    details={'source_sha256':source_sha, 'recipient_count':len(recovered_rows)}))
+        recipient_cells_scoped = True
         if not filing.schedule_a_parent_filing_id:
             from app.services.schedule_a_source_groups import partition_schedule_a_pages,potential_mixed_packet
             from app.services.contract_packet_source import contract_packets
@@ -198,6 +185,7 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
             # establish multiple schedules inside its own physical pages.
             scanned_group_check = source_group_errors and not any(text.strip() for _, text in pages)
             if scanned_group_check or contract_packets(pages) or potential_mixed_packet(pages) or len(partition_schedule_a_pages(pages))>1:
+                recipient_cells_scoped = False
                 if not filing.schedule_a_group_ids and filing.schedule_a_grouping_state not in {'PREPARING','READY'}:
                     # A complete shared-insurer proof remains useful on the
                     # overview. Recover only that legal-name role before the
@@ -217,6 +205,26 @@ async def verify_stored_schedule_a_source(repo, filing, fields):
                 from app.services.schedule_a_group_workflow import create_schedule_a_groups
                 groups=await create_schedule_a_groups(repo,filing.id,content=content,pages=pages)
                 if groups:return await repo.get_validation_filing(filing.id),fields
+        if recipient_cells_scoped and not getattr(roster, 'reviewer_confirmation', None):
+            from app.services.schedule_a_recipient_cells import recover_recipient_cells
+            try:
+                recovered_rows = await asyncio.to_thread(recover_recipient_cells, content, pages, filing.schedule_a_broker_rows)
+            except Exception as exc:
+                # Optional ruled-cell recovery must not disable existing native,
+                # independent or scanned source verification for other layouts.
+                logger.debug('Recipient cell reader unavailable (%s)', type(exc).__name__)
+                recovered_rows = None
+            if recovered_rows is not None:
+                saved = await repo.save_source_verification(filing, [], {
+                    'schedule_a_broker_rows': recovered_rows, 'schedule_a_broker_roster': None})
+                if saved is None:
+                    return (await repo.get_filing(filing.id)) or filing, await repo.list_fields(filing.id)
+                filing = saved
+                roster = None
+                needs_roster = True
+                await repo.add_audit(AuditLog(filing_id=filing.id, event='BROKER_RECIPIENT_CELLS_RECOVERED',
+                    message='Recipient payments recovered from labelled original document cells; previous readings retained.',
+                    details={'source_sha256':source_sha, 'recipient_count':len(recovered_rows)}))
         from app.services.schedule_a_sunlife_packet import read_sunlife_packet
         sunlife=await asyncio.to_thread(read_sunlife_packet,content,pages)
         if sunlife is not None:

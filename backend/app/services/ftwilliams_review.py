@@ -4305,6 +4305,8 @@ class FTWilliamsReviewService:
             from app.services.field_decisions import FieldDecisionService
             if await FieldDecisionService(get_repository()).pending(review.filing_id):
                 raise ValueError('A field choice is still being verified. Wait before sending.')
+            from app.services.shared_worksheet_decisions import SharedWorksheetDecisions
+            await SharedWorksheetDecisions(get_repository()).assert_current(review, operation)
             # Persist the *selected* request at the dispatch boundary, not the
             # subsequently regenerated whole-review preview. Fail before any
             # vendor write if durable intent evidence cannot be recorded.
@@ -6182,6 +6184,8 @@ class FTWilliamsReviewService:
                 decision_reason = update_exclusion_reason
             comparison.append(
                 FTWilliamsComparisonField(
+                    shared_decision_id=field.shared_decision_id,
+                    shared_decision_version=field.shared_decision_version,
                     decision_policy_version=POLICY_VERSION,
                     field_owner=field_owner(field),
                     selected_source=('SHARED_REVIEWER' if field.shared_decision_id else 'REVIEWER' if field.status == ExtractedFieldStatus.EDITED or field.keep_current_context else

@@ -246,6 +246,8 @@ class MongoRepositoryResilienceTests(unittest.TestCase):
                 "ftw_workspace_plan_mappings",
                 "ftw_client_workspaces",
                 "field_rule_versions",
+                "ftw_send_operations",
+                "shared_plan_refresh_operations",
                 "ftw_local_agent_pairing_codes",
                 "ftw_local_agent_devices",
                 "ftw_local_agent_jobs",

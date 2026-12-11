@@ -1,7 +1,7 @@
 """One verified plan choice applies to the same conflict on another schedule."""
 import unittest
 from app.api.filings import update_field
-from app.models import ExtractedField, FieldEditRequest, FormType
+from app.models import ExtractedField, FieldEditRequest, FormType, FTWilliamsSendUpdateRequest
 import test_ftw_update_preservation_integration as integration
 
 
@@ -34,6 +34,61 @@ class SharedWorksheetDecisionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row.selected_source,'SHARED_REVIEWER')
         stored=next(f for f in await self.repo.list_fields(sibling.id) if f.id==other.id)
         self.assertEqual(stored.status,'MATCHED')
+        result=await self.service.send_approved_update(sibling.id,
+            FTWilliamsSendUpdateRequest(selected_field_ids=[other.id],include_broker_updates=False))
+        self.assertTrue(result.update_verification_success,result.error_message)
+        self.assertEqual(self.vendor.parent['SDName'],'NEW SPONSOR LLC')
+
+    async def test_saved_choice_refreshes_existing_sibling_without_opening_it(self):
+        from app.services.shared_worksheet_decisions import SharedWorksheetDecisions
+        field,sibling,other=await self.scenario()
+        await update_field(self.filing.id,field.id,FieldEditRequest(proposed_value='NEW SPONSOR LLC'))
+        worker=SharedWorksheetDecisions(self.repo)
+        self.assertTrue(await worker.process_refresh_once(self.service))
+        review=await self.repo.get_ftwilliams_review(sibling.id)
+        self.assertEqual(next(r for r in review.fields if r.field_id==other.id).decision,'WILL_UPDATE')
+
+    async def test_custom_shared_value_stays_resolved_after_verified_write(self):
+        field,sibling,other=await self.scenario()
+        await update_field(self.filing.id,field.id,FieldEditRequest(proposed_value='APPROVED SPONSOR LLC'))
+        result=await self.service.send_approved_update(sibling.id,
+            FTWilliamsSendUpdateRequest(selected_field_ids=[other.id],include_broker_updates=False))
+        self.assertTrue(result.update_verification_success,result.error_message)
+        sent=len(self.vendor.sent)
+        review=await self.service.prepare_review(sibling.id,send_queries=True)
+        row=next(r for r in review.fields if r.field_id==other.id)
+        self.assertEqual(row.decision,'NO_CHANGE')
+        self.assertEqual(row.proposed_value,'APPROVED SPONSOR LLC')
+        await self.service.send_approved_update(sibling.id,
+            FTWilliamsSendUpdateRequest(selected_field_ids=[other.id],include_broker_updates=False))
+        self.assertEqual(len(self.vendor.sent),sent)
+
+    async def test_newer_shared_choice_invalidates_prepared_dispatch(self):
+        from app.services.shared_worksheet_decisions import SharedWorksheetDecisions
+        from datetime import timedelta
+        field,sibling,other=await self.scenario()
+        await update_field(self.filing.id,field.id,FieldEditRequest(proposed_value='NEW SPONSOR LLC'))
+        review=await self.service.prepare_review(sibling.id,send_queries=True)
+        decisions=SharedWorksheetDecisions(self.repo)
+        row=next(r for r in review.fields if r.field_id==other.id)
+        record=await decisions.records.get(row.shared_decision_id)
+        await decisions.records.update(record['_id'],{'created_at':record['created_at']+timedelta(seconds=1)})
+        with self.assertRaisesRegex(ValueError,'shared plan choice changed'):
+            await decisions.assert_current(review,'update_5500')
+        self.assertEqual(self.vendor.sent,[])
+
+    async def test_choice_cannot_cross_workspace_plan_or_year(self):
+        field,sibling,other=await self.scenario()
+        await update_field(self.filing.id,field.id,FieldEditRequest(proposed_value='NEW SPONSOR LLC'))
+        from app.services.shared_worksheet_decisions import SharedWorksheetDecisions
+        service=SharedWorksheetDecisions(self.repo)
+        target={'ftw_customer_id':'11','ftw_plan_id':'22','year':'2025'}
+        fields=await self.repo.list_fields(sibling.id)
+        for changed in [{'workspace_id':'another'},{}]:
+            filing=sibling.model_copy(update=changed)
+            for delta in ([{}] if changed else [{'ftw_plan_id':'different'},{'year':'2026'}]):
+                result=await service.apply(filing,fields,{**target,**delta},self.vendor.parent,{},current_complete=True)
+                self.assertIsNone(next(f for f in result if f.id==other.id).shared_decision_id)
 
     async def test_keep_current_once_reuses_choice_but_changed_vendor_value_needs_fresh_choice(self):
         field,sibling,other=await self.scenario()

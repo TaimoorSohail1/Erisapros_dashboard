@@ -70,3 +70,39 @@ class QueuedFTWSendTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['state'],'SUCCEEDED',result)
         self.assertEqual(len(self.vendor.sent),count)
 
+    async def test_parallel_workers_claim_one_intent_once(self):
+        worker=FTWSendOperations(self.repo,self.service)
+        ack=await worker.submit(self.filing.id,FTWilliamsSendUpdateRequest(
+            request_id='parallel-workers',selected_field_ids=[],include_broker_updates=True))
+        await asyncio.gather(worker.process_once(),worker.process_once())
+        self.assertEqual((await worker.status(self.filing.id,ack['operation_id']))['state'],'SUCCEEDED')
+        self.assertEqual(sum(op=='update_schedule_a' for op,_ in self.vendor.sent),1)
+
+    async def test_older_delayed_jobs_cannot_starve_ready_send(self):
+        worker=FTWSendOperations(self.repo,self.service)
+        for i in range(101):
+            await worker.jobs.insert('delayed-'+str(i),{'state':'QUEUED','owner':None,'lease_until':None,
+                'retry_at':datetime.utcnow()+timedelta(hours=1),'created_at':datetime.utcnow()-timedelta(days=1)})
+        ack=await worker.submit(self.filing.id,FTWilliamsSendUpdateRequest(
+            request_id='ready-after-delayed',selected_field_ids=[],include_broker_updates=True))
+        await worker.process_once()
+        self.assertEqual((await worker.status(self.filing.id,ack['operation_id']))['state'],'SUCCEEDED')
+
+    async def test_unknown_write_without_confirmed_readback_never_replays(self):
+        worker=FTWSendOperations(self.repo,self.service)
+        ack=await worker.submit(self.filing.id,FTWilliamsSendUpdateRequest(
+            request_id='unknown-not-replayed',selected_field_ids=[],include_broker_updates=True))
+        original=self.vendor.send_xml
+        async def saved_then_stopped(op,xml):
+            await original(op,xml)
+            raise asyncio.CancelledError()
+        self.vendor.send_xml=saved_then_stopped
+        with self.assertRaises(asyncio.CancelledError):await worker.process_once()
+        await worker.jobs.update(ack['operation_id'],{'lease_until':datetime.utcnow()-timedelta(seconds=1)})
+        count=len(self.vendor.sent)
+        from unittest.mock import AsyncMock
+        with patch.object(self.service,'_verify_update_readback',AsyncMock(return_value={'success':False})):
+            await worker.process_once(ignore_backoff=True)
+        self.assertEqual((await worker.status(self.filing.id,ack['operation_id']))['state'],'UNKNOWN')
+        self.assertEqual(len(self.vendor.sent),count)
+

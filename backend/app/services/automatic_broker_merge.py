@@ -71,6 +71,12 @@ def _accepted_group(rows, indexes):
 
 def accepted_row(original):
     row = original.model_copy(deep=True)
+    if not row.city and row.address_line_1 and row.state and row.zip_code:
+        from app.services.broker_address_policy import split_flat_source_address
+        parts=split_flat_source_address(' '.join(str(value or '') for value in
+            [row.address_line_1,row.address_line_2,row.state,row.zip_code]))
+        if parts:
+            row.address_line_1,row.address_line_2,row.city,row.state,row.zip_code=parts
     if (not has_broker_recipient_name(row.name) or row.name.strip().casefold() in {'unknown', 'not found', 'unreadable'}
             or re.fullmatch(r'\$?\s*(?:commissions?|fees?)(?:\s+(?:and|&)\s+(?:commissions?|fees?))?\s+paid', row.name, re.I)):
         raise ValueError('No usable extracted recipient name.')
