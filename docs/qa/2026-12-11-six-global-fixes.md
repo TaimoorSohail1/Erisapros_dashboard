@@ -1,6 +1,6 @@
 # Six global automation fixes and 20-client validation
 
-Status: implementation in progress; not released or live-validated.
+Status: six fixes merged and live; 20-client validation completed with the documented prerequisites and vendor rejection below.
 
 User authorization: implement all six approved areas, test 20 clients, merge and
 deploy without requesting another release approval. Preserve independent automatic
@@ -18,9 +18,9 @@ labels, vendor access/target prerequisites, leases and actual readback verificat
 - [x] Shared verified worksheet decisions: client/plan/year/field/value binding,
   all eight requested groups including sponsor phone.
 - [x] Full backend/frontend/build checks and code/browser review.
-- [ ] Frozen 20-client before/after document, extraction and FTW evidence.
-- [ ] Reviewed PR merged; exact merged artifacts deployed; rollback recorded.
-- [ ] Post-release cohort readback, preservation and idempotency verification.
+- [x] Frozen 20-client before/after document, extraction and FTW evidence.
+- [x] Reviewed PR merged; exact merged artifacts deployed; rollback recorded.
+- [x] Post-release cohort readback, preservation and idempotency verification.
 
 ## Execution plan and release order
 
@@ -73,7 +73,7 @@ extracted addresses update automatically; low confidence remains informational;
 other genuine ordinary-field conflicts retain review; source ownership, target,
 year, editability, leases and vendor readback checks remain mandatory.
 
-## Development evidence
+## Development evidence (historical checkpoints)
 
 Baseline: production branch `codex/automated-ftw-workflow`, commit `f035221`.
 Unrelated user changes in the original worktree are retained.
@@ -135,7 +135,7 @@ actual selected writes, before/after values, preserved fields and row identities
 receipts, skipped reasons and repeat-run results. A skipped recipient does not
 count as fixed. A no-change case does not count as a tested write path.
 
-## Final pre-release evidence
+## Final pre-release evidence (before deployment)
 
 The final candidate passed 1,396 backend tests (33 conditional skips), followed
 by the 12 shared-choice cases after an additional worksheet-ownership guard.
@@ -184,3 +184,119 @@ merge and deploy without another permission decision. Agent code review and
 browser QA were completed; no additional human review is claimed. PR #228 is
 reviewable with this evidence. Merge, exact-commit image deployment and live
 readback remain pending at this checkpoint.
+
+## Production release
+
+PR [#228](https://github.com/TaimoorSohail1/Erisapros_dashboard/pull/228)
+was squash-merged into `codex/automated-ftw-workflow` at
+`e2939e400917be99ee9e2ee812a31984aac5d039` on 11 December 2026.
+The immutable backend image was built from that exact commit, with its revision
+label independently checked. The worker rolled first, then the API. Both reached
+one running desired task, zero pending tasks and completed deployments. The API
+target was healthy. Comparison of registered task configuration confirmed that
+only the container image changed; secrets, automation settings, roles, networking
+and commands were preserved. No SQS messages were purged.
+
+Release identifiers:
+
+- API task definition: `erisapros-production-api:276`.
+- Worker task definition: `erisapros-production-sharefile-worker:265`.
+- Image digest: `sha256:ab86e2a4364f864e39c8be451fe99031437dcf3f6ca0186dc3537ee5741124a5`.
+- Frontend JavaScript: `assets/index-BFBhRDQ-.js`.
+- Frontend CSS: `assets/index-C4sRSCVF.css`.
+
+The public entrypoint and both asset hashes matched the reviewed build, the
+CloudFront invalidation completed, and `/api/health` returned `status: ok`.
+The authenticated live dashboard loaded without browser console errors. The
+prior API revision 275, worker revision 264, S3 entrypoint version and old assets
+are retained in the private rollback receipt.
+
+## Live validation method
+
+The frozen 20-client intent was retained throughout validation. The normal
+production review and automation services ran with the deployed configuration,
+fresh vendor queries, source/destination binding, normal allowlists and leases.
+Every write was restricted to its frozen client, plan and year. Verified cases
+were queried again and repeated to detect duplicate writes. Source-group and
+vendor prerequisites were preserved rather than bypassed.
+
+The initial sequential runner completed four records. At a completed-filing
+checkpoint it was resumed with two independent clients at a time, serial within
+each client; frozen FTW targets were checked not to cross client boundaries.
+Completed records and the original intent were preserved rather than restarted.
+
+One validation-harness check initially stopped on a legitimate attachment-count
+update because its count-only whitelist omitted `SchAAttachedInd`. The vendor
+had already verified the count and attachment checkbox. The original stopped
+result was retained, the whitelist was corrected, and a fresh read-only observer
+was required to verify both values and a repeat no-op before continuing. This
+did not require changing or redeploying production code.
+
+A Universal Waste Lincoln control reproduced its previously known FTW rejection:
+`62 InsContractNum` for the source contract `00040000100027274`. The original
+hash-bound scanned PDF was rendered and visually checked; it prints
+`000400001000 27274`. The source does contain all 17 digits, so truncating it or
+substituting the different existing policy would invent the destination identity.
+FTW partially accepted the replacement set; the established recovery restored
+and verified all 11 original Schedule A records. An independent fresh readback
+again matched the complete restoration payload, and a guarded repeat attempted
+no write. The original failed receipt was retained. This case remains a vendor
+rejection, is not counted as a successful update, and was not retried again by
+the cohort runner. Its required policy identity needs an authoritative accepted
+representation before sending can complete. The remaining cohort continued.
+
+Another Marathon control initially received an FTW/Azure gateway HTTP 502 while
+refreshing current data. It attempted no update against that failed query. After
+the main cohort finished, a dedicated recheck first confirmed a fresh complete
+query, unchanged source and the frozen destination/sequence, then used the same
+normal automation service. Its update verified successfully, and another fresh
+query and repeat sent nothing. The original 502 observation and both runs were
+retained in private evidence. No feature flag or production code change was
+needed for that recovery.
+
+
+## Final live results
+
+Checked **20 clients / 98 active records**, including child views and two package overviews. Outcomes: **25 verified write cases**, **58 with no automatic write**, **12 prerequisite holds**, **1 vendor rejection with verified restoration**, and **2 overviews**. Prerequisites and the rejected filing remain outstanding; they are not successful completions.
+
+| Client | Records | Verified write | No automatic write | Prerequisite hold | Rejected/restored | Overview |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Commerce Media | 3 | 3 | 0 | 0 | 0 | 0 |
+| Major League Soccer | 8 | 2 | 3 | 2 | 0 | 1 |
+| Marathon Asset Management | 5 | 5 | 0 | 0 | 0 | 0 |
+| Sage Hill School | 4 | 1 | 3 | 0 | 0 | 0 |
+| Association to Benefit Children | 6 | 0 | 6 | 0 | 0 | 0 |
+| Freedom Solutions Group | 2 | 0 | 0 | 2 | 0 | 0 |
+| Orange Bank and Trust | 6 | 2 | 4 | 0 | 0 | 0 |
+| Noho Hospitality | 7 | 0 | 7 | 0 | 0 | 0 |
+| Tuscan Brands | 3 | 0 | 3 | 0 | 0 | 0 |
+| Leclerc Foods | 7 | 1 | 6 | 0 | 0 | 0 |
+| Industrial Project Innovation | 2 | 2 | 0 | 0 | 0 | 0 |
+| Align Credit Union | 6 | 0 | 2 | 4 | 0 | 0 |
+| Universal Waste Systems | 11 | 1 | 9 | 0 | 1 | 0 |
+| BioProcure | 3 | 0 | 3 | 0 | 0 | 0 |
+| W. B. Mason | 4 | 2 | 2 | 0 | 0 | 0 |
+| Seven Hills Rhode Island | 8 | 1 | 2 | 4 | 0 | 1 |
+| Posse Foundation | 6 | 3 | 3 | 0 | 0 | 0 |
+| GlenKirk | 2 | 0 | 2 | 0 | 0 | 0 |
+| Bedgear | 3 | 1 | 2 | 0 | 0 | 0 |
+| Lee Kennedy | 2 | 1 | 1 | 0 | 0 | 0 |
+| **Total** | **98** | **25** | **58** | **12** | **1** | **2** |
+
+No-automatic-write cases include matching values and preserved ordinary conflicts or unusable rows; that column does not mean every filing is ready for completion. Prerequisite holds retain source-group, current-query, editability, Bring Forward or intentional access requirements. Verified writes include normal attachment-count maintenance. Every verified-write case passed a fresh readback and a repeat without another dispatch.
+
+Specific live proofs:
+
+- Both reported Unum MLS schedules now have verified broker updates, no pending broker changes and repeat no-ops.
+- Marathon Cigna has commission **13,304** and recipient fees **118,433** in FTW, matching the printed recipient row. The printed section fee total differs by 1,948; that amount was not assigned to an invented recipient.
+- Marathon EyeMed has two resolved recipients at two distinct offices, no pending broker changes and a repeat no-op. Its six existing Schedule A records remained six.
+- The Sage Hill and Standard controls retained their prior verified results; independent valid changes continued where present.
+- Noho retained a verified attachment count of **7**, matching its current-year FTW inventory.
+- Orange Bank count maintenance was independently read back as count **7** with the attachment indicator set, followed by a guarded repeat with zero attempted writes.
+- The Universal Waste rejection retained its failed receipt and all 11 restored records; another independent filing for that client subsequently updated and verified successfully.
+
+Preservation checks confirmed **5,392 original fields** remain, **32 explicit reviewer choices** are unchanged, **190 original raw extractions** are unchanged, source bindings and filing identities remain intact, and published rule versions were retained. Optional supported backfill added 90 fields without replacing existing choices. Private before/after and masked dispatch/readback receipts remain outside Git.
+
+All eight shared worksheet decision groups are covered by the integration tests, including client/plan/year isolation, source/current changes, coupled dates, existing local choices, failed saves and recovery. The live cohort did not invent reviewer decisions to force genuine conflicts through. The core flow remains: matches skip; usable independent values and brokers send; valid extracted addresses send; low confidence labels remain informational; other real ordinary-field conflicts require review; required target/year/access/editability and readback protections remain.
+
+Final release verification again confirmed the exact image on both stable services, preserved service configuration, healthy API target, matching published frontend hashes, completed invalidation and public API health. Application code remains the merged PR #228 artifact. This report update changes documentation only.
