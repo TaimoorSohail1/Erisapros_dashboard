@@ -9,15 +9,15 @@ labels, vendor access/target prerequisites, leases and actual readback verificat
 
 ## Completion checklist
 
-- [ ] Shared broker identity: truncated legal names, separate offices and unique
+- [x] Shared broker identity: truncated legal names, separate offices and unique
   remaining brand placeholders; Unum MLS and Marathon EyeMed.
-- [ ] Original-source payment recovery: Marathon Cigna, no guessed amounts.
-- [ ] Completed-state reassessment: retry eligible unfinished changes only.
-- [ ] Durable queued sends: normal contention is progress, not failure.
-- [ ] Valid extracted address policy: automatic update, empty/unusable preserves.
-- [ ] Shared verified worksheet decisions: client/plan/year/field/value binding,
+- [x] Original-source payment recovery: Marathon Cigna, no guessed amounts.
+- [x] Completed-state reassessment: retry eligible unfinished changes only.
+- [x] Durable queued sends: normal contention is progress, not failure.
+- [x] Valid extracted address policy: automatic update, empty/unusable preserves.
+- [x] Shared verified worksheet decisions: client/plan/year/field/value binding,
   all eight requested groups including sponsor phone.
-- [ ] Full backend/frontend/build checks and code/browser review.
+- [x] Full backend/frontend/build checks and code/browser review.
 - [ ] Frozen 20-client before/after document, extraction and FTW evidence.
 - [ ] Reviewed PR merged; exact merged artifacts deployed; rollback recorded.
 - [ ] Post-release cohort readback, preservation and idempotency verification.
@@ -134,3 +134,53 @@ Record the source hashes, all active root/child Schedule A IDs, expected proposa
 actual selected writes, before/after values, preserved fields and row identities,
 receipts, skipped reasons and repeat-run results. A skipped recipient does not
 count as fixed. A no-change case does not count as a tested write path.
+
+## Final pre-release evidence
+
+The final candidate passed 1,396 backend tests (33 conditional skips), followed
+by the 12 shared-choice cases after an additional worksheet-ownership guard.
+Frontend performance/review/queued-transport/dashboard/rules/ShareFile/agent
+checks, TypeScript build and production-bundle smoke passed. Browser QA verified
+queue/reload/resume/one-write behavior and preservation of unrelated conflicts.
+All seven shared scalar groups and the eighth coupled date group have coverage.
+Older hash-bound DOCX imports can recover the optional phone field without
+replacing other fields or reviewer choices.
+
+The 20-client final-code replay covered 98 active records: 20 verified simulated
+writes with repeat no-ops, 64 with no eligible changes, 12 held, and two package
+overviews. This is a simulation against captured live FTW queries, not a claim
+that these production writes have already happened. Holds were six stale source
+group bindings, three incomplete queries, and three unconfirmed editability
+checks. These prerequisites were retained. Earlier replay-harness limitations
+(read-only archive queries and empty repeat selections) were corrected before
+this final run. The EyeMed repeat check exposed a real flat-address identity
+defect, which was fixed and covered through actual dispatch/readback integration.
+
+| Client | Active records | Simulated verified writes | No eligible changes | Held | Overview |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Commerce Media | 3 | 3 | 0 | 0 | 0 |
+| Major League Soccer | 8 | 2 | 3 | 2 | 1 |
+| Marathon Asset Management | 5 | 5 | 0 | 0 | 0 |
+| Sage Hill School | 4 | 1 | 3 | 0 | 0 |
+| Association to Benefit Children | 6 | 0 | 6 | 0 | 0 |
+| Freedom Solutions Group | 2 | 0 | 0 | 2 | 0 |
+| Orange Bank and Trust | 6 | 1 | 5 | 0 | 0 |
+| Noho Hospitality | 7 | 0 | 7 | 0 | 0 |
+| Tuscan Brands | 3 | 0 | 3 | 0 | 0 |
+| Leclerc Foods | 7 | 1 | 6 | 0 | 0 |
+| Industrial Project Innovation | 2 | 1 | 1 | 0 | 0 |
+| Align Credit Union | 6 | 0 | 3 | 3 | 0 |
+| Universal Waste Systems | 11 | 1 | 9 | 1 | 0 |
+| BioProcure | 3 | 0 | 3 | 0 | 0 |
+| W. B. Mason | 4 | 1 | 3 | 0 | 0 |
+| Seven Hills Rhode Island | 8 | 1 | 2 | 4 | 1 |
+| Posse Foundation | 6 | 3 | 3 | 0 | 0 |
+| GlenKirk | 2 | 0 | 2 | 0 | 0 |
+| Bedgear | 3 | 0 | 3 | 0 | 0 |
+| Lee Kennedy | 2 | 0 | 2 | 0 | 0 |
+
+Production authorization is the user's explicit instruction to finish, test,
+merge and deploy without another permission decision. Agent code review and
+browser QA were completed; no additional human review is claimed. PR #228 is
+reviewable with this evidence. Merge, exact-commit image deployment and live
+readback remain pending at this checkpoint.

@@ -227,6 +227,9 @@ class SharedWorksheetDecisions:
 
     @staticmethod
     def capture_year(filing, fields, review, resolution, selected_begin, selected_end):
+        worksheet={f.mapped_rule_key for f in fields if f.source_document_type=='PLAN_WORKSHEET'}
+        if not set(YEAR_RULES).issubset(worksheet):
+            return None
         target = {'ftw_customer_id':review.ftw_customer_id,'ftw_plan_id':review.ftw_plan_id,'year':review.year}
         scope = _scope(filing,target)
         current_schedule = next((r.get('query_results',{}) for r in review.schedule_a_records
