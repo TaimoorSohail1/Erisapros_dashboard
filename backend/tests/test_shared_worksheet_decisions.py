@@ -1,7 +1,7 @@
 """One verified plan choice applies to the same conflict on another schedule."""
 import unittest
 from app.api.filings import update_field
-from app.models import ExtractedField, FieldEditRequest, FormType, FTWilliamsSendUpdateRequest
+from app.models import ExtractedField, FieldEditRequest, FormType, FTWilliamsSendUpdateRequest,FTWilliamsComparisonField
 import test_ftw_update_preservation_integration as integration
 
 
@@ -24,6 +24,36 @@ class SharedWorksheetDecisionTests(unittest.IsolatedAsyncioTestCase):
         await self.repo.upsert_ftwilliams_review((await self.repo.get_ftwilliams_review(self.filing.id)).model_copy(
             deep=True,update={'id':None,'filing_id':sibling.id}))
         return field,sibling,next(f for f in sibling_fields if f.mapped_rule_key==field.mapped_rule_key)
+
+    async def test_all_seven_scalar_worksheet_groups_share_with_exact_target_and_values(self):
+        from app.services.shared_worksheet_decisions import SharedWorksheetDecisions
+        from app.services.ftwilliams_tags import FORM_5500_CURRENT_TAGS_BY_RULE
+        field,sibling,_=await self.scenario()
+        filing=await self.repo.get_filing(self.filing.id)
+        review=await self.repo.get_ftwilliams_review(self.filing.id)
+        service=SharedWorksheetDecisions(self.repo)
+        cases={
+          '1a_plan_name':('OLD PLAN','NEW PLAN'),
+          '1b_plan_number_pn':('501','502'),
+          '1d_plan_sponsor_name':('OLD SPONSOR LLC','NEW SPONSOR LLC'),
+          '1e_plan_sponsor_ein':('12-3456789','98-7654321'),
+          '1f_plan_sponsor_address':('1 OLD ST, BOSTON MA 02110','2 NEW ST, BOSTON MA 02111'),
+          '1g_business_code':('123456','654321'),
+          '1h_plan_sponsor_phone_number':('202-555-0100','202-555-0147')}
+        fields=[];current={}
+        for suffix,(old,new) in cases.items():
+            key='form_5500_part_i_'+suffix
+            source=field.model_copy(deep=True,update={'id':key,'mapped_rule_key':key,'value':new,'proposed_value':new})
+            fields.append(source)
+            review.fields=[FTWilliamsComparisonField(field_id=key,label=key,current_value=old,proposed_value=new)]
+            snapshot=service.capture(filing,source,review,FieldEditRequest(proposed_value=new))
+            self.assertIsNotNone(snapshot,key)
+            await service.publish(snapshot)
+            current[FORM_5500_CURRENT_TAGS_BY_RULE[key]]=old
+        result=await service.apply(sibling,fields,{'ftw_customer_id':review.ftw_customer_id,
+            'ftw_plan_id':review.ftw_plan_id,'year':review.year},current,{},current_complete=True)
+        self.assertEqual(len(result),7)
+        self.assertTrue(all(f.shared_decision_id and f.selected_source=='SHARED_REVIEWER' for f in result))
 
     async def test_keep_extracted_once_reuses_choice_without_editing_sibling_source(self):
         field,sibling,other=await self.scenario()

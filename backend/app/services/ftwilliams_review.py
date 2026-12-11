@@ -278,6 +278,8 @@ class FTWilliamsReviewService:
         if filing.schedule_a_group_ids:
             return await prepare_group_reviews(repo,filing,self,send_queries=send_queries)
 
+        from app.services.worksheet_phone_source import recover_missing_phone
+        filing, fields = await recover_missing_phone(repo,filing,fields,published_rules)
         from app.services.worksheet_participant_source import recover_stored_participants
         filing, fields = await recover_stored_participants(repo, filing, fields)
         from app.services.stored_scalar_review import recheck_stored_scalars

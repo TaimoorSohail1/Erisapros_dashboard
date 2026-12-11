@@ -296,7 +296,7 @@ class Repository:
     async def update_active_filing(self, filing_id: str, values: dict) -> Filing | None: ...
     async def save_broker_review(self, filing_id: str, expected_updated_at: datetime, values: dict) -> Filing | None: ...
     async def source_verification_evidence(self, filing_id: str, file_name: str, source_sha256: str) -> dict | None: ...
-    async def save_source_verification(self, filing: Filing, fields: list[tuple[ExtractedField, ExtractedField]], values: dict) -> Filing | None: ...
+    async def save_source_verification(self, filing: Filing, fields: list[tuple[ExtractedField, ExtractedField]], values: dict, new_fields: list[ExtractedField] | None = None) -> Filing | None: ...
     async def try_acquire_automation_lease(self, filing_id: str, lease_id: str, seconds: int) -> bool: ...
     async def release_automation_lease(self, filing_id: str, lease_id: str) -> None: ...
     async def try_acquire_ftw_plan_lease(self, plan_key: str, lease_id: str, seconds: int) -> bool: ...
@@ -921,7 +921,7 @@ class MongoRepository(Repository):
             sort=[('created_at', -1)])
         return _source_evidence(doc.get('raw'), file_name, source_sha256) if doc else None
 
-    async def save_source_verification(self, filing: Filing, fields: list[tuple[ExtractedField, ExtractedField]], values: dict) -> Filing | None:
+    async def save_source_verification(self, filing: Filing, fields: list[tuple[ExtractedField, ExtractedField]], values: dict, new_fields: list[ExtractedField] | None = None) -> Filing | None:
         if not ObjectId.is_valid(filing.id):
             return None
         expected = {'_id': ObjectId(filing.id), 'updated_at': {'$in': [filing.updated_at,
@@ -935,6 +935,12 @@ class MongoRepository(Repository):
                         session=session, return_document=ReturnDocument.AFTER)
                     if not doc:
                         raise SourceVerificationConflict()
+                    for added in new_fields or []:
+                        if await self.db.extracted_fields.find_one({'filing_id':filing.id,
+                                'mapped_rule_key':added.mapped_rule_key},session=session):
+                            raise SourceVerificationConflict()
+                        inserted=await self.db.extracted_fields.insert_one(to_mongo(added),session=session)
+                        added.id=str(inserted.inserted_id)
                     for before, after in fields:
                         previous = to_mongo(before)
                         field_filter = {'_id': ObjectId(before.id), 'filing_id': filing.id,
@@ -2247,15 +2253,21 @@ class MemoryRepository(Repository):
             key=lambda item: item.created_at, reverse=True)
         return next((evidence for item in records if (evidence := _source_evidence(item.raw, file_name, source_sha256)) is not None), None)
 
-    async def save_source_verification(self, filing: Filing, fields: list[tuple[ExtractedField, ExtractedField]], values: dict) -> Filing | None:
+    async def save_source_verification(self, filing: Filing, fields: list[tuple[ExtractedField, ExtractedField]], values: dict, new_fields: list[ExtractedField] | None = None) -> Filing | None:
         current = self.filings.get(filing.id)
         if not current or current.updated_at != filing.updated_at or current.s3_key != filing.s3_key or current.package_documents != filing.package_documents:
             return None
         if any(self.fields.get(before.id) != before for before, after in fields):
             return None
+        if any(f.filing_id==filing.id and f.mapped_rule_key==added.mapped_rule_key
+                for added in new_fields or [] for f in self.fields.values()):
+            return None
         # All preimages are checked before any write, without yielding.
         for before, after in fields:
             self.fields[before.id] = after.model_copy(deep=True)
+        for added in new_fields or []:
+            added.id=added.id or str(uuid4())
+            self.fields[added.id]=added.model_copy(deep=True)
         updated = current.model_copy(update={**values, 'updated_at': datetime.utcnow()}, deep=True)
         self.filings[filing.id] = updated
         return updated
