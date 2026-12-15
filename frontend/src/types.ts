@@ -242,6 +242,7 @@ export interface ScheduleAWorksheetSummary {
 }
 
 export interface Filing {
+  import_reprocessing_job_id?: string | null;
   processing_summary?: {
     job_id?: string | null;
     extraction_status?: ExtractionJobStatus | null;
