@@ -236,6 +236,7 @@ export function FilingReviewPage() {
   const pollingPaused = ftwBusy || ftwSendBusy || auditPdfBusy || xmlBusy || retryBusy || rulesBusy || Boolean(decisionAction) || fieldSavingIds.size > 0;
   const shouldPollReview = !pollingPaused && (
     isProcessingStatus(filing?.status ?? "UPLOADED")
+    || Boolean(filing?.import_reprocessing_job_id)
     || ["QUEUED", "SENT_TO_GROUNDX", "EXTRACTING", "RAW_EXTRACTION_SAVED", "MAPPING"].includes(filing?.processing_summary?.extraction_status || "")
     || ["PROCESSING", "BRING_FORWARD_REQUIRED", "SAFE_TO_SEND"].includes(filing?.automation_status || "DISABLED")
     || Boolean(timedOutFtwRequest?.filingId === id)
@@ -2409,7 +2410,7 @@ function WorkflowStepper({
     && ((filing.ftw_review?.schedule_a_candidates || []).length || filing.ftw_review?.bring_forward_required),
   );
   const ftwScheduleStatus = ftwScheduleIsNew ? "New Schedule A prepared" : ftwScheduleMatch ? "Best match selected" : ftwScheduleNeedsDecision ? "Needs your decision" : null;
-  const updateSent = isVerifiedFTWilliamsUpdate(filing.ftw_review);
+  const updateSent = !processing && isVerifiedFTWilliamsUpdate(filing.ftw_review);
   const ftwUpdateStep = ftwWorkflowStep({
     automationCompleted: filing.automation_status === "COMPLETED",
     currentQuerySucceeded: ftwLoaded,

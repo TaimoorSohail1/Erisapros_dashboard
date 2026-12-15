@@ -37,4 +37,12 @@ const slice=dashboard.slice(dashboard.indexOf('function dashboardUpdateMode('),d
 const api=runInNewContext(ts.transpileModule(slice,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText+'\n({dashboardAutomationState,dashboardUpdateMode})',{automationIsActive:()=>false});
 assert.equal(api.dashboardAutomationState(filing).label,'Completed');
 assert.equal(api.dashboardAutomationState(active).label,'Processing');
+const reviewPage=await readFile(new URL('../src/pages/FilingReviewPage.tsx',import.meta.url),'utf8');
+const polling=reviewPage.slice(reviewPage.indexOf('const shouldPollReview ='),reviewPage.indexOf('\n  );',reviewPage.indexOf('const shouldPollReview ='))+6);
+const poll=(f,paused=false)=>runInNewContext(ts.transpileModule(polling,options).outputText+'\nshouldPollReview',{
+  filing:f,pollingPaused:paused,isProcessingStatus:()=>false,timedOutFtwRequest:null,id:'qa',pendingFtwSend:false});
+assert.equal(poll(filing),false,'Completed runs can stop polling after cleanup.');
+assert.equal(poll({...filing,import_reprocessing_job_id:'retry:finishing'}),true,'Keep polling until the retry owner releases its guard.');
+assert.equal(poll({...filing,import_reprocessing_job_id:null}),false,'The next refresh stops polling and re-enables Retry.');
+assert.equal(poll({...filing,import_reprocessing_job_id:'retry:finishing'},true),false,'Interactions still pause polling.');
 console.log('Retesting progress, original upload date, informational skips and Completed preservation passed.');
