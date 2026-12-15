@@ -163,6 +163,8 @@ async def get_dashboard_page(page: int = Query(1, ge=1), page_size: int = Query(
 async def get_dashboard_company(company_key: str = Query(..., min_length=1, max_length=500),
                                 filters: dict = Depends(dashboard_filters)):
     rows = await retry_repository_read(lambda repo: repo.get_dashboard_company(company_key, **filters))
+    from app.services.filing_processing import attach_processing_summaries
+    rows = await attach_processing_summaries(get_repository(),rows)
     return {"filings": rows}
 
 
@@ -200,6 +202,9 @@ async def get_filing(filing_id: str):
         counts = FTWilliamsReviewService._review_decision_count_updates(ftw_review)
         ftw_review = ftw_review.model_copy(update=counts)
         filing = filing.model_copy(update=counts)
+    from app.services.filing_processing import processing_summary,attach_duplicate_history
+    await attach_duplicate_history(repo,[filing])
+    filing.processing_summary=processing_summary(filing,jobs,ftw_review)
     return FilingDetail(**filing.model_dump(), fields=fields, events=events, jobs=jobs, audit_logs=audit_logs, ftw_review=ftw_review,schedule_a_groups=groups)
 
 
@@ -292,12 +297,30 @@ async def delete_filing_from_dashboard(filing_id: str):
 
 @router.post("/{filing_id}/retry-extraction")
 async def retry_extraction(filing_id: str, background_tasks: BackgroundTasks):
+    from app.services.import_outbox import run_owned_extraction
+    result={}
     repo = get_repository()
+    async def submit():
+        result['response']=await _retry_extraction_locked(filing_id,background_tasks,repo)
+    if not await run_owned_extraction(repo,'retry-request:'+filing_id,submit):
+        raise HTTPException(409,'A retry request is already being submitted. Refresh this filing.')
+    return result['response']
+
+
+async def _retry_extraction_locked(filing_id,background_tasks,repo):
     filing = await repo.get_filing(filing_id)
     if not filing:
         raise HTTPException(status_code=404, detail="Filing not found")
     if filing.schedule_a_grouping_state:
         raise HTTPException(status_code=409,detail='Open the individual Schedule A before changing its extraction. The original packet is preserved.')
+    if filing.status in {FilingStatus.DELETED,FilingStatus.SUPERSEDED}:
+        raise HTTPException(409,'This filing is no longer active.')
+    review=await repo.get_ftwilliams_review(filing_id)
+    from app.services.field_decisions import FieldDecisionService
+    if (filing.import_reprocessing_job_id or await FieldDecisionService(repo).pending(filing_id)
+            or (filing.automation_lease_expires_at and filing.automation_lease_expires_at>datetime.utcnow())
+            or (review and review.status=='UPDATE_UNKNOWN')):
+        raise HTTPException(409,'An extraction, decision or FT Williams operation is pending. Verify it before retrying.')
     jobs = await repo.list_extraction_jobs(filing_id)
     latest = max(jobs, key=lambda item: item.created_at) if jobs else None
     if latest and latest.status in {
@@ -345,9 +368,28 @@ async def retry_extraction(filing_id: str, background_tasks: BackgroundTasks):
             'last_error': None, 'next_retry_at': None})
     else:
         job = await repo.create_extraction_job(ExtractionJob(filing_id=filing.id))
-    await repo.update_filing(filing.id, {"status": FilingStatus.QUEUED, "error_message": None})
+    requested_at=datetime.utcnow()
+    outbox=None
+    if get_settings().sharefile_content_dedup_enabled:
+        from app.services.atomic_records import AtomicRecords
+        import hashlib
+        references=[]
+        for stored,document in zip(stored_documents,documents):
+            references.append({**{k:stored.get(k) for k in ['file_name','source_file_name','s3_key','s3_bucket','storage_path','sharefile_item_id','sharefile_path']},
+                'document_type':document['document_type'].value,'source_sha256':hashlib.sha256(document['file_bytes']).hexdigest()})
+        outbox=AtomicRecords(repo,'filing_import_outbox')
+        pending={'filing_id':filing.id,'documents':references,'state':'PENDING','created_at':requested_at,'rescan':True,'explicit_retry':True}
+    await repo.update_filing(filing.id, {"status": FilingStatus.QUEUED, "error_message": None,
+        'last_retry_requested_at':requested_at,'retry_job_id':job.id,
+        **({'import_reprocessing_job_id':job.id+':queued'} if outbox is not None else {}),
+        'automation_status':'PROCESSING' if get_settings().ftw_automation_enabled else filing.automation_status,
+        'automation_reasons':['Reprocessing queued from the stored source.']})
+    if outbox is not None:
+        previous=await outbox.insert(job.id,pending)
+        if previous.get('state')=='FAILED':await outbox.update(job.id,pending,{'state':'FAILED'})
     await repo.add_audit(AuditLog(filing_id=filing.id, event="RETRY_QUEUED", message="Extraction retry queued from stored package."))
-    background_tasks.add_task(process_package_extraction_job, filing.id, job.id, documents)
+    if not get_settings().sharefile_content_dedup_enabled:
+        background_tasks.add_task(process_package_extraction_job, filing.id, job.id, documents)
     return {"id": filing.id, "status": FilingStatus.QUEUED, "job_id": job.id}
 
 

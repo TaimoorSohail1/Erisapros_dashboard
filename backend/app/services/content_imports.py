@@ -93,6 +93,23 @@ class ContentImports:
             request_id = next((f.get('force_reprocess_request_id') for f in files if f.get('force_reprocess')), None)
             if request_id:
                 return await self.reprocess(owner, key, filing, str(request_id))
+            canonical={str(d.get('sharefile_item_id')):str(d.get('sharefile_modified_at') or '')
+                       for d in filing.package_documents if d.get('document_type')==DocumentType.SCHEDULE_A.value}
+            if all(str(f['id']) in canonical and canonical[str(f['id'])]==str(f.get('modified_at') or '')
+                   for f in schedules):
+                return filing, None, []
+            # Record one duplicate-detection event per source item/version. A
+            # background scan of the same alias must not look like a new upload.
+            marker=digest([key,[(f['id'],f.get('modified_at'),f.get('size')) for f in schedules]])
+            from uuid import uuid4
+            observer=uuid4().hex
+            events=AtomicRecords(self.repo,'filing_import_duplicate_events')
+            now=datetime.utcnow()
+            seen=await events.insert(marker,{'filing_id':filing.id,'observer':observer,'created_at':now})
+            if seen.get('observer')==observer:
+                values={'last_duplicate_detected_at':now,'last_duplicate_file_name':primary.get('name')}
+                await self.repo.update_filing(filing.id,values)
+                filing=filing.model_copy(update=values)
             return filing, None, []
         filing, job, documents = await self.service._create_filing_package_unclaimed(
             client, token, package_key, files, downloads=downloads, owner={**owner, 'key': key})

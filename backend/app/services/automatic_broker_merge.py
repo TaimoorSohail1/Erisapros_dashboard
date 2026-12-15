@@ -73,6 +73,11 @@ def _accepted_group(rows, indexes):
     combined.commission_total = str(totals['COMMISSION']) if 'COMMISSION' in present else None
     combined.fee_total = str(totals['FEE']) if 'FEE' in present else None
     combined.payment_components = list(cells.values())
+    combined.organization_code_defaulted = all(
+        row.organization_code_defaulted or not str(row.organization_code or '').strip() for row in accepted)
+    if not combined.organization_code_defaulted:
+        combined.organization_code = next(row.organization_code for row in accepted
+            if not row.organization_code_defaulted and str(row.organization_code or '').strip())
     combined.commission_rows = [part for row in accepted for part in row.commission_rows]
     combined.fee_rows = [part for row in accepted for part in row.fee_rows]
     combined.evidence = [evidence for row in accepted for evidence in row.evidence]
@@ -158,8 +163,7 @@ def merge_brokers(rows, current, previous_matches=()):
     groups = _source_groups(rows, protected, unusable)
     identity_rows = []
     for indexes in groups:
-        source = rows[indexes[0]]
-        row = _source_address(source)
+        row = _accepted_group(rows, indexes)
         try:
             row.name = normalize_ftw_update_value(FormType.SCHEDULE_A, 'NameXX', row.name)
         except FTWPayloadValidationError:
@@ -168,7 +172,7 @@ def merge_brokers(rows, current, previous_matches=()):
     group_decisions = {group_index: decisions[indexes[0]] for group_index, indexes in enumerate(groups)
                        if len(indexes) == 1 and indexes[0] in decisions}
     matches = match_schedule_a_brokers(identity_rows, current, decisions=group_decisions,
-        use_payment_identity=False, allow_unique_address_change=True)
+        use_payment_identity=False, use_role_identity=True, allow_unique_address_change=True)
     for group_index, indexes in enumerate(groups):
         if indexes[0] not in stale_choices:
             continue

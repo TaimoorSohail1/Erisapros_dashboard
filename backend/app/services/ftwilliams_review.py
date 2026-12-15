@@ -2203,6 +2203,8 @@ class FTWilliamsReviewService:
             unresolved_plan_year = 0  # Already represented by the actual date fields.
         return {
             # Technical prerequisites are reported separately from decisions.
+            "skipped_broker_count": sum(a.get('action')=='SKIPPED' for a in
+                getattr(review.schedule_a_broker_roster,'merge_actions',[]) or []),
             "decision_required_count": field_conflicts + unresolved_plan_year,
             "blocked_field_count": blocked_fields,
             "will_update_count": sum(

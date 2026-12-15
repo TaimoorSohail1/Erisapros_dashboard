@@ -75,11 +75,12 @@ async def process_content_import_once(repo):
             continue
         from app.services.filing_pipeline import process_package_extraction_job
         processed = await process_package_extraction_job(item['filing_id'], item['_id'], item['documents'])
-        if not processed:
-            continue
         job = next((j for j in await repo.list_extraction_jobs(filing.id) if j.id == item['_id']), None)
         if job and job.status in {ExtractionJobStatus.COMPLETED, ExtractionJobStatus.FAILED}:
-            await outbox.update(item['_id'], {'state': job.status.value, 'completed_at': datetime.utcnow()})
+            await outbox.update(item['_id'], {'state': ExtractionJobStatus(job.status).value, 'completed_at': datetime.utcnow()})
+            return True
+        if not processed:
+            continue
         return True
     return False
 
