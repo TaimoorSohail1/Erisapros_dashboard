@@ -242,6 +242,23 @@ export interface ScheduleAWorksheetSummary {
 }
 
 export interface Filing {
+  processing_summary?: {
+    job_id?: string | null;
+    extraction_status?: ExtractionJobStatus | null;
+    requested_at?: string | null;
+    started_at?: string | null;
+    completed_at?: string | null;
+    last_processed_at?: string | null;
+    last_verified_at?: string | null;
+    is_reprocessing: boolean;
+    stage: string;
+    retry_available: boolean;
+    retry_unavailable_reason?: string | null;
+    last_duplicate_detected_at?: string | null;
+    last_duplicate_file_name?: string | null;
+    skipped_broker_count: number;
+  } | null;
+  skipped_broker_count?: number;
   schedule_a_parent_filing_id?: string | null;
   schedule_a_group_ids?: string[];
   schedule_a_grouping_state?: "PREPARING" | "READY" | null;

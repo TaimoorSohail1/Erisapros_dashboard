@@ -37,6 +37,7 @@ PROCESSING = {"WAITING_FOR_WORKSHEET", "WAITING_FOR_SCHEDULE_A", "QUEUED", "UPLO
               "EXTRACTING", "EXTRACTED", "MAPPED", "QUERYING_FTW_CURRENT"}
 ACTIVE = {"PROCESSING", "BRING_FORWARD_REQUIRED", "SAFE_TO_SEND"}
 SUMMARY_FIELDS = {
+    "last_duplicate_detected_at", "last_duplicate_file_name", "last_retry_requested_at", "retry_job_id", "skipped_broker_count",
     "id", "file_name", "created_at", "updated_at", "status", "intake_source", "document_type",
     "package_document_count", "dashboard_client_name", "dashboard_client_group_key", "dashboard_ein",
     "dashboard_plan_number", "dashboard_plan_name", "automation_status", "automation_reasons",

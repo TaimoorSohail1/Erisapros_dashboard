@@ -61,9 +61,36 @@ class ContentOwnershipTests(unittest.IsolatedAsyncioTestCase):
         active = [f for f in filings if f.status.value not in {'DELETED', 'SUPERSEDED'}]
         self.assertEqual(len(active), 1, 'A copied source must reuse its content owner.')
         self.assertEqual(len(await self.repo.list_extraction_jobs(active[0].id)), 1)
+        detected=active[0].last_duplicate_detected_at
+        self.assertIsNotNone(detected)
         for item_id in ('original', 'new-copy'):
             indexed = await self.repo.get_sharefile_file(item_id)
             self.assertEqual(indexed['filing_id'], active[0].id)
+        with self.enable_ownership():
+            await service.sync_changes(BackgroundTasks(),process_new_files=True)
+        self.assertEqual((await self.repo.get_filing(active[0].id)).last_duplicate_detected_at,detected)
+
+    async def test_rescan_of_unchanged_original_does_not_invent_a_duplicate_upload(self):
+        from app.services.content_imports import ContentImports
+        service=ShareFileService()
+        await self._baseline(service)
+        self.tree['f_sa'].append(fixture._file('original','Original Schedule A.pdf'))
+        self.payloads['original']=b'%PDF-1.4 unchanged original'
+        with self.enable_ownership():
+            await service.sync_changes(BackgroundTasks(),process_new_files=True)
+        filing=(await self.repo.list_filings())[0]
+        self.assertIsNone(filing.last_duplicate_detected_at)
+        packet=[{'id':doc['sharefile_item_id'],'name':doc['file_name'],
+            'document_type':DocumentType(doc['document_type']), 'modified_at':doc.get('sharefile_modified_at')}
+            for doc in filing.package_documents]
+        # The public intake short-circuits unchanged files. Exercise the owner
+        # reuse path too, as a deep scan or manual import can reach it.
+        from unittest.mock import MagicMock
+        token=MagicMock(subdomain='example',apicp='example')
+        with patch('app.services.content_imports.source_scope',return_value=next(iter(self.repo._atomic_records['filing_import_identities'].values()))['scope']):
+            again,job,_=await ContentImports(service,self.repo).create(None,token,'same',packet)
+        self.assertIsNone(job)
+        self.assertIsNone(again.last_duplicate_detected_at)
 
     async def test_concurrent_import_and_worker_restart_do_not_duplicate_extraction(self):
         service = ShareFileService()

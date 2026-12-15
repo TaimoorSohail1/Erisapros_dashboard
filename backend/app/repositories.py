@@ -305,7 +305,7 @@ class Repository:
     async def add_fields(self, fields: list[ExtractedField]) -> list[ExtractedField]: ...
     async def replace_fields(self, filing_id: str, fields: list[ExtractedField]) -> list[ExtractedField]: ...
     async def replace_import_fields(self, filing_id: str, fields: list[ExtractedField], previous: list[ExtractedField]) -> list[ExtractedField]: ...
-    async def clear_import_processing(self, filing_id: str, token: str) -> None: ...
+    async def clear_import_processing(self, filing_id: str, token: str, replacement: str | None = None) -> None: ...
     async def list_fields(self, filing_id: str) -> list[ExtractedField]: ...
     async def update_field(
         self,
@@ -689,6 +689,8 @@ class MongoRepository(Repository):
         # broker rows, storage metadata, or approval timestamps. Avoid pulling
         # those potentially large fields across Atlas for every page refresh.
         projection = {
+            "last_duplicate_detected_at":1,"last_duplicate_file_name":1,"last_retry_requested_at":1,
+            "retry_job_id":1,"skipped_broker_count":1,
             "file_name": 1,
             "content_type": 1,
             "file_size": 1,
@@ -1073,9 +1075,9 @@ class MongoRepository(Repository):
                 raise ValueError('A reviewer choice changed while extraction was finishing; refresh before retrying.')
         return fields
 
-    async def clear_import_processing(self, filing_id, token):
+    async def clear_import_processing(self, filing_id, token, replacement=None):
         await self.db.filings.update_one({'_id': ObjectId(filing_id), 'import_reprocessing_job_id': token},
-                                        {'$set': {'import_reprocessing_job_id': None}})
+                                        {'$set': {'import_reprocessing_job_id': replacement}})
 
     async def list_fields(self, filing_id: str) -> list[ExtractedField]:
         docs = await self.db.extracted_fields.find({"filing_id": filing_id}).sort("mapped_label", 1).to_list(500)
@@ -2354,10 +2356,10 @@ class MemoryRepository(Repository):
             self.fields[field.id] = field.model_copy(deep=True)
         return fields
 
-    async def clear_import_processing(self, filing_id, token):
+    async def clear_import_processing(self, filing_id, token, replacement=None):
         filing = self.filings.get(filing_id)
         if filing and filing.import_reprocessing_job_id == token:
-            filing.import_reprocessing_job_id = None
+            filing.import_reprocessing_job_id = replacement
 
     async def list_fields(self, filing_id: str) -> list[ExtractedField]:
         return [field for field in self.fields.values() if field.filing_id == filing_id]

@@ -767,6 +767,8 @@ function DashboardFilingRow({
         <div className="dashboard-uploaded-on">
           <span>{shortDate(filing.created_at)}</span>
           <small>{shortTime(filing.created_at)}</small>
+          {filing.processing_summary?.last_processed_at ? <small>Processed {shortDate(filing.processing_summary.last_processed_at)}</small> : null}
+          {filing.processing_summary?.last_duplicate_detected_at ? <small>Duplicate received · existing record reused</small> : null}
         </div>
       </td>
       <td>
@@ -806,6 +808,9 @@ type DashboardUpdateMode = {
 };
 
 function dashboardUpdateMode(filing: Filing): DashboardUpdateMode {
+  if (["QUEUED", "SENT_TO_GROUNDX", "EXTRACTING", "RAW_EXTRACTION_SAVED", "MAPPING"].includes(filing.processing_summary?.extraction_status || "")) {
+    return { label: "Automatic update", badgeClass: "info" };
+  }
   const automationStatus = filing.automation_status;
   if (automationStatus === "COMPLETED") {
     if (filing.verified_receipt_id && filing.verified_update_at && filing.verified_update_action) {
@@ -826,6 +831,9 @@ function dashboardUpdateMode(filing: Filing): DashboardUpdateMode {
 }
 
 function dashboardAutomationState(filing: Filing): AutomationPresentation | null {
+  if (["QUEUED", "SENT_TO_GROUNDX", "EXTRACTING", "RAW_EXTRACTION_SAVED", "MAPPING"].includes(filing.processing_summary?.extraction_status || "")) {
+    return { status: "PROCESSING", label: "Processing", detail: filing.processing_summary?.is_reprocessing ? "Reprocessing the stored Schedule A." : "Extraction is in progress.", actionLabel: "View progress", badgeClass: "info", tone: "info" };
+  }
   const status = filing.automation_status;
   if (!status || status === "DISABLED") return null;
   if (status === "COMPLETED") {

@@ -688,6 +688,12 @@ class ScheduleASourceGroupSummary(BaseModel):
 
 
 class Filing(BaseModel):
+    processing_summary: dict | None = None
+    last_duplicate_detected_at: datetime | None = None
+    last_duplicate_file_name: str | None = None
+    last_retry_requested_at: datetime | None = None
+    retry_job_id: str | None = None
+    skipped_broker_count: int = 0
     import_identity_key: str | None = None
     import_reprocessing_job_id: str | None = None
     # Server-derived original-source binding; never an empty-roster replacement.
@@ -1233,6 +1239,7 @@ class FTWilliamsReview(BaseModel):
     schedule_a_broker_matches: list[ScheduleABrokerMatch] = Field(default_factory=list)
     schedule_a_broker_match_complete: bool = True
     broker_updates_pending: bool = False
+    skipped_broker_count: int = 0
     broker_update_verified: bool = False
     decision_required_count: int = 0
     blocked_field_count: int = 0

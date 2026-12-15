@@ -30,7 +30,10 @@ async def process_extraction_job(filing_id: str, job_id: str, file_bytes: bytes,
 async def process_package_extraction_job(filing_id: str, job_id: str, documents: list[dict]) -> None:
     repo = get_repository()
     filing = await repo.get_filing(filing_id)
-    if filing and isinstance(filing.import_identity_key, str) and filing.import_identity_key:
+    from app.services.atomic_records import AtomicRecords
+    run = await AtomicRecords(repo, 'filing_import_outbox').get(job_id)
+    if filing and ((isinstance(filing.import_identity_key, str) and filing.import_identity_key)
+                   or (run and run.get('explicit_retry'))):
         from app.services.import_outbox import run_owned_extraction
         async def execute_owned():
             from app.services.atomic_records import AtomicRecords
@@ -56,7 +59,6 @@ async def process_package_extraction_job(filing_id: str, job_id: str, documents:
                 review = await repo.get_ftwilliams_review(filing_id)
                 if review and review.status == 'UPDATE_UNKNOWN':
                     return False
-                run = await AtomicRecords(repo, 'filing_import_outbox').get(job_id)
                 snapshot_key = run.get('snapshot_key', job_id) if run else job_id
                 from app.services.import_history import save_import_history
                 await save_import_history(repo, snapshot_key, {
@@ -111,7 +113,10 @@ async def process_package_extraction_job(filing_id: str, job_id: str, documents:
                 finally:
                     active_import_processing.reset(context)
             finally:
-                await repo.clear_import_processing(filing_id, token)
+                latest_job=next((j for j in await repo.list_extraction_jobs(filing_id) if j.id==job_id),None)
+                replacement=(job_id+':queued' if run and run.get('explicit_retry') and latest_job
+                             and latest_job.status==ExtractionJobStatus.QUEUED else None)
+                await repo.clear_import_processing(filing_id, token, replacement)
         return await run_owned_extraction(repo, filing_id, execute_owned)
     return await _process_package_extraction_job(filing_id, job_id, documents)
 
@@ -262,7 +267,10 @@ async def _process_package_extraction_job(filing_id: str, job_id: str, documents
             mapped_fields = apply_schedule_a_sanity_checks(mapped_fields)
             schedule_a_classification_signals = sorted(set(schedule_a_classification_signals))
             filing = await repo.get_filing(filing_id)
-            if filing and filing.import_identity_key:
+            from app.services.import_outbox import active_import_processing
+            active_refresh=active_import_processing.get()
+            preserve_choices=bool(filing and (filing.import_identity_key or (active_refresh and active_refresh[0]==filing_id)))
+            if preserve_choices:
                 from app.services.content_imports import preserve_import_fields
                 fields = await preserve_import_fields(repo, filing_id, mapped_fields)
             contract_classification = apply_schedule_a_classification(
@@ -276,7 +284,7 @@ async def _process_package_extraction_job(filing_id: str, job_id: str, documents
             )
             proposed_xml, preview_validation_issues = build_safe_proposed_ftw_xml(relevant_fields)
             summary = summarize_mapped_fields(relevant_fields)
-            if not (filing and filing.import_identity_key):
+            if not preserve_choices:
                 fields = await repo.replace_fields(filing_id, mapped_fields)
 
             automation_values = automation_reset_values(

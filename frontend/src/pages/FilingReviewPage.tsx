@@ -27,6 +27,7 @@ import { Link, useParams } from "../router";
 import { ftwWorkflowStep } from "../ftwWorkflowStep";
 import { sentExtractionWarnings } from "../sentExtractionWarnings";
 import { AttachmentCountNotice } from "../ui/AttachmentCountNotice";
+import { FilingProcessingNotice } from "../ui/FilingProcessingNotice";
 import { brokerMatchChoices, brokerCurrentRows, type BrokerMatchChoice } from "../brokerMatchChoices";
 import { useDialogFocus } from "../ui/useDialogFocus";
 import {
@@ -200,6 +201,7 @@ export function FilingReviewPage() {
   const [reviewPage, setReviewPage] = useState(1);
   const [selectedFieldId, setSelectedFieldId] = useState<string | null>(null);
   const [pollVersion, setPollVersion] = useState(0);
+  const retryInFlightRef = useRef(false);
   const [ftwBusy, setFtwBusy] = useState(false);
   const [ftwSendBusy, setFtwSendBusy] = useState(false);
   const [timedOutFtwRequest, setTimedOutFtwRequest] = useState<TimedOutFtwRequest | null>(null);
@@ -234,6 +236,7 @@ export function FilingReviewPage() {
   const pollingPaused = ftwBusy || ftwSendBusy || auditPdfBusy || xmlBusy || retryBusy || rulesBusy || Boolean(decisionAction) || fieldSavingIds.size > 0;
   const shouldPollReview = !pollingPaused && (
     isProcessingStatus(filing?.status ?? "UPLOADED")
+    || ["QUEUED", "SENT_TO_GROUNDX", "EXTRACTING", "RAW_EXTRACTION_SAVED", "MAPPING"].includes(filing?.processing_summary?.extraction_status || "")
     || ["PROCESSING", "BRING_FORWARD_REQUIRED", "SAFE_TO_SEND"].includes(filing?.automation_status || "DISABLED")
     || Boolean(timedOutFtwRequest?.filingId === id)
     || pendingFtwSend
@@ -528,7 +531,8 @@ export function FilingReviewPage() {
   const ftwInteractionBusy = ftwBusy || autoFtwQueryBusy;
   const decisionBusy = Boolean(decisionAction);
   const fieldDecisionInteractionBusy = ftwInteractionBusy || xmlBusy || retryBusy || decisionBusy;
-  const reviewInteractionBusy = fieldDecisionInteractionBusy || fieldSavingIds.size > 0;
+  const reviewInteractionBusy = fieldDecisionInteractionBusy || fieldSavingIds.size > 0
+    || Boolean(filing?.processing_summary?.is_reprocessing && ["QUEUED", "SENT_TO_GROUNDX", "EXTRACTING", "RAW_EXTRACTION_SAVED", "MAPPING"].includes(filing.processing_summary.extraction_status || ""));
   const showFtwSendAction = true;
   const hasPendingFtwUpdate = Boolean(
     ftwReview?.update_xml_5500?.includes("DOL5500Data")
@@ -1277,7 +1281,8 @@ export function FilingReviewPage() {
   }
 
   async function retryFailedExtraction() {
-    if (!id) return;
+    if (!id || retryInFlightRef.current) return;
+    retryInFlightRef.current = true;
     setRetryBusy(true);
     try {
       await retryExtraction(id);
@@ -1286,6 +1291,7 @@ export function FilingReviewPage() {
     } catch (error) {
       setToast({ tone: "error", title: "Extraction retry failed", message: error instanceof Error ? error.message : "Extraction could not be restarted." });
     } finally {
+      retryInFlightRef.current = false;
       setRetryBusy(false);
     }
   }
@@ -1343,6 +1349,8 @@ export function FilingReviewPage() {
         {filing.schedule_a_source_group ? <span> · Original pages {filing.schedule_a_source_group.pages.join(", ")}</span> : null}
       </div> : null}
       {toast ? <ReviewToastMessage toast={toast} onClose={() => setToast(null)} /> : null}
+
+      <FilingProcessingNotice filing={filing} busy={retryBusy || reviewInteractionBusy} onRetry={() => void retryFailedExtraction()} />
 
       <main className="approval-workspace">
         <AttachmentCountNotice status={filing.ftw_review?.schedule_a_attachment_count} />
@@ -1885,7 +1893,7 @@ function AutomationWorkflowNotice({
   localAgentStatus: FTWLocalAgentStatus | null;
   onReview: () => void;
 }) {
-  const status = filing.automation_status;
+  const status = ["QUEUED", "SENT_TO_GROUNDX", "EXTRACTING", "RAW_EXTRACTION_SAVED", "MAPPING"].includes(filing.processing_summary?.extraction_status || "") ? "PROCESSING" : filing.automation_status;
   if (filing.automation_validation_run_id) {
     return <section className="automation-workflow-notice info" aria-live="polite">
       <div className="automation-workflow-state"><span className="badge info">Validation only</span>
@@ -2389,7 +2397,8 @@ function WorkflowStepper({
   needsDecisionCount: number;
   onStepSelect: (step: WorkflowStepKey) => void;
 }) {
-  const processing = isProcessingStatus(filing.status ?? "UPLOADED") && !(filing.fields || []).length;
+  const reprocessing = Boolean(filing.processing_summary?.is_reprocessing && ["QUEUED", "SENT_TO_GROUNDX", "EXTRACTING", "RAW_EXTRACTION_SAVED", "MAPPING"].includes(filing.processing_summary.extraction_status || ""));
+  const processing = reprocessing || (isProcessingStatus(filing.status ?? "UPLOADED") && !(filing.fields || []).length);
   const ftwQuerying = filing.status === "QUERYING_FTW_CURRENT";
   const ftwLoaded = Boolean(filing.ftw_review?.current_query_success);
   const ftwScheduleMatch = Boolean(filing.ftw_review?.schedule_a_match);
@@ -2409,10 +2418,10 @@ function WorkflowStepper({
   });
   const steps = [
     { key: "INTAKE" as const, label: "Intake", detail: "Package received", state: "done" },
-    { key: "EXTRACTION" as const, label: "Extraction", detail: filing.extraction_provider || "Waiting", state: (filing.fields || []).length ? "done" : processing ? "active" : "pending" },
+    { key: "EXTRACTION" as const, label: "Extraction", detail: reprocessing ? "Reprocessing stored source" : filing.extraction_provider || "Waiting", state: reprocessing ? "active" : (filing.fields || []).length ? "done" : processing ? "active" : "pending" },
     { key: "FTW_LOADED" as const, label: "FTW loaded", detail: ftwLoaded ? "Current values loaded" : ftwQuerying ? "Fetching current values" : "Query current values", state: ftwScheduleNeedsDecision ? "active" : ftwLoaded ? "done" : ftwQuerying ? "active" : "pending" },
     { key: "REVIEW" as const, label: "Review", detail: updateSent ? "Verified update complete" : processing ? "Waiting for extraction" : needsDecisionCount ? `${needsDecisionCount} fields need decision` : "No blockers", state: updateSent ? "done" : processing ? "pending" : needsDecisionCount ? "active" : "done" },
-    { key: "FTW_UPDATE" as const, label: "FTW update", ...ftwUpdateStep },
+    { key: "FTW_UPDATE" as const, label: "FTW update", ...ftwUpdateStep, ...(reprocessing ? {state:"pending",detail:"Waiting for fresh extraction"} : {}) },
   ];
   return (
     <section className="approval-progress-card">
@@ -2429,7 +2438,7 @@ function WorkflowStepper({
             </span>
             <div>
               <strong>{step.label}</strong>
-              <small>{step.key === "FTW_LOADED" && ftwScheduleStatus ? ftwScheduleStatus : step.state === "done" ? "Complete" : step.state === "active" ? "Needs review" : step.state === "locked" ? "Locked" : "Pending"}</small>
+              <small>{step.key === "FTW_LOADED" && ftwScheduleStatus ? ftwScheduleStatus : step.state === "done" ? "Complete" : step.state === "active" ? (step.key === "EXTRACTION" && reprocessing ? "Processing" : "Needs review") : step.state === "locked" ? "Locked" : "Pending"}</small>
               <em>{step.detail}</em>
             </div>
             {index < steps.length - 1 ? <i /> : null}

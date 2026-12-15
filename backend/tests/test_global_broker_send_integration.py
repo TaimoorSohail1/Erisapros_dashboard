@@ -68,6 +68,40 @@ class AutomaticBrokerSendTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved['MERCER LLC']['FeesPdAmtXX'],'5')
         self.assertEqual(saved['PRESERVE LLC']['CommPdAmtXX'],'10')
 
+    async def test_repeated_identity_roles_send_combined_payments_once_and_preserve_other_rows(self):
+        base = {'name':'EXAMPLE BROKER INC', 'address_line_1':'PO BOX 786677',
+            'city':'PHILADELPHIA', 'state':'PA', 'zip_code':'19178', 'organization_code':'3'}
+        rows = [ScheduleABrokerRow(**base, commission_total='1065', fee_total='94', purpose='COMMISSIONS AND FEES'),
+                ScheduleABrokerRow(**base, commission_total='0', fee_total='266', purpose='FEES')]
+        first = {'NameXX':base['name'], 'AddressLine1XX':base['address_line_1'],
+            'CityXX':'PHILADELPHIA','StateXX':'PA','ZipCodeXX':'19178',
+            'CodeXX':'3','FeesPdTextXX':'COMMISSIONS','CommPdAmtXX':'','FeesPdAmtXX':'',
+            'NewVendorFieldXX':'preserve'}
+        role5 = dict(first, CodeXX='5', FeesPdTextXX='FEES', CommPdAmtXX='7', FeesPdAmtXX='9',
+                     NewVendorFieldXX='preserve-role-5')
+        self.vendor.brokers['2']['Broker'] = [first, role5, deepcopy(self.vendor.brokers['2']['Broker'][1])]
+        preserved = deepcopy(self.vendor.brokers['2']['Broker'][1:])
+        parent, sibling = deepcopy(self.vendor.parent), deepcopy(self.vendor.schedules['1'])
+        await self.repo.update_filing(self.filing.id,{'schedule_a_broker_rows':rows})
+        fresh=await self.service.prepare_review(self.filing.id,send_queries=True)
+        self.assertTrue(fresh.broker_updates_pending, fresh.schedule_a_broker_roster.merge_actions)
+        result=await self.service.send_approved_update(self.filing.id,
+            FTWilliamsSendUpdateRequest(selected_field_ids=[],include_broker_updates=True))
+        self.assertTrue(result.update_verification_success,result.error_message)
+        self.assertTrue(result.broker_update_verified)
+        saved=self.vendor.brokers['2']['Broker']
+        self.assertEqual((saved[0]['CommPdAmtXX'],saved[0]['FeesPdAmtXX']),('1065','360'))
+        self.assertEqual(saved[0]['NewVendorFieldXX'],'preserve')
+        self.assertEqual(saved[1:],preserved)
+        self.assertEqual(self.vendor.parent,parent)
+        self.assertEqual(self.vendor.schedules['1'],sibling)
+        again=await self.service.prepare_review(self.filing.id,send_queries=True)
+        self.assertFalse(again.broker_updates_pending)
+        writes=len(self.vendor.sent)
+        await self.service.send_approved_update(self.filing.id,
+            FTWilliamsSendUpdateRequest(selected_field_ids=[],include_broker_updates=True))
+        self.assertEqual(len(self.vendor.sent),writes)
+
     async def test_flat_city_and_brand_placeholder_stay_verified_after_first_write(self):
         rows=[ScheduleABrokerRow(name='NFP Corporate Services NY - New York, NY',
             address_line_1='200 Park Avenue, Suite 3202 New York',state='NY',zip_code='10166',

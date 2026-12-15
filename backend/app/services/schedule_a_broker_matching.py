@@ -27,6 +27,7 @@ def match_schedule_a_brokers(
     *,
     decisions: Mapping[int, Mapping[str, object]] | None = None,
     use_payment_identity: bool = True,
+    use_role_identity: bool = False,
     allow_unique_address_change: bool = False,
 ) -> list[ScheduleABrokerMatch]:
     """Match extracted brokers to FT rows without relying on row order."""
@@ -173,6 +174,28 @@ def match_schedule_a_brokers(
         elif len(address_matches) == 1:
             selected = address_matches[0]
             reason = "Matched by a unique exact broker address."
+        if selected is None and use_role_identity:
+            # A role only disambiguates an established recipient identity. Never
+            # use the amounts being updated, source order or an invented code.
+            role_candidates = identity_matches or name_matches or address_matches
+            explicit_code = (_organization_code_key(row.organization_code)
+                             if not row.organization_code_defaulted else '')
+            same_code = [index for index in role_candidates if explicit_code
+                         and _organization_code_key(normalized_current[index].organization_code) == explicit_code]
+            if same_code:
+                role_candidates = same_code
+            if len(role_candidates) > 1:
+                from app.services.ftwilliams_tags import values_meaningfully_different
+                purpose = _purpose_key(row.purpose)
+                same_purpose = [index for index in role_candidates if purpose
+                                and normalized_current[index].purpose
+                                and not values_meaningfully_different(normalized_current[index].purpose,
+                                    row.purpose,tag='FeesPdTextXX')]
+                if same_purpose:
+                    role_candidates = same_purpose
+            if len(role_candidates) == 1:
+                selected = role_candidates[0]
+                reason = "Matched by recipient identity and explicit organization or payment-purpose role."
         if selected is None and allow_unique_address_change:
             # A move does not create a new recipient. This fallback requires a
             # unique identity in BOTH complete rosters, not merely the rows left
